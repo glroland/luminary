@@ -23,9 +23,9 @@
 # instead) -- press enter to accept.
 #
 # The sign-in secret (luminary-auth-credentials: adminPassword, optional
-# guestPassword, a generated sessionSecret) is always required while the
+# guestPassword, optional editorPassword, a generated sessionSecret) is always required while the
 # chart's api.env.auth.enabled is true -- see docs/security.md. Prompts
-# default to LUMINARY_ADMIN_PASSWORD/LUMINARY_GUEST_PASSWORD from the
+# default to LUMINARY_ADMIN_PASSWORD/LUMINARY_GUEST_PASSWORD/LUMINARY_EDITOR_PASSWORD from the
 # environment.
 #
 # The photos-backend and OpenAI secrets are skipped (left blank, nothing
@@ -37,6 +37,12 @@
 # reads) -- press enter to accept. Unlike the database defaults above,
 # these may be real secrets, so the password/API key prompts never echo
 # the actual default value, only that one is available.
+#
+# If a secret already exists in the cluster, its current values are shown
+# (in the clear) as the prompt defaults and take precedence over everything
+# described above; the environment/placeholder defaults apply only to a
+# secret that doesn't exist yet. At an optional prompt, enter "-" to clear
+# a value that already exists.
 set -euo pipefail
 
 NAMESPACE="${NAMESPACE:-luminary}"
@@ -67,6 +73,7 @@ DB_PASSWORD_DEFAULT="${LUMINARY_DATABASE_PASSWORD:-}"
 # "blank to skip" at the prompt.
 AUTH_ADMIN_PASSWORD_DEFAULT="${LUMINARY_ADMIN_PASSWORD:-}"
 AUTH_GUEST_PASSWORD_DEFAULT="${LUMINARY_GUEST_PASSWORD:-}"
+AUTH_EDITOR_PASSWORD_DEFAULT="${LUMINARY_EDITOR_PASSWORD:-}"
 PHOTOS_USERNAME_DEFAULT="${LUMINARY_PHOTOS_USERNAME:-}"
 PHOTOS_PASSWORD_DEFAULT="${LUMINARY_PHOTOS_PASSWORD:-}"
 OPENAI_API_KEY_DEFAULT="${LUMINARY_OPENAI_API_KEY:-}"
@@ -89,6 +96,42 @@ if ! oc get namespace "${NAMESPACE}" >/dev/null 2>&1; then
   echo "Namespace '${NAMESPACE}' does not exist, creating it."
   oc create namespace "${NAMESPACE}"
 fi
+
+secret_exists() {
+  oc get secret "$1" --namespace "${NAMESPACE}" >/dev/null 2>&1
+}
+
+secret_field() {
+  # $1=secret name $2=key -- decoded value, empty if the key is absent.
+  oc get secret "$1" --namespace "${NAMESPACE}" -o "jsonpath={.data.$2}" 2>/dev/null | base64 -d 2>/dev/null || true
+}
+
+# Defaults come from the cluster when the secret already exists (even for a
+# key it lacks: an optional key that isn't set stays unset by default); the
+# environment/placeholder defaults above are used only when there is no
+# secret yet.
+if secret_exists "${DB_SECRET_NAME}"; then
+  echo "Found existing ${DB_SECRET_NAME}; its values are the defaults."
+  DB_DEFAULT_NAME="$(secret_field "${DB_SECRET_NAME}" database)"
+  DB_DEFAULT_USERNAME="$(secret_field "${DB_SECRET_NAME}" username)"
+  DB_PASSWORD_DEFAULT="$(secret_field "${DB_SECRET_NAME}" password)"
+fi
+if secret_exists "${PHOTOS_SECRET_NAME}"; then
+  echo "Found existing ${PHOTOS_SECRET_NAME}; its values are the defaults."
+  PHOTOS_USERNAME_DEFAULT="$(secret_field "${PHOTOS_SECRET_NAME}" username)"
+  PHOTOS_PASSWORD_DEFAULT="$(secret_field "${PHOTOS_SECRET_NAME}" password)"
+fi
+if secret_exists "${OPENAI_SECRET_NAME}"; then
+  echo "Found existing ${OPENAI_SECRET_NAME}; its values are the defaults."
+  OPENAI_API_KEY_DEFAULT="$(secret_field "${OPENAI_SECRET_NAME}" apiKey)"
+fi
+if secret_exists "${AUTH_SECRET_NAME}"; then
+  echo "Found existing ${AUTH_SECRET_NAME}; its values are the defaults."
+  AUTH_ADMIN_PASSWORD_DEFAULT="$(secret_field "${AUTH_SECRET_NAME}" adminPassword)"
+  AUTH_GUEST_PASSWORD_DEFAULT="$(secret_field "${AUTH_SECRET_NAME}" guestPassword)"
+  AUTH_EDITOR_PASSWORD_DEFAULT="$(secret_field "${AUTH_SECRET_NAME}" editorPassword)"
+fi
+echo
 
 prompt_with_default() {
   # $1=prompt label $2=var name $3=default $4=silent(1/0) -- enter accepts
@@ -123,12 +166,13 @@ prompt_optional_visible() {
 
 prompt_secret() {
   # $1=prompt label $2=var name $3=default (may be empty) $4=required(1/0)
-  # Enter accepts the default. The bracket never echoes the actual default
-  # value (it may be a real secret pulled from the environment) -- only
-  # whether one is available.
+  # Enter accepts the default, which is shown in the bracket (fine in the
+  # terminal). Typed input is not echoed. For an optional value, "-" clears
+  # it (blank means "keep the default").
   local label="$1" var_name="$2" default="$3" required="$4" value="" bracket
   if [ -n "${default}" ]; then
-    bracket="press enter to use value from environment"
+    bracket="${default}"
+    [ "${required}" = "1" ] || bracket="${bracket}; '-' to clear"
   elif [ "${required}" = "1" ]; then
     bracket="required"
   else
@@ -139,6 +183,8 @@ prompt_secret() {
     echo
     if [ -z "${value}" ]; then
       value="${default}"
+    elif [ "${value}" = "-" ] && [ "${required}" != "1" ]; then
+      value=""
     fi
     if [ -n "${value}" ] || [ "${required}" != "1" ]; then
       break
@@ -174,6 +220,11 @@ prompt_secret "Admin password" AUTH_ADMIN_PASSWORD "${AUTH_ADMIN_PASSWORD_DEFAUL
 prompt_secret "Guest password (optional; blank = no guest password)" AUTH_GUEST_PASSWORD "${AUTH_GUEST_PASSWORD_DEFAULT}" 0
 if [ -n "${AUTH_GUEST_PASSWORD}" ] && [ "${AUTH_GUEST_PASSWORD}" = "${AUTH_ADMIN_PASSWORD}" ]; then
   echo "error: the guest password must differ from the admin password" >&2
+  exit 1
+fi
+prompt_secret "Editor password (optional; can correct face tags, blank = no editor password)" AUTH_EDITOR_PASSWORD "${AUTH_EDITOR_PASSWORD_DEFAULT}" 0
+if [ -n "${AUTH_EDITOR_PASSWORD}" ] && { [ "${AUTH_EDITOR_PASSWORD}" = "${AUTH_ADMIN_PASSWORD}" ] || [ "${AUTH_EDITOR_PASSWORD}" = "${AUTH_GUEST_PASSWORD}" ]; }; then
+  echo "error: the editor password must differ from the admin and guest passwords" >&2
   exit 1
 fi
 # Signs session cookies. Generated here and kept if the secret already
@@ -214,10 +265,13 @@ else
   echo "Skipped ${OPENAI_SECRET_NAME} (no API key given)"
 fi
 
-# guestPassword is only written when one was given (the chart reads it as optional).
+# guestPassword/editorPassword are only written when one was given (the chart reads them as optional).
 AUTH_SECRET_ARGS=(--from-literal=adminPassword="${AUTH_ADMIN_PASSWORD}" --from-literal=sessionSecret="${AUTH_SESSION_SECRET}")
 if [ -n "${AUTH_GUEST_PASSWORD}" ]; then
   AUTH_SECRET_ARGS+=(--from-literal=guestPassword="${AUTH_GUEST_PASSWORD}")
+fi
+if [ -n "${AUTH_EDITOR_PASSWORD}" ]; then
+  AUTH_SECRET_ARGS+=(--from-literal=editorPassword="${AUTH_EDITOR_PASSWORD}")
 fi
 oc create secret generic "${AUTH_SECRET_NAME}" \
   --namespace "${NAMESPACE}" \
@@ -225,7 +279,7 @@ oc create secret generic "${AUTH_SECRET_NAME}" \
   --dry-run=client -o yaml | oc apply -f -
 echo "Created/updated ${AUTH_SECRET_NAME}"
 
-unset DB_NAME DB_USERNAME DB_PASSWORD PHOTOS_USERNAME PHOTOS_PASSWORD OPENAI_API_KEY AUTH_ADMIN_PASSWORD AUTH_GUEST_PASSWORD AUTH_SESSION_SECRET AUTH_SECRET_ARGS
+unset DB_NAME DB_USERNAME DB_PASSWORD PHOTOS_USERNAME PHOTOS_PASSWORD OPENAI_API_KEY AUTH_ADMIN_PASSWORD AUTH_GUEST_PASSWORD AUTH_EDITOR_PASSWORD AUTH_SESSION_SECRET AUTH_SECRET_ARGS
 
 echo
 echo "Done. These secret names match deploy/helm/luminary/values.yaml's"
