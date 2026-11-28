@@ -232,7 +232,9 @@ fi
 # secret (or its sessionSecret key) to rotate it.
 AUTH_SESSION_SECRET="$(oc get secret "${AUTH_SECRET_NAME}" --namespace "${NAMESPACE}" -o jsonpath='{.data.sessionSecret}' 2>/dev/null | base64 -d 2>/dev/null || true)"
 if [ -z "${AUTH_SESSION_SECRET}" ]; then
-  AUTH_SESSION_SECRET="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 48)"
+  # `|| true`: head closes the pipe after 48 chars, so tr dies of SIGPIPE
+  # (141) and pipefail+set -e would otherwise abort the script silently.
+  AUTH_SESSION_SECRET="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 48 || true)"
 fi
 echo
 
