@@ -28,6 +28,7 @@ const PHOTO = {
 };
 
 const GUEST = { auth_enabled: true, guest_mode: true, authenticated: true, role: "guest", display_name: "Guest" };
+const EDITOR = { auth_enabled: true, guest_mode: true, authenticated: true, role: "editor", display_name: "Editor" };
 const ADMIN = { auth_enabled: true, guest_mode: true, authenticated: true, role: "admin", display_name: "Admin" };
 const SIGNED_OUT = { auth_enabled: true, guest_mode: false, authenticated: false, role: null, display_name: null };
 
@@ -89,6 +90,33 @@ describe("authentication in the GUI", () => {
 
     fireEvent.contextMenu(await screen.findByAltText("beach.jpg"));
     expect(document.querySelector(".tag-menu")).not.toBeNull();
+  });
+
+  it("gives an editor the Faces page but not Manage, and lets them open it and go back", async () => {
+    vi.spyOn(client, "fetchSession").mockResolvedValue(EDITOR);
+    vi.spyOn(client, "fetchUnmatchedPhotoIds").mockResolvedValue([]);
+    renderApp();
+
+    await screen.findByAltText("beach.jpg");
+    expect(screen.queryByText("Manage")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    // Job status is admin-only.
+    expect(fetchJobs).not.toHaveBeenCalled();
+    // No photo tag menu (tags are admin-only), no job controls.
+    fireEvent.contextMenu(screen.getByAltText("beach.jpg"));
+    expect(document.querySelector(".tag-menu")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Faces" }));
+    expect(await screen.findByRole("heading", { name: "Faces" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Back to gallery/ }));
+    expect(await screen.findByAltText("beach.jpg")).toBeInTheDocument();
+  });
+
+  it("shows guests and signed-out visitors no Faces button", async () => {
+    vi.spyOn(client, "fetchSession").mockResolvedValue(GUEST);
+    renderApp();
+    await screen.findByAltText("beach.jpg");
+    expect(screen.queryByRole("button", { name: "Faces" })).not.toBeInTheDocument();
   });
 
   it("signing in as admin from guest mode unlocks Manage", async () => {

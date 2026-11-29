@@ -3091,3 +3091,34 @@ textarea {
   color: inherit;
   cursor: pointer;
 }
+
+/* --- Faces page (FacesPage.jsx) --------------------------------------- */
+
+.faces-button svg {
+  display: block;
+}
+
+.faces-page-add {
+  margin: 0.5rem 0 0.75rem;
+}
+
+.faces-page-unmatched {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+.faces-page-unmatched-photo {
+  padding: 0;
+  border: 1px solid var(--border);
+  background: none;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.faces-page-unmatched-photo img {
+  width: 84px;
+  height: 84px;
+  object-fit: cover;
+}

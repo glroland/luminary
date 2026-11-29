@@ -36,6 +36,7 @@ def client(tmp_path, monkeypatch):
         "LUMINARY_GUEST_MODE_ENABLED",
         "LUMINARY_ADMIN_PASSWORD",
         "LUMINARY_GUEST_PASSWORD",
+        "LUMINARY_EDITOR_PASSWORD",
         "LUMINARY_SESSION_SECRET",
     ):
         monkeypatch.delenv(name, raising=False)

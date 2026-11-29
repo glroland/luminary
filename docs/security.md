@@ -23,7 +23,10 @@ passwords) and the seam where OAuth/OIDC plugs in later. Code: `api/src/app/auth
 | Role | Can |
 |---|---|
 | `guest` | Read photos, thumbnails, originals, sidebar trees (individuals, tags, trips, dates, locations), photo details, **chat/search** |
-| `admin` | Everything a guest can, plus every mutation and the Manage page |
+| `editor` | Everything a guest can, plus correcting face tagging: tag/untag a face to an *existing* individual, read an individual's tagged faces and face crops, and the Faces page. No creating/renaming/deleting individuals or groups, nothing else that changes data |
+| `admin` | Everything an editor can, plus every other mutation and the Manage page |
+
+Roles are ordered guest < editor < admin; a policy level means "this role or above".
 
 ## Deployment configuration
 
@@ -36,6 +39,7 @@ override any of it.
 | `LUMINARY_GUEST_MODE_ENABLED` | `false` | `true` | On: a visitor with no session is an anonymous guest, no login needed. Off: a session is required for anything. |
 | `LUMINARY_ADMIN_PASSWORD` | none | Secret | The v1 admin credential. Required when auth is on. |
 | `LUMINARY_GUEST_PASSWORD` | none | Secret (optional key) | A password that signs in as guest. Optional. |
+| `LUMINARY_EDITOR_PASSWORD` | none | Secret (optional key `editorPassword`) | A password that signs in as editor. Optional; must differ from the admin and guest passwords (startup fails otherwise). |
 | `LUMINARY_SESSION_SECRET` | none | Secret | HMAC key for session cookies. Required when auth is on. |
 | `LUMINARY_SESSION_TTL_HOURS` | `12` | | Session lifetime. |
 | `LUMINARY_SESSION_COOKIE_SECURE` | `auto` | | `true`/`false`/`auto` (Secure when the request arrived over HTTPS, per `X-Forwarded-Proto`). |
@@ -80,6 +84,7 @@ One table in `auth.py`, `ROUTE_POLICY`, maps every `(method, path)` to a level:
 
 - `public`: `/health`, `/auth/*`
 - `user`: any principal, guest included
+- `editor`: editor or admin (face tagging only: `POST`/`DELETE /faces/{id}/tag`, `GET /individuals/{id}/faces`, `GET /faces/{id}/thumbnail`)
 - `admin`: admin only
 
 A single app-level dependency (`enforce_policy`) looks the matched route up in the
@@ -88,8 +93,8 @@ table before the handler runs:
 - It **fails closed**: a route absent from the table is refused (`403`) even for an
   admin. Adding an endpoint without deciding its policy cannot silently expose it.
 - A test enumerates `app.routes` and asserts the table and the app agree exactly, and
-  that every non-GET route is `admin` except an explicit allowlist (login, logout,
-  chat).
+  that every non-GET route is `admin` except an explicit allowlist (login, logout, chat, face
+  tag/untag).
 - `401` means "no valid session"; `403` means "signed in, not allowed".
 - A few handlers narrow further inside the route (e.g. `GET /trips?status=dismissed` is
   Manage data, so it needs admin even though the active list is guest-readable).
@@ -128,7 +133,10 @@ Chat is the one POST guests may use, and it runs tools on the server, so the LLM
 - Auth off: behaves as admin, no sign-in control shown.
 - Guest (and auth on): no Manage link, no sync/refresh control, no tag/face/trip/
   rotate/delete controls, no jobs polling. The view cannot be set to "manage" for a
-  non-admin. A header control offers "Sign in" (admins see "Sign out").
+  non-admin. A header control offers "Sign in" (editors and admins see "Sign out").
+- Editor: as a guest, plus face tagging in the viewer and a "Faces" button (header,
+  upper right) for the Faces page (remove a face's tag, or open photos with unmatched
+  faces to tag them). Nothing there creates, renames, deletes or groups individuals.
 - Auth on, guest mode off, not signed in: only the login screen renders.
 - A `401` from any call returns the app to the session check/login; a `403` shows
   "admin only".

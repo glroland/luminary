@@ -6,6 +6,7 @@ from app import auth, chat
 
 ADMIN_PW = "correct-horse-admin"
 GUEST_PW = "plain-guest-pass"
+EDITOR_PW = "plain-editor-pass"
 SECRET = "s" * 32
 
 
@@ -306,7 +307,7 @@ def test_guest_can_list_an_individuals_photo_ids(guest_mode_client):
 
 def test_every_chat_tool_declares_a_role():
     assert set(chat._TOOL_ROLES) == set(chat._TOOL_HANDLERS)
-    assert all(role in (auth.GUEST, auth.ADMIN) for role in chat._TOOL_ROLES.values())
+    assert all(role in (auth.GUEST, auth.EDITOR, auth.ADMIN) for role in chat._TOOL_ROLES.values())
     offered = {tool["function"]["name"] for tool in chat._SEARCH_TOOLS + [chat._LOCATE_OBJECT_TOOL]}
     assert offered <= set(chat._TOOL_ROLES)
 
@@ -362,3 +363,78 @@ def test_about_deployment_details_are_admin_only(guest_mode_client):
     _login(guest_mode_client, ADMIN_PW)
     admin = guest_mode_client.get("/api/about").json()
     assert admin["photos_source"] and admin["database_host"]
+
+
+# --- editor role -----------------------------------------------------------------
+
+
+@pytest.fixture
+def editor_client(client, monkeypatch):
+    _auth_env(monkeypatch, guest_mode=True)
+    monkeypatch.setenv("LUMINARY_EDITOR_PASSWORD", EDITOR_PW)
+    assert _login(client, EDITOR_PW).status_code == 200
+    return client
+
+
+def test_editor_password_signs_in_as_editor(client, monkeypatch):
+    _auth_env(monkeypatch, guest_mode=True)
+    monkeypatch.setenv("LUMINARY_EDITOR_PASSWORD", EDITOR_PW)
+    response = _login(client, EDITOR_PW)
+    assert response.status_code == 200
+    assert response.json()["role"] == "editor"
+    assert client.get("/api/auth/session").json()["role"] == "editor"
+
+
+def test_editor_can_correct_faces_but_not_create_individuals_or_groups(editor_client):
+    c = editor_client
+    # Past the policy check: the face doesn't exist, so a 404, not a 403.
+    assert c.post("/api/faces/nope/tag", json={"person_id": "nope"}).status_code == 404
+    assert c.delete("/api/faces/nope/tag").status_code == 404
+    assert c.get("/api/individuals/nope/faces").status_code == 404
+    assert c.get("/api/faces/nope/thumbnail").status_code == 404
+    for method, path in [
+        ("post", "/api/individuals"),
+        ("patch", "/api/individuals/x"),
+        ("delete", "/api/individuals/x"),
+        ("post", "/api/individual-groups"),
+        ("patch", "/api/individual-groups/x"),
+        ("delete", "/api/individual-groups/x"),
+        ("post", "/api/tags"),
+        ("post", "/api/sync"),
+        ("post", "/api/faces/refresh"),
+        ("delete", "/api/purge"),
+        ("delete", "/api/photos/x"),
+        ("put", "/api/photos/x/rotation"),
+        ("delete", "/api/rejections/x"),
+        ("get", "/api/jobs"),
+        ("get", "/api/individuals/x/rejections"),
+    ]:
+        response = getattr(c, method)(path, **({"json": {}} if method in ("post", "put", "patch") else {}))
+        assert response.status_code == 403, f"{method} {path} -> {response.status_code}"
+
+
+def test_guest_cannot_correct_faces(guest_mode_client):
+    c = guest_mode_client
+    assert c.post("/api/faces/x/tag", json={"person_id": "y"}).status_code == 403
+    assert c.delete("/api/faces/x/tag").status_code == 403
+    assert c.get("/api/individuals/x/faces").status_code == 403
+    assert c.get("/api/faces/x/thumbnail").status_code == 403
+
+
+def test_editor_password_must_differ_from_the_others(monkeypatch):
+    _auth_env(monkeypatch, guest_mode=True)
+    monkeypatch.setenv("LUMINARY_EDITOR_PASSWORD", ADMIN_PW)
+    with pytest.raises(RuntimeError):
+        auth.validate_config()
+    monkeypatch.setenv("LUMINARY_EDITOR_PASSWORD", GUEST_PW)
+    with pytest.raises(RuntimeError):
+        auth.validate_config()
+    monkeypatch.setenv("LUMINARY_EDITOR_PASSWORD", EDITOR_PW)
+    auth.validate_config()
+
+
+def test_editor_ranks_between_guest_and_admin():
+    assert auth.role_allows(auth.EDITOR, auth.GUEST)
+    assert not auth.role_allows(auth.GUEST, auth.EDITOR)
+    assert not auth.role_allows(auth.EDITOR, auth.ADMIN)
+    assert auth.role_allows(auth.ADMIN, auth.EDITOR)

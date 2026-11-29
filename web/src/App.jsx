@@ -5,6 +5,7 @@ import LoginScreen from "./components/LoginScreen.jsx";
 import { useAuth } from "./auth.jsx";
 import ChatWidget from "./components/ChatWidget.jsx";
 import Logo from "./components/Logo.jsx";
+import FacesPage from "./components/FacesPage.jsx";
 import ManagementPage from "./components/ManagementPage.jsx";
 import PhotoGrid from "./components/PhotoGrid.jsx";
 import PhotoModal from "./components/PhotoModal.jsx";
@@ -127,7 +128,7 @@ function comparePhotos(a, b, sortOrder) {
 export default function App() {
   // Who is using the app. The API enforces the same rules (docs/security.md);
   // here it decides what to show.
-  const { loading: authLoading, authenticated, isAdmin, canSignIn, authEnabled, logout } = useAuth();
+  const { loading: authLoading, authenticated, isAdmin, isEditor, canSignIn, authEnabled, logout } = useAuth();
   const [loginOpen, setLoginOpen] = useState(false);
   const [photos, setPhotos] = useState([]);
   const [selectedPhoto, setSelectedPhoto] = useState(null);
@@ -141,9 +142,18 @@ export default function App() {
   // GET /api/jobs) -- null until first fetched.
   const [jobs, setJobs] = useState(null);
   const previousJobsActiveRef = useRef(null);
-  const [requestedView, setView] = useState("gallery"); // "gallery" | "manage"
-  // Only an admin may see the Manage page, whatever was asked for.
-  const view = isAdmin ? requestedView : "gallery";
+  const [requestedView, setView] = useState("gallery"); // "gallery" | "manage" | "faces"
+  // Only an admin may see the Manage page and only an editor (or admin) the
+  // Faces page, whatever was asked for.
+  const view =
+    requestedView === "manage" && isAdmin
+      ? "manage"
+      : requestedView === "faces" && isEditor
+        ? "faces"
+        : "gallery";
+  // The Faces page opens photos with the face boxes already showing, and
+  // reloads its lists when the viewer closes (faces may have been tagged).
+  const [facesReloadKey, setFacesReloadKey] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // null means no filter (all photos); otherwise a directory path as it
   // appears in photo.filename, matched by directoryOf() below including
@@ -844,12 +854,27 @@ export default function App() {
             >
               <span aria-hidden="true">{theme === "dark" ? "\u2600" : "\u263E"}</span>
             </button>
+            {isEditor && (
+              <button
+                type="button"
+                className="theme-toggle faces-button"
+                onClick={() => setView((prev) => (prev === "faces" ? "gallery" : "faces"))}
+                aria-label="Faces"
+                title="Correct face tagging"
+                aria-pressed={view === "faces"}
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <circle cx="12" cy="8" r="4" />
+                  <path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" />
+                </svg>
+              </button>
+            )}
             {canSignIn && (
               <button type="button" className="signin-button" onClick={() => setLoginOpen(true)}>
                 Sign in
               </button>
             )}
-            {authEnabled && isAdmin && (
+            {authEnabled && isEditor && (
               <button type="button" className="signin-button" onClick={() => logout()}>
                 Sign out
               </button>
@@ -872,7 +897,18 @@ export default function App() {
             {error}
           </p>
         )}
-        {view === "manage" ? (
+        {view === "faces" ? (
+          <FacesPage
+            individuals={individuals}
+            photos={photos}
+            reloadKey={facesReloadKey}
+            onBack={() => {
+              setView("gallery");
+              loadIndividuals();
+            }}
+            onOpenPhoto={(photo) => handleSelectPhoto(photo)}
+          />
+        ) : view === "manage" ? (
           <ManagementPage
             jobs={jobs}
             onJobsChange={refreshJobs}
@@ -960,12 +996,16 @@ export default function App() {
           photos={visiblePhotos}
           origin={modalOrigin}
           chatBoxes={chatBoxes}
+          facesOnOpen={view === "faces"}
           onNavigate={setSelectedPhoto}
           onRotate={isAdmin ? handleRotatePhoto : null}
           onClose={() => {
             setSelectedPhoto(null);
             // Tags may have been added/removed on this photo in the modal.
             loadTags();
+            // So may faces; the Faces page (if showing) re-fetches.
+            loadIndividuals();
+            setFacesReloadKey((prev) => prev + 1);
           }}
         />
       </div>

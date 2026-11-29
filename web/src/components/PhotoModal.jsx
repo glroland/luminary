@@ -122,10 +122,12 @@ export default function PhotoModal({
   origin = null,
   chatBoxes: boxes = NO_BOXES,
   onRotate: onRotateProp = null,
+  facesOnOpen = false,
 }) {
   // Everything that changes data (rotate, tag, add people/tags) is for
   // admins; the API refuses it to anyone else too (docs/security.md).
-  const { isAdmin } = useAuth();
+  // Correcting face tags is also open to editors.
+  const { isAdmin, isEditor } = useAuth();
   const onRotate = isAdmin ? onRotateProp : null;
   const photoIndex = photo && photos && onNavigate ? photos.findIndex((candidate) => candidate.id === photo.id) : -1;
   const previousPhoto = photoIndex > 0 ? photos[photoIndex - 1] : null;
@@ -337,7 +339,7 @@ export default function PhotoModal({
   }
 
   useEffect(() => {
-    setShowFaces(false);
+    setShowFaces(facesOnOpen);
     setFaceBoxes(null);
     setFacesError(null);
     setTagMenu(null);
@@ -524,7 +526,7 @@ export default function PhotoModal({
   }, [menuOpen]);
 
   function handleFaceMouseDown(event, faceId) {
-    if (!isAdmin || event.button !== 2) return;
+    if (!isEditor || event.button !== 2) return;
     // The actual menu-open signal is the "contextmenu" event below -- this
     // preventDefault just stops any other native right-click handling on
     // mousedown itself, mirroring handleFaceContextMenu.
@@ -744,8 +746,8 @@ export default function PhotoModal({
                     key={box.id ?? index}
                     className={`photo-modal-bbox photo-modal-bbox-face${box.kind === "pet" ? " photo-modal-bbox-pet" : ""}${box.person_id ? " photo-modal-bbox-face-tagged" : ""}`}
                     style={boxStyle(box, photo, imgRect)}
-                    onMouseDown={box.id && isAdmin ? (event) => handleFaceMouseDown(event, box.id) : undefined}
-                    onContextMenu={box.id && isAdmin ? handleFaceContextMenu : undefined}
+                    onMouseDown={box.id && isEditor ? (event) => handleFaceMouseDown(event, box.id) : undefined}
+                    onContextMenu={box.id && isEditor ? handleFaceContextMenu : undefined}
                   >
                     {taggedName && <span className="photo-modal-bbox-label">{taggedName}</span>}
                     {box.detection_confidence != null && (

@@ -529,6 +529,12 @@ def get_guest_password() -> Optional[str]:
     return os.environ.get("LUMINARY_GUEST_PASSWORD") or None
 
 
+def get_editor_password() -> Optional[str]:
+    """Optional. A password that signs in as an editor (may correct face
+    tagging, nothing else that changes data)."""
+    return os.environ.get("LUMINARY_EDITOR_PASSWORD") or None
+
+
 def get_session_secret() -> Optional[str]:
     return os.environ.get("LUMINARY_SESSION_SECRET") or None
 

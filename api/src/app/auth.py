@@ -3,7 +3,7 @@
 Summary:
 
 - ``Principal`` is the only thing the rest of the app knows about the caller:
-  who (``subject``), what they may do (``role``: ``guest`` or ``admin``) and how
+  who (``subject``), what they may do (``role``: ``guest``, ``editor`` or ``admin``) and how
   they proved it (``provider``).
 - An ``AuthProvider`` turns credentials into a ``Principal``. v1 has one,
   ``PasswordProvider`` (a shared admin password and an optional shared guest
@@ -30,6 +30,7 @@ from fastapi import HTTPException, Request
 from .config import (
     get_admin_password,
     get_auth_enabled,
+    get_editor_password,
     get_guest_mode_enabled,
     get_guest_password,
     get_session_cookie_secure,
@@ -40,8 +41,9 @@ from .config import (
 logger = logging.getLogger(__name__)
 
 GUEST = "guest"
+EDITOR = "editor"  # may correct face tagging; cannot create individuals/groups
 ADMIN = "admin"
-_RANK = {GUEST: 1, ADMIN: 2}
+_RANK = {GUEST: 1, EDITOR: 2, ADMIN: 3}
 
 SESSION_COOKIE = "luminary_session"
 MIN_SESSION_SECRET_LENGTH = 16
@@ -49,6 +51,7 @@ MIN_SESSION_SECRET_LENGTH = 16
 # Policy levels for ROUTE_POLICY.
 PUBLIC = "public"  # no session needed
 USER = "user"  # any principal, guest included
+EDITOR_UP = "editor"  # editor or admin
 ADMIN_ONLY = "admin"
 
 
@@ -62,6 +65,11 @@ class Principal:
     @property
     def is_admin(self) -> bool:
         return self.role == ADMIN
+
+    @property
+    def is_editor(self) -> bool:
+        """Editor or admin."""
+        return role_allows(self.role, EDITOR)
 
 
 def role_allows(role: Optional[str], required: str) -> bool:
@@ -85,6 +93,7 @@ def validate_config() -> None:
         return
     admin_password = get_admin_password()
     guest_password = get_guest_password()
+    editor_password = get_editor_password()
     secret = get_session_secret()
     if not admin_password:
         raise RuntimeError("LUMINARY_AUTH_ENABLED is on but LUMINARY_ADMIN_PASSWORD is not set")
@@ -95,10 +104,16 @@ def validate_config() -> None:
         )
     if guest_password and hmac.compare_digest(_digest(admin_password), _digest(guest_password)):
         raise RuntimeError("LUMINARY_GUEST_PASSWORD must differ from LUMINARY_ADMIN_PASSWORD")
+    if editor_password:
+        if hmac.compare_digest(_digest(admin_password), _digest(editor_password)):
+            raise RuntimeError("LUMINARY_EDITOR_PASSWORD must differ from LUMINARY_ADMIN_PASSWORD")
+        if guest_password and hmac.compare_digest(_digest(guest_password), _digest(editor_password)):
+            raise RuntimeError("LUMINARY_EDITOR_PASSWORD must differ from LUMINARY_GUEST_PASSWORD")
     logger.info(
-        "Authentication enabled; guest mode %s; guest password %s",
+        "Authentication enabled; guest mode %s; guest password %s; editor password %s",
         "on" if get_guest_mode_enabled() else "off",
         "set" if guest_password else "not set",
+        "set" if editor_password else "not set",
     )
 
 
@@ -118,7 +133,7 @@ def _digest(value: str) -> bytes:
 
 
 class PasswordProvider:
-    """v1: one shared admin password and an optional shared guest password."""
+    """v1: one shared admin password and optional shared editor and guest passwords."""
 
     name = "password"
 
@@ -130,10 +145,14 @@ class PasswordProvider:
         # Both comparisons always run, so timing doesn't say which one was closer.
         admin_password = get_admin_password()
         guest_password = get_guest_password()
+        editor_password = get_editor_password()
         is_admin = bool(admin_password) and hmac.compare_digest(supplied_digest, _digest(admin_password))
+        is_editor = bool(editor_password) and hmac.compare_digest(supplied_digest, _digest(editor_password))
         is_guest = bool(guest_password) and hmac.compare_digest(supplied_digest, _digest(guest_password))
         if is_admin:
             return Principal(subject="admin", role=ADMIN, provider=self.name, display_name="Admin")
+        if is_editor:
+            return Principal(subject="editor", role=EDITOR, provider=self.name, display_name="Editor")
         if is_guest:
             return Principal(subject="guest", role=GUEST, provider=self.name, display_name="Guest")
         return None
@@ -280,6 +299,13 @@ def current_principal(request: Request) -> Principal:
     return principal
 
 
+def require_editor(request: Request) -> Principal:
+    principal = current_principal(request)
+    if not principal.is_editor:
+        raise HTTPException(status_code=403, detail="Editor access required")
+    return principal
+
+
 def require_admin(request: Request) -> Principal:
     principal = current_principal(request)
     if not principal.is_admin:
@@ -322,6 +348,11 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # chat: a POST, but read-only; its tools are role-checked in chat.py
     ("POST", "/api/chat"): USER,
     ("POST", "/api/photos/{photo_id}/chat"): USER,
+    # editor (or admin): correct face tagging, and read what that needs
+    ("POST", "/api/faces/{face_id}/tag"): EDITOR_UP,
+    ("DELETE", "/api/faces/{face_id}/tag"): EDITOR_UP,
+    ("GET", "/api/individuals/{person_id}/faces"): EDITOR_UP,
+    ("GET", "/api/faces/{face_id}/thumbnail"): EDITOR_UP,
     # admin: changes
     ("POST", "/api/photos"): ADMIN_ONLY,
     ("DELETE", "/api/photos/{photo_id}"): ADMIN_ONLY,
@@ -338,9 +369,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/api/individual-groups"): ADMIN_ONLY,
     ("PATCH", "/api/individual-groups/{group_id}"): ADMIN_ONLY,
     ("DELETE", "/api/individual-groups/{group_id}"): ADMIN_ONLY,
-    ("POST", "/api/faces/{face_id}/tag"): ADMIN_ONLY,
-    ("DELETE", "/api/faces/{face_id}/tag"): ADMIN_ONLY,
-    ("DELETE", "/api/rejections/{rejection_id}"): ADMIN_ONLY,
+            ("DELETE", "/api/rejections/{rejection_id}"): ADMIN_ONLY,
     ("POST", "/api/homes"): ADMIN_ONLY,
     ("PATCH", "/api/homes/{home_id}"): ADMIN_ONLY,
     ("POST", "/api/homes/{home_id}/confirm"): ADMIN_ONLY,
@@ -371,10 +400,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/api/duplicates/refresh"): ADMIN_ONLY,
     ("GET", "/api/duplicates/refresh/status"): ADMIN_ONLY,
     # admin: data only the Manage page reads
-    ("GET", "/api/individuals/{person_id}/faces"): ADMIN_ONLY,
-    ("GET", "/api/individuals/{person_id}/rejections"): ADMIN_ONLY,
-    ("GET", "/api/faces/{face_id}/thumbnail"): ADMIN_ONLY,
-    ("GET", "/api/rejections/{rejection_id}/thumbnail"): ADMIN_ONLY,
+        ("GET", "/api/individuals/{person_id}/rejections"): ADMIN_ONLY,
+        ("GET", "/api/rejections/{rejection_id}/thumbnail"): ADMIN_ONLY,
     ("GET", "/api/homes"): ADMIN_ONLY,
     ("GET", "/api/duplicates/csv"): ADMIN_ONLY,
     ("GET", "/api/photos/duplicates/csv"): ADMIN_ONLY,
@@ -384,6 +411,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
 
 # Non-GET routes that are not admin-only, and why (checked by the tests).
 NON_ADMIN_MUTATIONS = {
+    ("POST", "/api/faces/{face_id}/tag"),
+    ("DELETE", "/api/faces/{face_id}/tag"),
     ("POST", "/api/auth/login"),
     ("POST", "/api/auth/logout"),
     ("POST", "/api/chat"),
@@ -407,6 +436,9 @@ def enforce_policy(request: Request) -> None:
     if principal is None:
         raise HTTPException(status_code=401, detail="Sign in required")
     request.state.principal = principal
+    if policy == EDITOR_UP and not principal.is_editor:
+        logger.warning("Refused %s %s for %s (%s)", request.method, path, principal.subject, principal.role)
+        raise HTTPException(status_code=403, detail="Editor access required")
     if policy == ADMIN_ONLY and not principal.is_admin:
         logger.warning("Refused %s %s for %s (%s)", request.method, path, principal.subject, principal.role)
         raise HTTPException(status_code=403, detail="Administrator access required")

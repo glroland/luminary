@@ -83,6 +83,12 @@ spec:
                   name: {{ .Values.env.auth.credentialsSecret }}
                   key: guestPassword
                   optional: true
+            - name: LUMINARY_EDITOR_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.env.auth.credentialsSecret }}
+                  key: editorPassword
+                  optional: true
             {{- end }}
             - name: LUMINARY_CORS_ORIGINS
               value: {{ .Values.env.corsOrigins | quote }}

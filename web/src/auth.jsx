@@ -14,6 +14,8 @@ const OPEN_SESSION = {
   authenticated: true,
   role: "admin",
   isAdmin: true,
+  // Editor or admin: may correct face tagging.
+  isEditor: true,
   displayName: "",
   // Whether a "Sign in" control makes sense (auth on and not already admin).
   canSignIn: false,
@@ -30,6 +32,7 @@ function toSession(info) {
     authenticated: Boolean(info.authenticated),
     role: info.role ?? null,
     isAdmin: info.role === "admin",
+    isEditor: info.role === "admin" || info.role === "editor",
     displayName: info.display_name ?? "",
   };
 }
