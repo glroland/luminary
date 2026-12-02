@@ -36,6 +36,9 @@ DEFAULT_ROTATION_MINUTES = 15
 MIN_ROTATION_MINUTES = 1
 MAX_ROTATION_MINUTES = 1440
 
+TRANSITIONS = ("fade", "fade_through_black", "slide", "zoom", "random")
+DEFAULT_TRANSITION = "fade"
+
 MIN_TOKEN_LENGTH = 16
 MAX_TOKEN_LENGTH = 128
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -139,6 +142,7 @@ def _row_to_album(conn, row: dict) -> dict:
         "tag_match": row["tag_match"],
         "individual_match": row["individual_match"],
         "rotation_minutes": row["rotation_minutes"],
+        "transition": row["transition"],
         "tag_ids": tag_ids,
         "individual_ids": individual_ids,
         "manual_photo_count": manual,
@@ -188,7 +192,12 @@ def list_manual_photo_ids(album_id: str) -> Optional[list[str]]:
         return [row["photo_id"] for row in rows]
 
 
-def _validate(date_from, date_to, tag_match, individual_match, rotation_minutes=DEFAULT_ROTATION_MINUTES) -> None:
+def _validate(
+    date_from, date_to, tag_match, individual_match,
+    rotation_minutes=DEFAULT_ROTATION_MINUTES, transition=DEFAULT_TRANSITION,
+) -> None:
+    if transition not in TRANSITIONS:
+        raise AlbumInvalid(f"transition must be one of: {', '.join(TRANSITIONS)}")
     if (
         isinstance(rotation_minutes, bool)
         or not isinstance(rotation_minutes, int)
@@ -218,15 +227,16 @@ def create_album(
     tag_ids: Optional[list[str]] = None,
     individual_ids: Optional[list[str]] = None,
     rotation_minutes: int = DEFAULT_ROTATION_MINUTES,
+    transition: str = DEFAULT_TRANSITION,
 ) -> dict:
     """Raises psycopg.errors.UniqueViolation for a duplicate name (router -> 409)."""
-    _validate(date_from, date_to, tag_match, individual_match, rotation_minutes)
+    _validate(date_from, date_to, tag_match, individual_match, rotation_minutes, transition)
     album_id = str(uuid.uuid4())
     with get_connection() as conn:
         conn.execute(
             "INSERT INTO albums (id, name, date_from, date_to, tag_match, individual_match, "
-            "rotation_minutes, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-            (album_id, name, date_from, date_to, tag_match, individual_match, rotation_minutes,
+            "rotation_minutes, transition, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (album_id, name, date_from, date_to, tag_match, individual_match, rotation_minutes, transition,
              datetime.now(timezone.utc).isoformat()),
         )
         _replace_links(conn, "album_tags", "tag_id", album_id, tag_ids or [])
@@ -244,14 +254,14 @@ def update_album(album_id: str, **fields) -> Optional[dict]:
         if not row:
             return None
         merged = {k: fields.get(k, row[k]) for k in
-                  ("name", "date_from", "date_to", "tag_match", "individual_match", "rotation_minutes")}
+                  ("name", "date_from", "date_to", "tag_match", "individual_match", "rotation_minutes", "transition")}
         _validate(merged["date_from"], merged["date_to"], merged["tag_match"], merged["individual_match"],
-                  merged["rotation_minutes"])
+                  merged["rotation_minutes"], merged["transition"])
         conn.execute(
             "UPDATE albums SET name = %s, date_from = %s, date_to = %s, tag_match = %s, "
-            "individual_match = %s, rotation_minutes = %s WHERE id = %s",
+            "individual_match = %s, rotation_minutes = %s, transition = %s WHERE id = %s",
             (merged["name"], merged["date_from"], merged["date_to"], merged["tag_match"],
-             merged["individual_match"], merged["rotation_minutes"], album_id),
+             merged["individual_match"], merged["rotation_minutes"], merged["transition"], album_id),
         )
         if "tag_ids" in fields:
             _replace_links(conn, "album_tags", "tag_id", album_id, fields["tag_ids"] or [])

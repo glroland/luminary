@@ -159,6 +159,11 @@
             "default": "any",
             "title": "Tag Match",
             "type": "string"
+          },
+          "transition": {
+            "default": "fade",
+            "title": "Transition",
+            "type": "string"
           }
         },
         "required": [
@@ -475,6 +480,11 @@
           "tag_match": {
             "default": "any",
             "title": "Tag Match",
+            "type": "string"
+          },
+          "transition": {
+            "default": "fade",
+            "title": "Transition",
             "type": "string"
           }
         },
@@ -2651,6 +2661,17 @@
               }
             ],
             "title": "Tag Match"
+          },
+          "transition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transition"
           }
         },
         "title": "UpdateAlbumRequest",

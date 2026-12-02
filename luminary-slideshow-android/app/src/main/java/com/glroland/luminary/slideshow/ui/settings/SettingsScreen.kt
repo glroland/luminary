@@ -16,7 +16,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.foundation.layout.Box
 import com.glroland.luminary.slideshow.data.MAX_TRANSITION_MS
 import com.glroland.luminary.slideshow.data.MIN_TRANSITION_MS
-import com.glroland.luminary.slideshow.data.TransitionStyle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -152,28 +151,6 @@ fun SettingsScreen(
                 viewModel.update { it.copy(keepScreenOn = on) }
             }
 
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Transition")
-                var menuOpen by remember { mutableStateOf(false) }
-                Box {
-                    OutlinedButton(onClick = { menuOpen = true }) { Text(form.transitionStyle.label) }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        TransitionStyle.entries.forEach { style ->
-                            DropdownMenuItem(
-                                text = { Text(style.label) },
-                                onClick = {
-                                    menuOpen = false
-                                    viewModel.update { it.copy(transitionStyle = style) }
-                                },
-                            )
-                        }
-                    }
-                }
-            }
             Column {
                 Text("Transition length: %.1f s".format(form.transitionMillis / 1000f))
                 Slider(

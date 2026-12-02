@@ -16,6 +16,16 @@ enum class TransitionStyle(val label: String) {
         private val concrete = listOf(Fade, FadeThroughBlack, Slide, Zoom)
 
         fun fromName(name: String?): TransitionStyle = entries.firstOrNull { it.name == name } ?: Fade
+
+        /** The server's wire name (`fade_through_black`); null when absent or unknown, so the caller can fall back. */
+        fun fromHeader(value: String?): TransitionStyle? = when (value?.trim()?.lowercase()) {
+            "fade" -> Fade
+            "fade_through_black" -> FadeThroughBlack
+            "slide" -> Slide
+            "zoom" -> Zoom
+            "random" -> Random
+            else -> null
+        }
     }
 }
 

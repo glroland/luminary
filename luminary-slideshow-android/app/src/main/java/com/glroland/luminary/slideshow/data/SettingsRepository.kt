@@ -21,7 +21,6 @@ data class Settings(
     val keepScreenOn: Boolean = true,
     /** Wait between attempts while the server can't be reached. */
     val retrySeconds: Int = DEFAULT_RETRY_SECONDS,
-    val transitionStyle: TransitionStyle = TransitionStyle.Fade,
     val transitionMillis: Int = DEFAULT_TRANSITION_MS,
     val kenBurns: Boolean = false,
 ) {
@@ -48,7 +47,6 @@ class SettingsRepository(
                 defaultIntervalSeconds = p[INTERVAL] ?: Settings.DEFAULT_INTERVAL_SECONDS,
                 keepScreenOn = p[KEEP_ON] ?: true,
                 retrySeconds = (p[RETRY] ?: Settings.DEFAULT_RETRY_SECONDS).coerceIn(MIN_RETRY_SECONDS, MAX_RETRY_SECONDS),
-                transitionStyle = TransitionStyle.fromName(p[TRANSITION]),
                 transitionMillis = clampTransitionMs(p[TRANSITION_MS] ?: DEFAULT_TRANSITION_MS),
                 kenBurns = p[KEN_BURNS] ?: false,
             )
@@ -63,7 +61,6 @@ class SettingsRepository(
             p[INTERVAL] = s.defaultIntervalSeconds
             p[KEEP_ON] = s.keepScreenOn
             p[RETRY] = s.retrySeconds
-            p[TRANSITION] = s.transitionStyle.name
             p[TRANSITION_MS] = clampTransitionMs(s.transitionMillis)
             p[KEN_BURNS] = s.kenBurns
             // Drop keys left behind by removed/renamed settings.
@@ -78,12 +75,11 @@ class SettingsRepository(
         val INTERVAL = intPreferencesKey("default_interval_seconds")
         val KEEP_ON = booleanPreferencesKey("keep_screen_on")
         val RETRY = intPreferencesKey("retry_seconds")
-        val TRANSITION = stringPreferencesKey("transition_style")
         val TRANSITION_MS = intPreferencesKey("transition_ms")
         val KEN_BURNS = booleanPreferencesKey("ken_burns")
 
         /** Every key this class reads or writes. Add new keys here, or save() will delete them. */
         val KNOWN_KEYS: Set<Preferences.Key<*>> =
-            setOf(URL, TOKEN, MAX_DIMENSION, INTERVAL, KEEP_ON, RETRY, TRANSITION, TRANSITION_MS, KEN_BURNS)
+            setOf(URL, TOKEN, MAX_DIMENSION, INTERVAL, KEEP_ON, RETRY, TRANSITION_MS, KEN_BURNS)
     }
 }

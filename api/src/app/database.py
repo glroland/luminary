@@ -272,6 +272,7 @@ def init_db() -> None:
         # Slideshow interval and remote-access tokens -- see albums.py and
         # db/create_tables.sql.
         conn.execute("ALTER TABLE albums ADD COLUMN IF NOT EXISTS rotation_minutes INTEGER NOT NULL DEFAULT 15")
+        conn.execute("ALTER TABLE albums ADD COLUMN IF NOT EXISTS transition TEXT NOT NULL DEFAULT 'fade'")
         conn.execute(
             "CREATE TABLE IF NOT EXISTS album_tokens ("
             "token TEXT PRIMARY KEY, album_id TEXT NOT NULL, label TEXT, "

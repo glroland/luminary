@@ -136,12 +136,16 @@ def test_returns_an_image_and_how_long_to_show_it(client, tmp_path):
     assert response.headers["content-type"].startswith("image/")
     assert response.headers["x-luminary-display-seconds"] == "1200"
     assert response.headers["x-luminary-photo-id"] == photo_id
+    assert response.headers["x-luminary-transition"] == "fade"
     assert response.headers["cache-control"] == "no-store"
     assert Image.open(io.BytesIO(response.content)).size == (40, 20)
     # the interval is read fresh on every call
     client.patch(f"/api/albums/{album['id']}", json={"rotation_minutes": 1})
     again = client.get("/api/remote/album/image", headers=bearer(token))
     assert again.headers["x-luminary-display-seconds"] == "60"
+    client.patch(f"/api/albums/{album['id']}", json={"transition": "slide"})
+    slid = client.get("/api/remote/album/image", headers=bearer(token))
+    assert slid.headers["x-luminary-transition"] == "slide"
     listed = client.get(f"/api/albums/{album['id']}/tokens").json()["tokens"]
     assert next(t for t in listed if t["token"] == token)["last_used_at"]
 
@@ -182,6 +186,7 @@ def test_an_empty_album_is_204_with_the_interval(client):
     r = client.get("/api/remote/album/image", headers=bearer(token))
     assert r.status_code == 204
     assert r.headers["x-luminary-display-seconds"] == "180"
+    assert r.headers["x-luminary-transition"] == "fade"
 
 
 def test_a_missing_original_is_204_not_an_error(client):

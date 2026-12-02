@@ -27,10 +27,15 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 
 /** Identity-compared on purpose: every new slide crossfades, even a repeat of the same photo. */
-class Slide(val bitmap: Bitmap, val photoId: String?, val displaySeconds: Int = 0)
+class Slide(
+    val bitmap: Bitmap,
+    val photoId: String?,
+    val displaySeconds: Int = 0,
+    /** From the album (`X-Luminary-Transition`); Fade when the server didn't say. */
+    val transition: TransitionStyle = TransitionStyle.Fade,
+)
 
 data class DisplaySettings(
-    val style: TransitionStyle = TransitionStyle.Fade,
     val millis: Int = DEFAULT_TRANSITION_MS,
     val kenBurns: Boolean = false,
 )
@@ -63,7 +68,7 @@ class SlideshowViewModel(
 
     /** Transition choices for the screen; live, so a change in Settings applies on return. */
     val display: StateFlow<DisplaySettings> = settingsRepository.settings
-        .map { DisplaySettings(it.transitionStyle, it.transitionMillis, it.kenBurns) }
+        .map { DisplaySettings(it.transitionMillis, it.kenBurns) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DisplaySettings())
 
     private val _offline = MutableStateFlow(false)
@@ -129,7 +134,12 @@ class SlideshowViewModel(
                         } else {
                             _offline.value = false
                             pending = Pending(
-                                Slide(bitmap, r.photoId, resolveDisplaySeconds(r.displaySeconds, settings.defaultIntervalSeconds)),
+                                Slide(
+                                    bitmap,
+                                    r.photoId,
+                                    resolveDisplaySeconds(r.displaySeconds, settings.defaultIntervalSeconds),
+                                    r.transition ?: TransitionStyle.Fade,
+                                ),
                                 resolveDisplaySeconds(r.displaySeconds, settings.defaultIntervalSeconds),
                             )
                         }

@@ -190,6 +190,18 @@ def test_deleting_a_tag_or_individual_or_photo_cleans_up(client):
 # --- rotation time and remote access ----------------------------------------------
 
 
+def test_transition_defaults_to_fade_and_validates(client):
+    album = make_album(client, name="Fades")
+    assert album["transition"] == "fade"
+    patched = client.patch(f"/api/albums/{album['id']}", json={"transition": "zoom"})
+    assert patched.json()["transition"] == "zoom"
+    assert client.get(f"/api/albums/{album['id']}").json()["transition"] == "zoom"
+    assert client.patch(f"/api/albums/{album['id']}", json={"transition": "spin"}).status_code == 422
+    assert client.patch(f"/api/albums/{album['id']}", json={"transition": None}).json()["transition"] == "zoom"
+    assert make_album(client, name="Rand", transition="random")["transition"] == "random"
+    assert client.post("/api/albums", json={"name": "Bad", "transition": "spin"}).status_code == 422
+
+
 def test_rotation_minutes_defaults_to_15_and_validates(client):
     album = make_album(client)
     assert album["rotation_minutes"] == 15

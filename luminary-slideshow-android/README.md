@@ -32,6 +32,9 @@ show a gear for a few seconds. On first launch (nothing configured) Settings ope
 
 - Display time comes from the server's header on every response, so changes made in
   the album take effect on the next fetch.
+- The slide transition (fade, fade through black, slide, zoom or random) also comes from the
+  album, in `X-Luminary-Transition`; there is no transition-style setting in the app. Without the
+  header it fades. Transition length and Ken Burns stay local settings.
 - The next photo is fetched and decoded ~20 s before the current one's time is up
   (immediately if the interval is shorter) and swapped in with a 1 s crossfade.
 - `204`: "Album is empty", polled again after the interval. `401`: polling stops.

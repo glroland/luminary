@@ -502,6 +502,8 @@ class Album(BaseModel):
     individual_match: str = "any"
     # How many minutes a remote display shows each image from this album.
     rotation_minutes: int = 15
+    # How a remote display changes slides: one of albums.TRANSITIONS.
+    transition: str = "fade"
     tag_ids: list[str] = []
     individual_ids: list[str] = []
     # Photos added by hand, and the album's current total (computed now).
@@ -525,6 +527,7 @@ class CreateAlbumRequest(BaseModel):
     tag_match: str = "any"
     individual_match: str = "any"
     rotation_minutes: int = 15
+    transition: str = "fade"
     tag_ids: list[str] = []
     individual_ids: list[str] = []
 
@@ -538,6 +541,7 @@ class UpdateAlbumRequest(BaseModel):
     tag_match: Optional[str] = None
     individual_match: Optional[str] = None
     rotation_minutes: Optional[int] = None
+    transition: Optional[str] = None
     tag_ids: Optional[list[str]] = None
     individual_ids: Optional[list[str]] = None
 

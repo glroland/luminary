@@ -65,6 +65,16 @@ class LuminaryApiTest {
     }
 
     @Test
+    fun `transition comes from the header and is null when missing or unknown`() {
+        server.enqueue(MockResponse().setBody(Buffer().write(byteArrayOf(1, 2, 3))).setHeader("X-Luminary-Transition", "zoom"))
+        server.enqueue(MockResponse().setBody(Buffer().write(byteArrayOf(1, 2, 3))))
+        server.enqueue(MockResponse().setBody(Buffer().write(byteArrayOf(1, 2, 3))).setHeader("X-Luminary-Transition", "spin"))
+        assertEquals(TransitionStyle.Zoom, (fetch() as FetchResult.Image).transition)
+        assertNull((fetch() as FetchResult.Image).transition)
+        assertNull((fetch() as FetchResult.Image).transition)
+    }
+
+    @Test
     fun `optional query params are omitted when not given`() {
         server.enqueue(MockResponse().setResponseCode(204))
         fetch()

@@ -159,6 +159,9 @@ CREATE TABLE IF NOT EXISTS album_individuals (
 -- view and edit them; they open GET /api/remote/album/image and nothing
 -- else. No FK: albums.delete_album removes an album's tokens.
 ALTER TABLE albums ADD COLUMN IF NOT EXISTS rotation_minutes INTEGER NOT NULL DEFAULT 15;
+-- How a remote display changes slides (X-Luminary-Transition): fade |
+-- fade_through_black | slide | zoom | random.
+ALTER TABLE albums ADD COLUMN IF NOT EXISTS transition TEXT NOT NULL DEFAULT 'fade';
 
 CREATE TABLE IF NOT EXISTS album_tokens (
     token TEXT PRIMARY KEY,

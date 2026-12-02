@@ -222,8 +222,9 @@ private fun kenBurnsDirection(seed: Int): Pair<Float, Float> = when (Math.floorM
 
 private fun transitionFor(display: DisplaySettings, target: SlideshowUiState): ContentTransform {
     val d = display.millis
-    val seed = (target as? SlideshowUiState.Showing)?.slide?.let(System::identityHashCode) ?: 0
-    return when (display.style.resolve(seed)) {
+    val slide = (target as? SlideshowUiState.Showing)?.slide
+    val seed = slide?.let(System::identityHashCode) ?: 0
+    return when ((slide?.transition ?: TransitionStyle.Fade).resolve(seed)) {
         TransitionStyle.FadeThroughBlack ->
             fadeIn(tween(d / 2, delayMillis = d / 2)) togetherWith fadeOut(tween(d / 2))
         TransitionStyle.Slide ->

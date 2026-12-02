@@ -3,6 +3,7 @@ package com.glroland.luminary.slideshow.data
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
+import org.junit.Assert.assertNull
 
 class TransitionsTest {
     @Test fun unknownNameFallsBackToFade() {
@@ -22,5 +23,12 @@ class TransitionsTest {
     @Test fun durationIsClamped() {
         assertEquals(MIN_TRANSITION_MS, clampTransitionMs(0))
         assertEquals(MAX_TRANSITION_MS, clampTransitionMs(99_999))
+    }
+
+    @Test fun headerValuesMapToStyles() {
+        assertEquals(TransitionStyle.FadeThroughBlack, TransitionStyle.fromHeader("fade_through_black"))
+        assertEquals(TransitionStyle.Random, TransitionStyle.fromHeader(" Random "))
+        assertNull(TransitionStyle.fromHeader("spin"))
+        assertNull(TransitionStyle.fromHeader(null))
     }
 }

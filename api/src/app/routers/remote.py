@@ -25,6 +25,7 @@ router = APIRouter()
 
 DISPLAY_SECONDS_HEADER = "X-Luminary-Display-Seconds"
 PHOTO_ID_HEADER = "X-Luminary-Photo-Id"
+TRANSITION_HEADER = "X-Luminary-Transition"
 # Keeps a client from asking for a huge or absurdly tiny rendering.
 MIN_MAX_DIMENSION = 64
 MAX_MAX_DIMENSION = 8192
@@ -64,9 +65,10 @@ def get_remote_album_image(
 
     headers = {
         DISPLAY_SECONDS_HEADER: str(album["rotation_minutes"] * 60),
+        TRANSITION_HEADER: album["transition"],
         "Cache-Control": "no-store",
         # Lets a browser-based client read the custom headers.
-        "Access-Control-Expose-Headers": f"{DISPLAY_SECONDS_HEADER}, {PHOTO_ID_HEADER}",
+        "Access-Control-Expose-Headers": f"{DISPLAY_SECONDS_HEADER}, {PHOTO_ID_HEADER}, {TRANSITION_HEADER}",
     }
     photo_id = albums.random_image_id(album, exclude)
     if photo_id is None:

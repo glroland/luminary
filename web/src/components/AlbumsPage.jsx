@@ -49,6 +49,15 @@ export default function AlbumsPage({
     }
   }
 
+  async function handleTransitionChange(albumId, transition) {
+    try {
+      await onUpdateAlbum(albumId, { transition });
+      setError(null);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   function toggleExpanded(albumId) {
     setExpandedIds((prev) => {
       const next = new Set(prev);
@@ -130,7 +139,13 @@ export default function AlbumsPage({
                 </div>
 
                 {expanded && (
-                  <RotationControl album={album} onChange={(minutes) => handleRotationChange(album.id, minutes)} />
+                  <>
+                    <RotationControl album={album} onChange={(minutes) => handleRotationChange(album.id, minutes)} />
+                    <TransitionControl
+                      album={album}
+                      onChange={(transition) => handleTransitionChange(album.id, transition)}
+                    />
+                  </>
                 )}
                 {expanded && isAdmin && <TokenSection album={album} onError={setError} />}
 
@@ -214,6 +229,37 @@ function RotationControl({ album, onChange }) {
         minutes
       </label>{" "}
       <span className="management-hint">Used by remote displays (the phone and tablet apps).</span>
+    </div>
+  );
+}
+
+const TRANSITIONS = [
+  ["fade", "Fade"],
+  ["fade_through_black", "Fade through black"],
+  ["slide", "Slide"],
+  ["zoom", "Zoom"],
+  ["random", "Random"],
+];
+
+// How remote displays change from one image to the next.
+function TransitionControl({ album, onChange }) {
+  return (
+    <div className="management-individual-faces">
+      <label>
+        Transition{" "}
+        <select
+          value={album.transition ?? "fade"}
+          aria-label={`Transition for ${album.name}`}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          {TRANSITIONS.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>{" "}
+      <span className="management-hint">Used by the Android slideshow app.</span>
     </div>
   );
 }

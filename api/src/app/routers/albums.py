@@ -47,6 +47,7 @@ def create_album(body: CreateAlbumRequest) -> dict:
             body.tag_ids,
             body.individual_ids,
             body.rotation_minutes,
+            body.transition,
         )
     except albums.AlbumInvalid as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -67,7 +68,7 @@ def update_album(album_id: str, body: UpdateAlbumRequest) -> dict:
     fields = {key: getattr(body, key) for key in body.model_fields_set}
     if "name" in fields:
         fields["name"] = _name(fields["name"] or "")
-    for key in ("tag_match", "individual_match", "rotation_minutes"):
+    for key in ("tag_match", "individual_match", "rotation_minutes", "transition"):
         if key in fields and fields[key] is None:
             del fields[key]
     try:

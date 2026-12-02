@@ -21,6 +21,8 @@ sealed interface FetchResult {
         val contentType: String?,
         val photoId: String?,
         val displaySeconds: Int?,
+        /** The album's transition from `X-Luminary-Transition`; null when absent. */
+        val transition: TransitionStyle? = null,
     ) : FetchResult
 
     /** 204: the album is empty (the interval header is still sent). */
@@ -102,6 +104,7 @@ class LuminaryApi(private val client: OkHttpClient = defaultClient()) {
                         contentType = response.header("Content-Type"),
                         photoId = response.header(HEADER_PHOTO_ID)?.trim()?.ifEmpty { null },
                         displaySeconds = seconds,
+                        transition = TransitionStyle.fromHeader(response.header(HEADER_TRANSITION)),
                     )
                 }
             }
@@ -118,6 +121,7 @@ class LuminaryApi(private val client: OkHttpClient = defaultClient()) {
     companion object {
         const val PATH = "api/remote/album/image"
         const val HEADER_SECONDS = "X-Luminary-Display-Seconds"
+        const val HEADER_TRANSITION = "X-Luminary-Transition"
         const val HEADER_PHOTO_ID = "X-Luminary-Photo-Id"
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
