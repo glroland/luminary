@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,8 +40,16 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.glroland.luminary.slideshow.ui.HomeApp
 
-/** [onDone] is called after a successful Save and on Back/Cancel (which discards edits). */
+/**
+ * [onDone] is called after a successful Save and on Back/Cancel (which discards edits). While setup is
+ * required (first launch, damaged or unusable settings) there is no Cancel and Back does nothing:
+ * the only way out is a valid Save.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -53,6 +62,7 @@ fun SettingsScreen(
     val errors = viewModel.errors
     val show = viewModel.showErrors
     var tokenVisible by remember { mutableStateOf(false) }
+    BackHandler(enabled = viewModel.setupRequired) { /* stay until saved */ }
 
     Scaffold(topBar = { TopAppBar(title = { Text("Settings") }) }) { padding ->
         Column(
@@ -63,6 +73,13 @@ fun SettingsScreen(
                 .widthIn(max = 640.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            val notice = viewModel.notice
+            if (notice != null || (viewModel.setupRequired && viewModel.loaded)) {
+                Text(
+                    notice ?: "Welcome. Enter the server address and display token, then save.",
+                    color = if (notice != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                )
+            }
             OutlinedTextField(
                 value = form.url,
                 onValueChange = { v -> viewModel.update { it.copy(url = v) } },
@@ -114,8 +131,8 @@ fun SettingsScreen(
                     onValueChange = { v -> viewModel.update { it.copy(dimension = v.filter(Char::isDigit)) } },
                     label = { Text("Max image dimension (px)") },
                     singleLine = true,
-                    isError = show && errors.dimension != null,
-                    supportingText = { if (show && errors.dimension != null) Text(errors.dimension) },
+                    isError = (show || form.dimension.isNotEmpty()) && errors.dimension != null,
+                    supportingText = { if ((show || form.dimension.isNotEmpty()) && errors.dimension != null) Text(errors.dimension) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -151,6 +168,8 @@ fun SettingsScreen(
                 viewModel.update { it.copy(keepScreenOn = on) }
             }
 
+            HomeScreenRow()
+
             Column {
                 Text("Transition length: %.1f s".format(form.transitionMillis / 1000f))
                 Slider(
@@ -176,9 +195,25 @@ fun SettingsScreen(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = viewModel::save, enabled = viewModel.loaded) { Text("Save") }
-                TextButton(onClick = onDone) { Text("Cancel") }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = viewModel::save, enabled = viewModel.canSave) { Text("Save") }
+                if (!viewModel.setupRequired) TextButton(onClick = onDone) { Text("Cancel") }
+                if (viewModel.loaded && errors.any) {
+                    Text(
+                        "Fill in every field correctly to save.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            viewModel.saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
+            // The underlying reason for a failed test (DNS, refused, certificate, server's message...).
+            viewModel.testOutcome?.detail?.let {
+                Text(
+                    "Reason: $it",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         }
     }
@@ -193,5 +228,36 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
     ) {
         Text(label)
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/**
+ * Whether the slideshow is the tablet's home screen, and a button to Android's chooser. Applies at once
+ * (it's Android's setting, not one of ours), so Save/Cancel don't affect it. Re-checked on return.
+ */
+@Composable
+private fun HomeScreenRow() {
+    val context = LocalContext.current
+    var isHome by remember { mutableStateOf(HomeApp.isDefault(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { isHome = HomeApp.isDefault(context) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(if (isHome) "Home screen: this slideshow" else "Home screen: another app")
+            OutlinedButton(onClick = { HomeApp.openChooser(context) }) { Text("Change") }
+        }
+        Text(
+            if (isHome) {
+                "Starts after a reboot or power cut and comes back after a crash. To use the tablet's " +
+                    "normal launcher again, choose it under Change."
+            } else {
+                "Choose this slideshow as the home app so it starts by itself after a reboot or power cut " +
+                    "and comes back after a crash."
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }

@@ -162,4 +162,53 @@ class LuminaryApiTest {
         val r = runBlocking { api.fetchImage("not a url", token) } as FetchResult.Failure
         assertEquals(FailureKind.BadResponse, r.kind)
     }
+
+    @Test
+    fun `an oversized body is refused instead of exhausting memory`() {
+        val api = LuminaryApi(OkHttpClient(), )
+        server.enqueue(MockResponse().setBody("x").setHeader("Content-Length", (LuminaryApi.MAX_IMAGE_BYTES + 1).toString())
+            .setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_END))
+        val r = runBlocking { api.fetchImage(base(), token) } as FetchResult.Failure
+        assertEquals(FailureKind.BadResponse, r.kind)
+        assertEquals("Image too large", r.message)
+    }
+
+    @Test
+    fun `server error carries the server's own explanation`() {
+        server.enqueue(MockResponse().setResponseCode(502).setBody("""{"detail":"Could not read the image from the photos backend"}"""))
+        val r = fetch() as FetchResult.Failure
+        assertEquals(FailureKind.Server, r.kind)
+        assertEquals("Could not read the image from the photos backend", r.detail)
+    }
+
+    @Test
+    fun `422 is a bad response with the server's detail`() {
+        server.enqueue(MockResponse().setResponseCode(422).setBody("""{"detail":"max_dimension too large"}"""))
+        val r = fetch() as FetchResult.Failure
+        assertEquals(FailureKind.BadResponse, r.kind)
+        assertEquals("max_dimension too large", r.detail)
+    }
+
+    @Test
+    fun `network failures say why`() {
+        val url = base()
+        server.shutdown()
+        val r = runBlocking { api.fetchImage(url, token) } as FetchResult.Failure
+        assertTrue(r.detail!!.startsWith("Connection refused"))
+
+        val dns = runBlocking { api.fetchImage("http://no-such-host.invalid", token) } as FetchResult.Failure
+        assertEquals(FailureKind.Network, dns.kind)
+        assertTrue(dns.detail!!, dns.detail!!.startsWith("Host name not found"))
+    }
+
+    @Test
+    fun `network error descriptions`() {
+        assertTrue(describeNetworkError(java.net.SocketTimeoutException("read timed out")).startsWith("Timed out"))
+        assertTrue(
+            describeNetworkError(javax.net.ssl.SSLHandshakeException("handshake").apply {
+                initCause(java.security.cert.CertificateException("Trust anchor for certification path not found."))
+            }).contains("Trust anchor")
+        )
+        assertTrue(describeNetworkError(java.io.InterruptedIOException("timeout")).startsWith("Timed out"))
+    }
 }

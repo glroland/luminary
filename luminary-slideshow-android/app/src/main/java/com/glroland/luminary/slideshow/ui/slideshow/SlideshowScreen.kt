@@ -80,7 +80,8 @@ fun SlideshowScreen(
     val keepScreenOn by viewModel.keepScreenOn.collectAsStateWithLifecycle()
     val splashDone by viewModel.splashDone.collectAsStateWithLifecycle()
     val display by viewModel.display.collectAsStateWithLifecycle()
-    val offline by viewModel.offline.collectAsStateWithLifecycle()
+    val offlineReason by viewModel.offlineReason.collectAsStateWithLifecycle()
+    val offline = offlineReason != null
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // Paused while backgrounded (or while Settings covers this screen); resumes with a fresh fetch.
@@ -88,8 +89,9 @@ fun SlideshowScreen(
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { viewModel.runLoop() }
     }
     LaunchedEffect(viewModel) { viewModel.runSplash() }
-    LaunchedEffect(state, splashDone) {
-        if (splashDone && state is SlideshowUiState.NotConfigured && viewModel.consumeSetupPrompt()) onOpenSettings()
+    // First launch, damaged or unusable settings: Settings opens itself (and can't be left until saved).
+    LaunchedEffect(viewModel, splashDone) {
+        if (splashDone) viewModel.setupRequests.collect { onOpenSettings() }
     }
 
     val activity = LocalContext.current.findMainActivity()
@@ -146,7 +148,7 @@ fun SlideshowScreen(
                         drift.snapTo(0f)
                         if (display.kenBurns) {
                             val ms = (s.slide.displaySeconds * 1000L + display.millis).coerceAtLeast(1_000L)
-                            drift.animateTo(1f, tween(ms.toInt().coerceAtMost(Int.MAX_VALUE), easing = LinearEasing))
+                            drift.animateTo(1f, tween(ms.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), easing = LinearEasing))
                         }
                     }
                     Image(
@@ -170,10 +172,10 @@ fun SlideshowScreen(
                 }
                 SlideshowUiState.Empty -> Message("Album is empty", null, onOpenSettings)
                 SlideshowUiState.Unauthorized ->
-                    Message("Token rejected. Open Settings", null, onOpenSettings)
+                    Message("Token rejected. Open Settings", "Checking again periodically.", onOpenSettings)
                 SlideshowUiState.NotConfigured ->
                     Message("Not configured yet", "Enter the server address and display token.", onOpenSettings)
-                is SlideshowUiState.Problem -> Message(s.message, null, onOpenSettings)
+                is SlideshowUiState.Problem -> Message(s.message, s.detail, onOpenSettings)
             }
         }
 
@@ -192,6 +194,20 @@ fun SlideshowScreen(
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         ) {
             OfflineIcon()
+        }
+
+        // A tap (which shows the gear) also says why the red icon is up.
+        AnimatedVisibility(
+            visible = offline && gearVisible && splashDone && state is SlideshowUiState.Showing,
+            enter = fadeIn(),
+            exit = fadeOut(tween(600)),
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 72.dp, bottom = 20.dp),
+        ) {
+            Text(
+                offlineReason.orEmpty(),
+                color = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 10.dp, vertical = 6.dp),
+            )
         }
 
         AnimatedVisibility(

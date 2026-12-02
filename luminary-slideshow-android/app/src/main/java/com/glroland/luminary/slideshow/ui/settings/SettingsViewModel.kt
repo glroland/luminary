@@ -12,6 +12,9 @@ import com.glroland.luminary.slideshow.LuminarySlideshowApp
 import com.glroland.luminary.slideshow.data.LuminaryApi
 import com.glroland.luminary.slideshow.data.Settings
 import com.glroland.luminary.slideshow.data.SettingsRepository
+import com.glroland.luminary.slideshow.data.SettingsState
+import com.glroland.luminary.slideshow.data.autoMaxDimension
+import com.glroland.luminary.slideshow.data.testFailureDetail
 import com.glroland.luminary.slideshow.data.DEFAULT_TRANSITION_MS
 import com.glroland.luminary.slideshow.data.UrlCheck
 import com.glroland.luminary.slideshow.data.checkInterval
@@ -21,8 +24,9 @@ import com.glroland.luminary.slideshow.data.checkServerUrl
 import com.glroland.luminary.slideshow.data.checkToken
 import com.glroland.luminary.slideshow.data.describeTestResult
 import com.glroland.luminary.slideshow.data.isTestSuccess
+import android.util.Log
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Unsaved edits, as typed. Discarded with the screen's ViewModel on Back/Cancel. */
@@ -48,11 +52,13 @@ data class FormErrors(
     val any get() = url != null || token != null || dimension != null || interval != null || retry != null
 }
 
-data class TestOutcome(val text: String, val ok: Boolean)
+/** [detail] is the underlying reason for a failure, shown at the bottom of the screen. */
+data class TestOutcome(val text: String, val ok: Boolean, val detail: String? = null)
 
 class SettingsViewModel(
     private val repository: SettingsRepository,
     private val api: LuminaryApi,
+    private val screenMaxPx: Int,
 ) : ViewModel() {
 
     var form by mutableStateOf(SettingsForm())
@@ -67,13 +73,43 @@ class SettingsViewModel(
         private set
     var saved by mutableStateOf(false)
         private set
+    var saving by mutableStateOf(false)
+        private set
+    var saveError by mutableStateOf<String?>(null)
+        private set
 
+    /** True on a first launch or after damaged/unusable settings: no Cancel/Back until a valid Save. */
+    var setupRequired by mutableStateOf(false)
+        private set
+
+    /** Why the settings need attention (damaged, unreadable...), shown at the top; null when all is well. */
+    var notice by mutableStateOf<String?>(null)
+        private set
+
+    private var edited = false
     private var testJob: Job? = null
 
     init {
+        // Keep following the saved state until the user edits anything, so a settings read that was
+        // failing (e.g. the Keystore just after boot) fills the form in once it succeeds.
         viewModelScope.launch {
-            val s = repository.settings.first()
-            form = SettingsForm(
+            repository.state.collect { state ->
+                notice = when (state) {
+                    is SettingsState.Ready -> null
+                    is SettingsState.NeedsSetup -> state.reason
+                    is SettingsState.Unavailable ->
+                        "Can't read the saved settings right now (${state.reason}). Retrying; you can also enter them again and save."
+                }
+                setupRequired = state is SettingsState.NeedsSetup
+                if (!edited) {
+                    form = toForm(state.settings)
+                    loaded = true
+                }
+            }
+        }
+    }
+
+    private fun toForm(s: Settings) = SettingsForm(
                 url = s.serverUrl,
                 token = s.token,
                 autoDimension = s.maxDimension == null,
@@ -84,14 +120,16 @@ class SettingsViewModel(
                 transitionMillis = s.transitionMillis,
                 kenBurns = s.kenBurns,
             )
-            loaded = true
-        }
-    }
 
     fun update(change: (SettingsForm) -> SettingsForm) {
+        edited = true
         form = change(form)
         testOutcome = null
+        saveError = null
     }
+
+    /** Save is offered only once every value is valid. */
+    val canSave: Boolean get() = loaded && !saving && !errors.any
 
     val errors: FormErrors
         get() = FormErrors(
@@ -126,9 +164,20 @@ class SettingsViewModel(
             showErrors = true
             return
         }
+        saving = true
+        saveError = null
         viewModelScope.launch {
-            repository.save(s)
-            saved = true
+            try {
+                repository.save(s)
+                saved = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("Settings", "Couldn't save settings", e)
+                saveError = "Couldn't save: ${e.javaClass.simpleName}: ${e.message ?: "no detail"}"
+            } finally {
+                saving = false
+            }
         }
     }
 
@@ -141,7 +190,8 @@ class SettingsViewModel(
         }
         val url = (checkServerUrl(form.url) as UrlCheck.Ok).url
         val token = form.token.trim()
-        val dimension = if (form.autoDimension) null else form.dimension.trim().toInt()
+        // Same size the slideshow asks for, so the test doesn't download a full-size original.
+        val dimension = if (form.autoDimension) autoMaxDimension(screenMaxPx) else form.dimension.trim().toInt()
         val defaultSeconds = form.interval.trim().toIntOrNull() ?: Settings.DEFAULT_INTERVAL_SECONDS
         testJob?.cancel()
         testing = true
@@ -149,7 +199,11 @@ class SettingsViewModel(
         testJob = viewModelScope.launch {
             try {
                 val result = api.fetchImage(url, token, exclude = null, maxDimension = dimension)
-                testOutcome = TestOutcome(describeTestResult(result, defaultSeconds), isTestSuccess(result))
+                testOutcome = TestOutcome(
+                    describeTestResult(result, defaultSeconds),
+                    isTestSuccess(result),
+                    testFailureDetail(result),
+                )
             } finally {
                 testing = false
             }
@@ -160,7 +214,8 @@ class SettingsViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as LuminarySlideshowApp
-                SettingsViewModel(app.settingsRepository, app.api)
+                val m = app.resources.displayMetrics
+                SettingsViewModel(app.settingsRepository, app.api, maxOf(m.widthPixels, m.heightPixels))
             }
         }
     }

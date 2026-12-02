@@ -1,7 +1,14 @@
 package com.glroland.luminary.slideshow.data
 
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
@@ -34,10 +41,12 @@ sealed interface FetchResult {
     /** 429: [retryAfterSeconds] is the `Retry-After` value, if the server sent a usable one. */
     data class Throttled(val retryAfterSeconds: Int?) : FetchResult
 
+    /** [message] is a short summary; [detail] is the underlying reason (exception, server's error text), if known. */
     data class Failure(
         val kind: FailureKind,
         val message: String,
         val httpCode: Int? = null,
+        val detail: String? = null,
     ) : FetchResult
 }
 
@@ -62,7 +71,7 @@ class LuminaryApi(private val client: OkHttpClient = defaultClient()) {
                 }
                 .build()
         } catch (e: IllegalArgumentException) {
-            return FetchResult.Failure(FailureKind.BadResponse, "Invalid server URL")
+            return FetchResult.Failure(FailureKind.BadResponse, "Invalid server URL", detail = e.message)
         }
         val request = Request.Builder()
             .url(url)
@@ -77,14 +86,19 @@ class LuminaryApi(private val client: OkHttpClient = defaultClient()) {
         cont.invokeOnCancellation { cancel() }
         enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                cont.resume(FetchResult.Failure(FailureKind.Network, e.message ?: e.javaClass.simpleName))
+                cont.resume(FetchResult.Failure(FailureKind.Network, "Can't reach the server", detail = describeNetworkError(e)))
             }
 
+            // Runs on OkHttp's thread: anything thrown here would kill the process, so nothing may escape.
             override fun onResponse(call: Call, response: Response) {
                 val result = try {
                     response.use(::toResult)
                 } catch (e: IOException) {
-                    FetchResult.Failure(FailureKind.Network, e.message ?: "Connection lost")
+                    FetchResult.Failure(FailureKind.Network, "Connection lost", detail = describeNetworkError(e))
+                } catch (e: OutOfMemoryError) {
+                    FetchResult.Failure(FailureKind.BadResponse, "Image too large for this device's memory")
+                } catch (e: Throwable) {
+                    FetchResult.Failure(FailureKind.BadResponse, "Unreadable response", detail = e.toString())
                 }
                 cont.resume(result)
             }
@@ -95,7 +109,12 @@ class LuminaryApi(private val client: OkHttpClient = defaultClient()) {
         val seconds = response.header(HEADER_SECONDS)?.trim()?.toIntOrNull()
         return when (val code = response.code) {
             200 -> {
-                val bytes = (response.body?.bytes() ?: ByteArray(0))
+                val bytes = readCapped(response) ?: return FetchResult.Failure(
+                    FailureKind.BadResponse,
+                    "Image too large",
+                    code,
+                    "Larger than ${MAX_IMAGE_BYTES / (1024 * 1024)} MB; lower Max image size",
+                )
                 if (bytes.isEmpty()) {
                     FetchResult.Failure(FailureKind.BadResponse, "Server sent an empty image", code)
                 } else {
@@ -113,9 +132,27 @@ class LuminaryApi(private val client: OkHttpClient = defaultClient()) {
             429 -> FetchResult.Throttled(
                 response.header("Retry-After")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
             )
-            in 500..599 -> FetchResult.Failure(FailureKind.Server, "Server error (HTTP $code)", code)
-            else -> FetchResult.Failure(FailureKind.BadResponse, "Unexpected response (HTTP $code)", code)
+            in 500..599 -> FetchResult.Failure(FailureKind.Server, "Server error (HTTP $code)", code, errorText(response))
+            else -> FetchResult.Failure(FailureKind.BadResponse, "Unexpected response (HTTP $code)", code, errorText(response))
         }
+    }
+
+    /** The body, or null when it is over [MAX_IMAGE_BYTES] (checked before buffering it all where possible). */
+    private fun readCapped(response: Response): ByteArray? {
+        val body = response.body ?: return ByteArray(0)
+        if (body.contentLength() > MAX_IMAGE_BYTES) return null
+        val source = body.source()
+        if (source.request(MAX_IMAGE_BYTES + 1)) return null
+        return source.readByteArray()
+    }
+
+    /** The server's own explanation of an error (FastAPI's `{"detail": ...}`, or the first line of text). */
+    private fun errorText(response: Response): String? = try {
+        val text = response.peekBody(4096).string().trim()
+        val detail = DETAIL_REGEX.find(text)?.groupValues?.get(1)
+        (detail ?: text.lineSequence().firstOrNull()?.trim())?.take(200)?.ifEmpty { null }
+    } catch (e: Exception) {
+        null
     }
 
     companion object {
@@ -124,6 +161,11 @@ class LuminaryApi(private val client: OkHttpClient = defaultClient()) {
         const val HEADER_TRANSITION = "X-Luminary-Transition"
         const val HEADER_PHOTO_ID = "X-Luminary-Photo-Id"
 
+        /** Larger than any reasonably sized display image; keeps a bad response from exhausting memory. */
+        const val MAX_IMAGE_BYTES = 64L * 1024 * 1024
+
+        private val DETAIL_REGEX = Regex("\"detail\"\\s*:\\s*\"([^\"]*)\"")
+
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
@@ -131,4 +173,25 @@ class LuminaryApi(private val client: OkHttpClient = defaultClient()) {
             .callTimeout(90, TimeUnit.SECONDS)
             .build()
     }
+}
+
+/** Plain words for why a request never got an answer: DNS, refused, timed out, certificate... */
+fun describeNetworkError(e: IOException): String {
+    val msg = e.message?.takeIf { it.isNotBlank() }
+    return when (e) {
+        is UnknownHostException -> "Host name not found (DNS or no network)" + (msg?.let { ": $it" } ?: "")
+        is SSLPeerUnverifiedException -> "Server's certificate doesn't match its address" + (msg?.let { ": $it" } ?: "")
+        is SSLHandshakeException -> "Secure connection failed (certificate or TLS): " + rootMessage(e)
+        is ConnectException -> "Connection refused or unreachable" + (msg?.let { ": $it" } ?: "")
+        is NoRouteToHostException -> "No route to the server" + (msg?.let { ": $it" } ?: "")
+        is SocketTimeoutException -> "Timed out waiting for the server" + (msg?.let { ": $it" } ?: "")
+        is InterruptedIOException -> if (msg == "timeout") "Timed out (the whole request took too long)" else "Interrupted: ${msg ?: "no detail"}"
+        else -> "${e.javaClass.simpleName}: ${msg ?: "no detail"}"
+    }
+}
+
+private fun rootMessage(e: Throwable): String {
+    var t: Throwable = e
+    while (t.cause != null && t.cause !== t) t = t.cause!!
+    return t.message ?: t.javaClass.simpleName
 }

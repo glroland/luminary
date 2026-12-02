@@ -21,5 +21,7 @@ object ImageDecoding {
         }
     } catch (e: OutOfMemoryError) {
         null
+    } catch (e: Exception) {
+        null
     }
 }

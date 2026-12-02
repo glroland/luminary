@@ -28,7 +28,11 @@ fun checkToken(raw: String): String? = when {
 }
 
 const val MIN_MAX_DIMENSION = 256
-const val MAX_MAX_DIMENSION = 16_384
+/** The server refuses anything larger (`max_dimension` <= 8192). */
+const val MAX_MAX_DIMENSION = 8_192
+
+/** The "auto" value: the screen's longer side, kept within what the server accepts. */
+fun autoMaxDimension(screenMaxPx: Int): Int = screenMaxPx.coerceIn(MIN_MAX_DIMENSION, MAX_MAX_DIMENSION)
 const val MAX_DEFAULT_INTERVAL = 86_400
 
 fun checkMaxDimension(raw: String): String? {

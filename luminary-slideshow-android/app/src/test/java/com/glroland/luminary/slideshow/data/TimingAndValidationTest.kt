@@ -14,6 +14,16 @@ class TimingAndValidationTest {
         assertEquals(5, resolveDisplaySeconds(1, 60))
         assertEquals(5, resolveDisplaySeconds(-3, 60))
         assertEquals(5, resolveDisplaySeconds(null, 2))
+        assertEquals(MAX_DISPLAY_SECONDS, resolveDisplaySeconds(Int.MAX_VALUE, 60))
+    }
+
+    @Test
+    fun `max image size stays within what the server accepts`() {
+        assertNull(checkMaxDimension("8192"))
+        assertNotNull(checkMaxDimension("8193"))
+        assertEquals(2560, autoMaxDimension(2560))
+        assertEquals(MAX_MAX_DIMENSION, autoMaxDimension(10_000))
+        assertEquals(MIN_MAX_DIMENSION, autoMaxDimension(0))
     }
 
     @Test
@@ -67,5 +77,7 @@ class TimingAndValidationTest {
             "Can't reach server",
             describeTestResult(FetchResult.Failure(FailureKind.Network, "boom"), 60),
         )
+        assertEquals("Host name not found", testFailureDetail(FetchResult.Failure(FailureKind.Network, "x", detail = "Host name not found")))
+        assertNull(testFailureDetail(FetchResult.Empty(60)))
     }
 }

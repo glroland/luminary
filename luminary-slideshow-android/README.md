@@ -10,23 +10,38 @@ In the Luminary web UI open **Albums**, expand the album, and look at its token
 list. Every album has a default token. Either copy the token itself, or use
 **Copy link** and take what follows `#token=` in the link. Anyone holding the token
 can see the album, so treat it like a password; regenerating or deleting it in the
-web UI cuts the tablet off (the app then shows "Token rejected. Open Settings").
+web UI cuts the tablet off (the app then shows "Token rejected. Open Settings", and keeps re-checking
+about once a minute in case the rejection was temporary).
 
 ## Settings
 
 Open them with a **2 second long-press** anywhere on the slideshow, or tap once to
-show a gear for a few seconds. On first launch (nothing configured) Settings opens by itself.
+show a gear for a few seconds. On first launch (nothing configured) Settings opens by itself, and it
+also does when the saved settings are damaged or can no longer be used (e.g. the device's key store
+was reset, so the token can't be decrypted): whatever could be read is filled in, a note says what
+happened, and there is no Cancel and Back does nothing until a valid Save. Save is only enabled
+once every field is valid.
 
 | Setting | Meaning |
 |---|---|
 | Server URL | Base address, e.g. `https://luminary.example.com`. Trimmed, trailing `/` removed. Plain `http` is allowed but warned about. |
 | Display token | 16-128 characters of `A-Za-z0-9_-`. Stored encrypted with an Android Keystore key; sent only in the `Authorization` header; never logged; excluded from backups. |
-| Max image size | *Auto* sends the screen's longer side in pixels as `max_dimension`; or set a fixed pixel value. The server downsizes, rotates and transcodes HEIC. |
+| Max image size | *Auto* sends the screen's longer side in pixels as `max_dimension`; or set a fixed pixel value, 256-8192 (the server's limit). The server resizes to fit before sending, so a large original costs only a screen-sized download. It also rotates and transcodes HEIC. |
 | Default interval | Seconds to show a photo **only if** the server sends no usable `X-Luminary-Display-Seconds`. Always at least 5. |
 | Retry when offline | Seconds to wait before trying the server again after a failure. Default 300 (5 min), 5-86400. |
 | Keep screen on | On by default; applies to the slideshow screen. |
-| Test connection | One real request, reported in plain words. Doesn't touch the running slideshow. |
+| Test connection | One real request (at the same size the slideshow asks for), reported in plain words, with the underlying reason for a failure (DNS, refused, timeout, certificate, the server's own message) at the bottom. Doesn't touch the running slideshow. |
 | Save / Cancel | Save applies the settings and restarts the loop with a fresh fetch. Cancel and Back discard edits. |
+
+## Running unattended (home screen)
+
+To have the tablet come back by itself after a reboot, a power cut or a crash, make the slideshow
+its home screen: in the app's Settings, **Home screen > Change**, then pick *Luminary Slideshow*
+(it's Android's own "Default home app" setting). Android then starts the slideshow at boot and
+relaunches it if it ever dies, and the Home button returns to it. To use the tablet normally again,
+choose the original launcher (e.g. *Pixel Launcher*) the same way. Installing the app changes nothing
+until you choose it. From a computer: `adb shell cmd role add-role-holder android.app.role.HOME
+com.glroland.luminary.slideshow`.
 
 ## Behaviour
 
@@ -37,11 +52,18 @@ show a gear for a few seconds. On first launch (nothing configured) Settings ope
   header it fades. Transition length and Ken Burns stay local settings.
 - The next photo is fetched and decoded ~20 s before the current one's time is up
   (immediately if the interval is shorter) and swapped in with a 1 s crossfade.
-- `204`: "Album is empty", polled again after the interval. `401`: polling stops.
+- Settings are read afresh before every fetch, so a change applies to the next load.
+- `204`: "Album is empty", polled again after the interval. `401`: "Token rejected", re-checked at the
+  retry interval (at least once a minute).
   `429`: honours `Retry-After`, else waits the retry interval.
   Network errors, `5xx` and undecodable images: wait the retry interval (Settings), forever, with no
   user action needed, at startup or mid-run. A good image is never replaced by an error; while the
-  server can't be reached a red circle with an X shows in the bottom-right corner.
+  server can't be reached a red circle with an X shows in the bottom-right corner; a tap shows why.
+  After a network or server failure, a network coming back (Wi-Fi reconnecting) triggers a retry
+  within about 10 s instead of waiting out the whole retry interval.
+- Nothing stops the loop for good: an unexpected error is logged, shown, and the loop starts over
+  after 30 s. Responses over 64 MB are refused rather than read into memory. A settings file that
+  can't be read is retried every 5 s; a damaged one is replaced and treated as a first launch.
 - The loop pauses when the app is backgrounded (or Settings is open) and starts with a fresh fetch on return.
 
 ## Build
