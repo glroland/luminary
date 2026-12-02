@@ -24,7 +24,8 @@ describe("trips.js", () => {
     ]);
     expect(groups.map((g) => g.year)).toEqual([2021, 2018, null]);
     expect(groups[0].trips.map((t) => t.id)).toEqual(["new-late", "new-early"]);
-    expect(groups[0].count).toBe(10);
+    expect(groups[0].count).toBe(2);
+    expect(groups[1].count).toBe(1);
   });
 
   it("orders photos by the trip's ids and skips unknown ones", () => {

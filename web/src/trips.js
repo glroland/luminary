@@ -15,8 +15,9 @@ export function tripYear(trip) {
 }
 
 // [{year, trips: [...], count}], newest year first, newest trip first within
-// it. Trips with no dates go last under a null year. `count` is the photos
-// in that year's trips, shown beside the year in the tree.
+// it. Trips with no dates go last under a null year. `count` is the number
+// of trips in that year, shown beside the year in the tree (each trip shows
+// its own photo count).
 export function groupTripsByYear(trips) {
   const byYear = new Map();
   for (const trip of trips) {
@@ -30,7 +31,7 @@ export function groupTripsByYear(trips) {
     .map(([year, list]) => ({
       year,
       trips: [...list].sort((a, b) => startOf(b).localeCompare(startOf(a))),
-      count: list.reduce((sum, trip) => sum + trip.photo_count, 0),
+      count: list.length,
     }));
 }
 

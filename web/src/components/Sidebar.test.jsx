@@ -172,7 +172,7 @@ describe("Sidebar", () => {
 
     // Outings are hidden by default; only 2019 has trips.
     expect(screen.queryByText("2021")).not.toBeInTheDocument();
-    expect(screen.getByText("2019").closest(".directory-tree-item")).toHaveAttribute("data-count", "65");
+    expect(screen.getByText("2019").closest(".directory-tree-item")).toHaveAttribute("data-count", "2");
     fireEvent.click(screen.getByText("2019"));
     const names = screen.getAllByText(/, (May|Dec) 2019$/).map((node) => node.textContent);
     expect(names).toEqual(["Orlando, Florida, Dec 2019", "Italy, May 2019"]); // newest first
