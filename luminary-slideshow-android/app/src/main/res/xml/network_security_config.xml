@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The server address is entered by the user and is usually a LAN host or IP, which can't be
+  listed here, so plain http is permitted and Settings warns when it is used. Use https where possible.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

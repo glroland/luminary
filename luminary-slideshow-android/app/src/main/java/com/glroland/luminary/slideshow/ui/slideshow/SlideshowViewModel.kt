@@ -1,0 +1,181 @@
+package com.glroland.luminary.slideshow.ui.slideshow
+
+import android.graphics.Bitmap
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.glroland.luminary.slideshow.LuminarySlideshowApp
+import com.glroland.luminary.slideshow.data.Backoff
+import com.glroland.luminary.slideshow.data.FailureKind
+import com.glroland.luminary.slideshow.data.FetchResult
+import com.glroland.luminary.slideshow.data.LuminaryApi
+import com.glroland.luminary.slideshow.data.SettingsRepository
+import com.glroland.luminary.slideshow.data.resolveDisplaySeconds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
+
+/** Identity-compared on purpose: every new slide crossfades, even a repeat of the same photo. */
+class Slide(val bitmap: Bitmap, val photoId: String?)
+
+sealed interface SlideshowUiState {
+    data object Loading : SlideshowUiState
+    data object NotConfigured : SlideshowUiState
+    data object Empty : SlideshowUiState
+    data object Unauthorized : SlideshowUiState
+
+    /** Nothing to show yet and the server can't be reached / is throttling. */
+    data class Problem(val message: String) : SlideshowUiState
+    data class Showing(val slide: Slide) : SlideshowUiState
+}
+
+class SlideshowViewModel(
+    private val settingsRepository: SettingsRepository,
+    private val api: LuminaryApi,
+    private val screenMaxPx: Int,
+    private val decode: (ByteArray, Int) -> Bitmap? = ImageDecoding::decode,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+) : ViewModel() {
+
+    private val _state = MutableStateFlow<SlideshowUiState>(SlideshowUiState.Loading)
+    val state: StateFlow<SlideshowUiState> = _state.asStateFlow()
+
+    val keepScreenOn: StateFlow<Boolean> = settingsRepository.settings
+        .map { it.keepScreenOn }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    private var loadedFor: String? = null
+    private var currentPhotoId: String? = null
+    private var setupPrompted = false
+
+    /** True once per ViewModel: the screen sends a first-time user straight to Settings. */
+    fun consumeSetupPrompt(): Boolean = !setupPrompted.also { setupPrompted = true }
+
+    private class Pending(val slide: Slide, val seconds: Int)
+
+    /**
+     * The slideshow loop. Runs until cancelled (the screen runs it under `repeatOnLifecycle(STARTED)`)
+     * or until the token is rejected. Every start fetches afresh and keeps whatever is on screen
+     * until the new image is ready; the ViewModel outlives configuration changes.
+     */
+    suspend fun runLoop() {
+        val settings = settingsRepository.settings.first()
+        if (!settings.isConfigured) {
+            _state.value = SlideshowUiState.NotConfigured
+            return
+        }
+        val key = settings.serverUrl + "\u0000" + settings.token
+        if (key != loadedFor) {
+            loadedFor = key
+            currentPhotoId = null
+            _state.value = SlideshowUiState.Loading
+        } else if (_state.value !is SlideshowUiState.Showing) {
+            _state.value = SlideshowUiState.Loading
+        }
+        val maxDimension = settings.maxDimension ?: screenMaxPx
+        val errorBackoff = Backoff.forErrors()
+        val throttleBackoff = Backoff.forThrottle()
+
+        var pending: Pending? = null
+        var deadline = clock() // when the current slide's time is up (now = fetch straight away)
+        var fetchAt = deadline
+
+        while (true) {
+            if (pending == null) {
+                delayUntil(fetchAt)
+                when (val r = api.fetchImage(settings.serverUrl, settings.token, currentPhotoId, maxDimension)) {
+                    is FetchResult.Image -> {
+                        val bitmap = withContext(Dispatchers.Default) { decode(r.bytes, screenMaxPx) }
+                        if (bitmap == null) {
+                            reportProblem("Couldn't decode the image")
+                            fetchAt = clock() + errorBackoff.next()
+                        } else {
+                            errorBackoff.reset()
+                            throttleBackoff.reset()
+                            pending = Pending(
+                                Slide(bitmap, r.photoId),
+                                resolveDisplaySeconds(r.displaySeconds, settings.defaultIntervalSeconds),
+                            )
+                        }
+                    }
+                    is FetchResult.Empty -> {
+                        errorBackoff.reset()
+                        throttleBackoff.reset()
+                        delayUntil(deadline)
+                        currentPhotoId = null
+                        _state.value = SlideshowUiState.Empty
+                        delay(resolveDisplaySeconds(r.displaySeconds, settings.defaultIntervalSeconds) * 1000L)
+                        deadline = clock()
+                        fetchAt = deadline
+                    }
+                    FetchResult.Unauthorized -> {
+                        currentPhotoId = null
+                        _state.value = SlideshowUiState.Unauthorized
+                        return
+                    }
+                    is FetchResult.Throttled -> {
+                        reportProblem("Throttled by the server, retrying shortly")
+                        val wait = r.retryAfterSeconds?.coerceAtMost(MAX_RETRY_AFTER_SECONDS)?.times(1000L)
+                            ?: throttleBackoff.next()
+                        fetchAt = clock() + wait
+                    }
+                    is FetchResult.Failure -> {
+                        reportProblem(
+                            if (r.kind == FailureKind.Network) "Can't reach the server, retrying" else r.message
+                        )
+                        fetchAt = clock() + errorBackoff.next()
+                    }
+                }
+                continue
+            }
+
+            // A next image is ready: hold it until the current one's time is up, then swap.
+            delayUntil(deadline)
+            val next: Pending = pending
+            pending = null
+            currentPhotoId = next.slide.photoId
+            _state.value = SlideshowUiState.Showing(next.slide)
+            deadline = clock() + next.seconds * 1000L
+            fetchAt = maxOf(clock(), deadline - PRELOAD_MS)
+        }
+    }
+
+    /** Errors never replace a good image; they only describe why there isn't one yet. */
+    private fun reportProblem(message: String) {
+        if (_state.value !is SlideshowUiState.Showing) {
+            _state.value = SlideshowUiState.Problem(message)
+        }
+    }
+
+    private suspend fun delayUntil(timeMs: Long) {
+        val wait = timeMs - clock()
+        if (wait > 0) delay(wait)
+    }
+
+    companion object {
+        const val PRELOAD_MS = 20_000L
+        const val MAX_RETRY_AFTER_SECONDS = 3600
+
+        val Factory: ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as LuminarySlideshowApp
+                val m = app.resources.displayMetrics
+                SlideshowViewModel(
+                    app.settingsRepository,
+                    app.api,
+                    maxOf(m.widthPixels, m.heightPixels),
+                )
+            }
+        }
+    }
+}
