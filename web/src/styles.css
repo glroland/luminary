@@ -193,10 +193,12 @@ textarea {
   color: var(--text);
   cursor: pointer;
   white-space: nowrap;
+  transition: border-color 0.15s ease, transform 0.3s ease;
 }
 
 .reset-search-button:hover {
   border-color: var(--accent);
+  transform: rotate(20deg);
 }
 
 .refresh-button {
@@ -3062,6 +3064,12 @@ textarea {
   background: transparent;
   color: inherit;
   cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.3s ease;
+}
+
+.signin-button:hover {
+  border-color: var(--accent);
+  transform: rotate(20deg);
 }
 
 /* --- Faces page (FacesPage.jsx) --------------------------------------- */
