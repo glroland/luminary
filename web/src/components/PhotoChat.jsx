@@ -22,14 +22,33 @@ import { chatAboutPhoto } from "../api/client.js";
 // the reply that announced them. Only the boxes are per-photo.
 // What each of chat.py's tools is doing, in the user's terms, and the
 // argument that says what it's doing it to.
+// search_photos_by_details' arguments, in words: "videos from 2019 in France".
+function describeDetails(args) {
+  const kinds = { image: "photos", video: "videos", animated: "animations" };
+  const parts = [kinds[args?.media_kind] || "photos"];
+  const from = args?.date_from?.trim?.();
+  const to = args?.date_to?.trim?.();
+  if (from && to) parts.push(from === to ? `from ${from}` : `from ${from} to ${to}`);
+  else if (from) parts.push(`from ${from} on`);
+  else if (to) parts.push(`up to ${to}`);
+  const place = [args?.city, args?.state, args?.country].filter((v) => typeof v === "string" && v.trim());
+  if (place.length) parts.push(`in ${place.map((v) => v.trim()).join(", ")}`);
+  return parts.join(" ");
+}
+
 const TOOL_LABELS = {
   search_photos_by_filename: ["Searching file names for", "text"],
   search_photos_semantic: ["Searching for photos of", "query"],
   search_photos_by_text: ["Searching descriptions for", "text"],
   search_photos_by_individual: ["Searching for photos of", "name"],
   search_photos_by_tag: ["Searching for photos tagged", "name"],
-  list_individuals: ["Listing people"],
+  search_photos_by_album: ["Searching the album", "name"],
+  search_photos_by_trip: ["Searching the trip", "name"],
+  search_photos_by_details: ["Searching for", describeDetails],
+  list_individuals: ["Listing people and pets"],
   list_tags: ["Listing tags"],
+  list_albums: ["Listing albums"],
+  list_trips: ["Listing trips"],
   search_list_stats: ["Checking the search results"],
   truncate_search_list: ["Trimming the search results below", "min_score"],
   locate_object: ["Looking in the photo for", "object"],
@@ -39,8 +58,9 @@ const SEARCH_MODE_NOTES = { filter: "narrowing the results", add: "adding to the
 
 export function describeToolCall({ name, arguments: args }) {
   const [label, argument] = TOOL_LABELS[name] || [name];
-  const value = argument ? args?.[argument] : undefined;
   let text = label;
+  if (typeof argument === "function") text += ` ${argument(args)}`;
+  const value = typeof argument === "string" ? args?.[argument] : undefined;
   if (typeof value === "string" && value.trim()) text += ` “${value.trim()}”`;
   // A score: the model writes a percentage, or a fraction of 1 (see
   // chat.py's _score_argument).

@@ -77,6 +77,7 @@ import importlib.util
 import io
 import json
 import logging
+import re
 import threading
 from dataclasses import dataclass, field
 from typing import Optional
@@ -421,18 +422,25 @@ _LOCATE_OBJECT_TOOL = _tool(
 
 _LIST_INDIVIDUALS_TOOL = _tool(
     "list_individuals",
-    "List the people (individuals) catalogued in the user's library, with how many photos each is "
-    "tagged in. Use to answer who is in the library, or to find the right name before calling "
-    "search_photos_by_individual.",
+    "List the individuals catalogued in the user's library -- people and pets -- with whether each "
+    "is a person or a pet, the group they belong to (if any, e.g. a family), and how many photos "
+    "each is tagged in. Use to answer who is in the library, or to find the right name (or group "
+    "name) before calling search_photos_by_individual.",
     {},
     [],
 )
 
 _INDIVIDUAL_SEARCH_TOOL = _tool(
     "search_photos_by_individual",
-    "Find the photos a person is tagged in. Use when the user asks for photos of someone by name, "
-    'e.g. "photos of Alice". ' + _SEARCH_NOTE,
-    {"name": {"type": "string", "description": "The person's name, or part of it."}, "mode": _MODE_PROPERTY},
+    "Find the photos an individual (a person or a pet) is tagged in, or any member of an "
+    "individual group. Use when the user asks for photos of someone by name, e.g. \"photos of "
+    "Alice\", \"photos of Rex\" or \"photos of the kids\" when there is a group by that name. For "
+    "photos with two individuals together, search one, then the other with mode \"filter\". "
+    + _SEARCH_NOTE,
+    {
+        "name": {"type": "string", "description": "The individual's or group's name, or part of it."},
+        "mode": _MODE_PROPERTY,
+    },
     ["name"],
 )
 
@@ -450,6 +458,65 @@ _TAG_SEARCH_TOOL = _tool(
     '"photos tagged favorites". ' + _SEARCH_NOTE,
     {"name": {"type": "string", "description": "The tag's name, or part of it."}, "mode": _MODE_PROPERTY},
     ["name"],
+)
+
+_LIST_ALBUMS_TOOL = _tool(
+    "list_albums",
+    "List the user's photo albums, with how many photos each holds. Use to answer what albums "
+    "exist, or to find the right name before calling search_photos_by_album.",
+    {},
+    [],
+)
+
+_ALBUM_SEARCH_TOOL = _tool(
+    "search_photos_by_album",
+    "Find the photos in an album. Use when the user asks for an album by name, or to look within "
+    'one, e.g. "the beach photos in my Summer album" (this, then another search with mode '
+    '"filter"). ' + _SEARCH_NOTE,
+    {"name": {"type": "string", "description": "The album's name, or part of it."}, "mode": _MODE_PROPERTY},
+    ["name"],
+)
+
+_LIST_TRIPS_TOOL = _tool(
+    "list_trips",
+    "List the trips (and day outings) found in the user's library: each one's name, dates and "
+    "photo count, oldest first. Use to answer where or when the user travelled, or to find the "
+    "right name before calling search_photos_by_trip.",
+    {},
+    [],
+)
+
+_TRIP_SEARCH_TOOL = _tool(
+    "search_photos_by_trip",
+    "Find the photos from a trip or day outing. Use when the user asks for a trip by name or "
+    'place, e.g. "photos from our Boone trip". ' + _SEARCH_NOTE,
+    {"name": {"type": "string", "description": "The trip's name, or part of it."}, "mode": _MODE_PROPERTY},
+    ["name"],
+)
+
+_DATE_DESCRIPTION = 'YYYY, YYYY-MM or YYYY-MM-DD, inclusive at its own precision (so "2019" to "2019" is the whole year).'
+
+_DETAILS_SEARCH_TOOL = _tool(
+    "search_photos_by_details",
+    "Find photos by what kind of file they are, when they were taken and where (country, state or "
+    "city). Every detail given must match; give at least one. Use for \"videos\", \"photos from "
+    "2019\", \"last June\", \"in France\", or with mode \"filter\" to narrow another search, e.g. only "
+    "the videos, or only those from one summer. Photos with no known date or place never match "
+    "one. " + _SEARCH_NOTE,
+    {
+        "media_kind": {
+            "type": "string",
+            "enum": list(storage.MEDIA_KINDS),
+            "description": '"image" (a still photo), "video" (a movie), or "animated" (an animated GIF/WebP/PNG).',
+        },
+        "date_from": {"type": "string", "description": "Taken on or after this date: " + _DATE_DESCRIPTION},
+        "date_to": {"type": "string", "description": "Taken on or before this date: " + _DATE_DESCRIPTION},
+        "country": {"type": "string", "description": 'Country name in English, e.g. "France" or "United States".'},
+        "state": {"type": "string", "description": 'State, province or region, spelled out, e.g. "North Carolina".'},
+        "city": {"type": "string", "description": "City or town."},
+        "mode": _MODE_PROPERTY,
+    },
+    [],
 )
 
 _SCORE_DESCRIPTION = "A match score as a percentage, 0 to 100."
@@ -481,6 +548,11 @@ _SEARCH_TOOLS = [
     _INDIVIDUAL_SEARCH_TOOL,
     _LIST_TAGS_TOOL,
     _TAG_SEARCH_TOOL,
+    _LIST_ALBUMS_TOOL,
+    _ALBUM_SEARCH_TOOL,
+    _LIST_TRIPS_TOOL,
+    _TRIP_SEARCH_TOOL,
+    _DETAILS_SEARCH_TOOL,
     _SEARCH_LIST_STATS_TOOL,
     _TRUNCATE_SEARCH_LIST_TOOL,
 ]
@@ -807,7 +879,34 @@ def _name_list_text(entries: list[dict], kind: str) -> str:
 
 
 def _tool_list_individuals(arguments: dict, turn: _Turn) -> str:
-    return _name_list_text(storage.list_individual_names(), "individuals")
+    entries = storage.list_individual_names()
+    if not entries:
+        return "There are no individuals in the library yet."
+    lines = []
+    for entry in entries:
+        facts = [entry.get("kind") or "person"]
+        if entry.get("group"):
+            facts.append(f"group {entry['group']}")
+        facts.append(_count(entry["photo_count"]))
+        lines.append(f"- {entry['name']} ({', '.join(facts)})")
+    return f"{len(entries)} individuals:\n" + "\n".join(lines)
+
+
+def _tool_list_albums(arguments: dict, turn: _Turn) -> str:
+    return _name_list_text(storage.list_album_names(), "albums")
+
+
+def _tool_list_trips(arguments: dict, turn: _Turn) -> str:
+    entries = storage.list_trip_names()
+    if not entries:
+        return "There are no trips in the library yet."
+    lines = []
+    for entry in entries:
+        start, end = entry.get("start"), entry.get("end")
+        when = start if start == end or not end else f"{start} to {end}"
+        kind = "day outing" if entry.get("kind") == "outing" else "trip"
+        lines.append(f"- {entry['name']} ({kind}, {when or 'undated'}, {_count(entry['photo_count'])})")
+    return f"{len(entries)} trips and outings:\n" + "\n".join(lines)
 
 
 def _tool_list_tags(arguments: dict, turn: _Turn) -> str:
@@ -839,6 +938,47 @@ def _tool_search_by_individual(arguments: dict, turn: _Turn) -> str:
 
 def _tool_search_by_tag(arguments: dict, turn: _Turn) -> str:
     return _named_search(arguments, turn, storage.search_photos_by_tag, "tag", "list_tags")
+
+
+def _tool_search_by_album(arguments: dict, turn: _Turn) -> str:
+    return _named_search(arguments, turn, storage.search_photos_by_album, "album", "list_albums")
+
+
+def _tool_search_by_trip(arguments: dict, turn: _Turn) -> str:
+    return _named_search(arguments, turn, storage.search_photos_by_trip, "trip", "list_trips")
+
+
+_DATE_PATTERN = re.compile(r"\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?")
+
+
+def _tool_search_by_details(arguments: dict, turn: _Turn) -> str:
+    details = {}
+    media_kind = arguments.get("media_kind")
+    if media_kind is not None and media_kind != "":
+        if media_kind not in storage.MEDIA_KINDS:
+            return f'Invalid arguments: "media_kind" must be one of {", ".join(storage.MEDIA_KINDS)}.'
+        details["media_kind"] = media_kind
+    for name in ("date_from", "date_to"):
+        value = _text_argument(arguments, name)
+        if value is None:
+            continue
+        if not _DATE_PATTERN.fullmatch(value):
+            return f'Invalid arguments: "{name}" must be YYYY, YYYY-MM or YYYY-MM-DD.'
+        details[name] = value
+    for name in ("country", "state", "city"):
+        value = _text_argument(arguments, name)
+        if value is not None:
+            details[name] = value
+    if not details:
+        return "Invalid arguments: give at least one of media_kind, date_from, date_to, country, state or city."
+    mode = _search_mode(arguments)
+    if mode is None:
+        return _INVALID_MODE
+    if mode == "filter" and not turn.search_list:
+        return _NOTHING_TO_FILTER
+    photos = storage.search_photos_by_details(**details, **_restriction(turn, mode))
+    what = ", ".join(f"{name.replace('_', ' ')} {value}" for name, value in details.items())
+    return _apply_search(turn, mode, photos, what)
 
 
 def _tool_search_list_stats(arguments: dict, turn: _Turn) -> str:
@@ -905,6 +1045,11 @@ _TOOL_ROLES = {
     "search_photos_by_individual": auth.GUEST,
     "list_tags": auth.GUEST,
     "search_photos_by_tag": auth.GUEST,
+    "list_albums": auth.GUEST,
+    "search_photos_by_album": auth.GUEST,
+    "list_trips": auth.GUEST,
+    "search_photos_by_trip": auth.GUEST,
+    "search_photos_by_details": auth.GUEST,
     "search_list_stats": auth.GUEST,
     "truncate_search_list": auth.GUEST,
     "locate_object": auth.GUEST,
@@ -918,6 +1063,11 @@ _TOOL_HANDLERS = {
     "search_photos_by_individual": _tool_search_by_individual,
     "list_tags": _tool_list_tags,
     "search_photos_by_tag": _tool_search_by_tag,
+    "list_albums": _tool_list_albums,
+    "search_photos_by_album": _tool_search_by_album,
+    "list_trips": _tool_list_trips,
+    "search_photos_by_trip": _tool_search_by_trip,
+    "search_photos_by_details": _tool_search_by_details,
     "search_list_stats": _tool_search_list_stats,
     "truncate_search_list": _tool_truncate_search_list,
     "locate_object": _tool_locate_object,

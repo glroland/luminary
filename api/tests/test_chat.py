@@ -464,6 +464,11 @@ _SEARCH_TOOL_NAMES = [
     "search_photos_by_individual",
     "list_tags",
     "search_photos_by_tag",
+    "list_albums",
+    "search_photos_by_album",
+    "list_trips",
+    "search_photos_by_trip",
+    "search_photos_by_details",
     "search_list_stats",
     "truncate_search_list",
 ]
@@ -832,7 +837,10 @@ def test_a_long_result_list_is_only_previewed_to_the_model(monkeypatch):
 
 @pytest.mark.parametrize(
     "tool,storage_function,kind",
-    [("list_individuals", "list_individual_names", "individuals"), ("list_tags", "list_tag_names", "tags")],
+    [
+        ("list_tags", "list_tag_names", "tags"),
+        ("list_albums", "list_album_names", "albums"),
+    ],
 )
 def test_list_tools_give_the_model_every_name_with_its_photo_count(monkeypatch, tool, storage_function, kind):
     entries = [{"name": "Alice", "photo_count": 2}, {"name": "Bob", "photo_count": 1}]
@@ -858,6 +866,8 @@ def test_list_tools_say_so_when_there_is_nothing_to_list(monkeypatch):
     [
         ("search_photos_by_individual", "search_photos_by_individual"),
         ("search_photos_by_tag", "search_photos_by_tag"),
+        ("search_photos_by_album", "search_photos_by_album"),
+        ("search_photos_by_trip", "search_photos_by_trip"),
     ],
 )
 def test_named_search_tools_return_matching_ids(monkeypatch, tool, storage_function):
@@ -1021,9 +1031,9 @@ def test_individual_listing_and_search(client, tmp_path):
     _tag_face("f4", ids["three.jpg"], alice_jones["id"])
 
     assert storage.list_individual_names() == [
-        {"name": "Alice", "photo_count": 2},
-        {"name": "Alice Jones", "photo_count": 1},
-        {"name": "Bob", "photo_count": 0},
+        {"name": "Alice", "kind": "person", "group": None, "photo_count": 2},
+        {"name": "Alice Jones", "kind": "person", "group": None, "photo_count": 1},
+        {"name": "Bob", "kind": "person", "group": None, "photo_count": 0},
     ]
 
     # An exact name (ignoring case) wins over names that merely contain it.
@@ -1522,3 +1532,180 @@ def test_openai_verify_ssl_flag(monkeypatch, raw, expected):
 
     chat.build_openai_client(FakeOpenAI, "key")
     assert ("http_client" in captured) is (not expected)
+
+
+def test_list_individuals_tells_the_model_kind_and_group(monkeypatch):
+    entries = [
+        {"name": "Alice", "kind": "person", "group": "Family", "photo_count": 2},
+        {"name": "Rex", "kind": "pet", "group": None, "photo_count": 1},
+    ]
+    monkeypatch.setattr(storage, "list_individual_names", lambda: entries)
+
+    reply, calls = _ask_with_tool_calls(monkeypatch, _FakeToolCall("c1", "list_individuals", "{}"))
+
+    assert calls[1]["messages"][-1]["content"] == (
+        "2 individuals:\n- Alice (person, group Family, 2 photos)\n- Rex (pet, 1 photo)"
+    )
+    assert reply.search_results is None
+
+
+def test_list_trips_tells_the_model_names_and_dates(monkeypatch):
+    entries = [
+        {"name": "Boone", "kind": "trip", "start": "2019-06-01", "end": "2019-06-07", "photo_count": 40},
+        {"name": "Lake", "kind": "outing", "start": "2020-07-04", "end": "2020-07-04", "photo_count": 1},
+    ]
+    monkeypatch.setattr(storage, "list_trip_names", lambda: entries)
+
+    _, calls = _ask_with_tool_calls(monkeypatch, _FakeToolCall("c1", "list_trips", "{}"))
+
+    assert calls[1]["messages"][-1]["content"] == (
+        "2 trips and outings:\n- Boone (trip, 2019-06-01 to 2019-06-07, 40 photos)"
+        "\n- Lake (day outing, 2020-07-04, 1 photo)"
+    )
+
+
+def test_details_search_tool_passes_the_details_and_restricts_a_filter(monkeypatch):
+    searched = []
+
+    def fake_details(**kwargs):
+        searched.append(kwargs)
+        return [_photo("p2", "b.mp4")]
+
+    monkeypatch.setattr(storage, "search_photos_by_details", fake_details)
+
+    reply, calls = _ask_with_tool_calls(
+        monkeypatch,
+        _FakeToolCall(
+            "c1",
+            "search_photos_by_details",
+            '{"media_kind": "video", "date_from": "2019", "date_to": "2019-08", "country": " France ", "mode": "filter"}',
+        ),
+        search_list=[{"id": "p1", "filename": "a.jpg", "score": 1.0}, {"id": "p2", "filename": "b.mp4", "score": 0.5}],
+    )
+
+    assert searched == [
+        {"media_kind": "video", "date_from": "2019", "date_to": "2019-08", "country": "France", "photo_ids": ["p1", "p2"]}
+    ]
+    assert _ids(reply) == ["p2"]
+
+
+@pytest.mark.parametrize(
+    "arguments,error",
+    [
+        ("{}", "at least one"),
+        ('{"media_kind": "movie"}', "media_kind"),
+        ('{"date_from": "June 2019"}', "date_from"),
+        ('{"date_to": "2019-13"}', "date_to"),
+    ],
+)
+def test_details_search_tool_rejects_bad_arguments(monkeypatch, arguments, error):
+    monkeypatch.setattr(storage, "search_photos_by_details", lambda **kwargs: pytest.fail("searched"))
+
+    reply, calls = _ask_with_tool_calls(monkeypatch, _FakeToolCall("c1", "search_photos_by_details", arguments))
+
+    assert error in calls[1]["messages"][-1]["content"]
+    assert reply.search_results is None
+
+
+def test_individual_search_matches_pets_and_groups(client, tmp_path):
+    from app import people
+
+    ids = _index(client, tmp_path, "one.jpg", "two.jpg", "three.jpg")
+    family = people.create_group("Family")
+    alice = people.create_individual("Alice", group_id=family["id"])
+    bob = people.create_individual("Bob", group_id=family["id"])
+    rex = people.create_individual("Rex", kind="pet")
+    people.create_individual("Family Friend")
+    _tag_face("f1", ids["one.jpg"], alice["id"])
+    _tag_face("f2", ids["two.jpg"], bob["id"])
+    _tag_face("f3", ids["three.jpg"], rex["id"])
+
+    assert storage.list_individual_names() == [
+        {"name": "Alice", "kind": "person", "group": "Family", "photo_count": 1},
+        {"name": "Bob", "kind": "person", "group": "Family", "photo_count": 1},
+        {"name": "Family Friend", "kind": "person", "group": None, "photo_count": 0},
+        {"name": "Rex", "kind": "pet", "group": None, "photo_count": 1},
+    ]
+
+    # An exact group name beats an individual whose name merely contains it.
+    names, photos = storage.search_photos_by_individual("family")
+    assert names == ["group Family (Alice, Bob)"]
+    assert _filenames(photos) == ["one.jpg", "two.jpg"]
+
+    names, photos = storage.search_photos_by_individual("rex")
+    assert names == ["Rex"]
+    assert _filenames(photos) == ["three.jpg"]
+
+    # A partial name tries individuals before groups.
+    names, _ = storage.search_photos_by_individual("fam")
+    assert names == ["Family Friend"]
+
+
+def test_album_listing_and_search(client, tmp_path):
+    from app import albums, tags
+
+    ids = _index(client, tmp_path, "one.jpg", "two.jpg", "three.jpg")
+    beach = tags.create_tag("beach")
+    tags.tag_photo(ids["two.jpg"], beach["id"])
+    summer = albums.create_album("Summer", tag_ids=[beach["id"]])
+    albums.add_photos(summer["id"], [ids["one.jpg"]])
+    albums.create_album("Empty")
+
+    assert storage.list_album_names() == [
+        {"name": "Empty", "photo_count": 0},
+        {"name": "Summer", "photo_count": 2},
+    ]
+
+    # Membership is computed: manual picks plus the tag rule.
+    names, photos = storage.search_photos_by_album("summer")
+    assert names == ["Summer"]
+    assert _filenames(photos) == ["one.jpg", "two.jpg"]
+
+    names, photos = storage.search_photos_by_album("summer", photo_ids=[ids["two.jpg"], ids["three.jpg"]])
+    assert _filenames(photos) == ["two.jpg"]
+    assert storage.search_photos_by_album("winter") == ([], [])
+
+
+def test_trip_listing_and_search_leave_out_dismissed_trips(client, tmp_path):
+    from app import trips
+
+    ids = _index(client, tmp_path, "one.jpg", "two.jpg", "three.jpg")
+    _set(ids["one.jpg"], created_at="2019-06-01T10:00:00")
+    _set(ids["two.jpg"], created_at="2019-06-03T10:00:00")
+    _set(ids["three.jpg"], created_at="2020-01-01T10:00:00")
+    trips.create_trip("Boone", photo_ids=[ids["one.jpg"], ids["two.jpg"]])
+    hidden = trips.create_trip("Boone again", photo_ids=[ids["three.jpg"]])
+    trips.dismiss_trip(hidden["id"])
+
+    listed = storage.list_trip_names()
+    assert [(t["name"], t["start"], t["end"], t["photo_count"]) for t in listed] == [
+        ("Boone", "2019-06-01", "2019-06-03", 2)
+    ]
+
+    names, photos = storage.search_photos_by_trip("boone")
+    assert names == ["Boone"]
+    assert [p["filename"] for p in photos] == ["one.jpg", "two.jpg"]  # oldest first
+    assert storage.search_photos_by_trip("again") == ([], [])
+
+
+def test_details_search_by_kind_date_and_place(client, tmp_path):
+    ids = _index(client, tmp_path, "a.jpg", "b.jpg", "c.jpg", "undated.jpg")
+    _set(ids["a.jpg"], created_at="2019-06-15T10:00:00", location_country="France", location_city="Paris")
+    _set(ids["b.jpg"], created_at="2019-12-31T23:00:00", media_kind="video", location_country="United States",
+         location_state="North Carolina", location_city="Boone")
+    _set(ids["c.jpg"], created_at="2020-01-01T00:00:00", media_kind="animated")
+    _set(ids["undated.jpg"], created_at=None)
+
+    def found(**details):
+        return _filenames(storage.search_photos_by_details(**details))
+
+    assert found(media_kind="video") == ["b.jpg"]
+    # A bound is inclusive at its own precision.
+    assert found(date_from="2019", date_to="2019") == ["a.jpg", "b.jpg"]
+    assert found(date_from="2019-12") == ["b.jpg", "c.jpg"]
+    assert found(date_to="2019-06-15") == ["a.jpg"]
+    assert found(country="france") == ["a.jpg"]
+    assert found(state="carolina", city="BOONE") == ["b.jpg"]
+    assert found(media_kind="image", date_from="2019") == ["a.jpg"]
+    assert found() == []
+    assert found(media_kind="video", photo_ids=[ids["a.jpg"]]) == []

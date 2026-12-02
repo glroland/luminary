@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import PhotoChat from "./PhotoChat.jsx";
+import PhotoChat, { describeToolCall } from "./PhotoChat.jsx";
 import * as client from "../api/client.js";
 
 describe("PhotoChat", () => {
@@ -270,5 +270,19 @@ describe("PhotoChat", () => {
     expect(screen.getByText("Hello")).toBeInTheDocument();
     expect(screen.getByText("a reply")).toBeInTheDocument();
     expect(onBoxesChange).toHaveBeenCalledWith([]);
+  });
+
+  it("describes a details search in words", () => {
+    const call = (args) => describeToolCall({ name: "search_photos_by_details", arguments: args });
+    expect(call({ media_kind: "video", date_from: "2019", date_to: "2019", country: "France" })).toBe(
+      "Searching for videos from 2019 in France",
+    );
+    expect(call({ date_from: "2020-06", mode: "filter" })).toBe(
+      "Searching for photos from 2020-06 on (narrowing the results)",
+    );
+    expect(call({ city: "Boone", state: "North Carolina" })).toBe("Searching for photos in Boone, North Carolina");
+    expect(describeToolCall({ name: "search_photos_by_album", arguments: { name: "Summer" } })).toBe(
+      "Searching the album “Summer”",
+    );
   });
 });

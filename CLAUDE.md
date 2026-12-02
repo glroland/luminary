@@ -738,8 +738,25 @@ cached) is also per-pod, in-memory state — same caveat.
     the gallery doesn't flip to an empty result) — the model is told to
     call the list tool instead; a real individual tagged in no photos is a
     search, with `[]`.
-  - `list_individuals` / `list_tags` → `storage.list_individual_names` /
-    `list_tag_names`: every name with its photo count, as text for the
+    `search_photos_by_individual` also takes an individual *group* name
+    (`storage._match_individuals`: exact individual, exact group, partial
+    individual, partial group, in that order; a group means all members),
+    and covers pets, since they are individuals too.
+  - `search_photos_by_album` / `search_photos_by_trip` (same named-search
+    shape). Album members come from `albums.member_ids`, computed per call
+    like everywhere else; trips are `status = 'active'` only (dismissed ones
+    are admin-only elsewhere).
+  - `search_photos_by_details` → `storage.search_photos_by_details`:
+    `media_kind`, `date_from`/`date_to` (`YYYY[-MM[-DD]]`, inclusive at their
+    own precision, compared on `left(created_at, len(bound))`) and
+    country/state/city (`ILIKE` on the structured location columns). One
+    tool rather than these parameters on every search, to keep the tool
+    list small for small-context models; narrowing another search is
+    `mode: "filter"`.
+  - `list_individuals` / `list_tags` / `list_albums` / `list_trips` →
+    `storage.list_individual_names` (with `kind` person/pet and `group`) /
+    `list_tag_names` / `list_album_names` / `list_trip_names` (with dates
+    and trip/outing): every name with its photo count, as text for the
     model. Not searches — they never touch `search_results`, and unlike a
     photo search the *whole* list goes to the model, since its answer is
     the only place the user sees it.

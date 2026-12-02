@@ -342,7 +342,7 @@ it; with none open (`POST /api/chat`) the chat is about the library as a
 whole.
 
 **The chat is also the app's search.** There is no search box: ask the
-chat to find photos and the model picks one of five search tools, passing
+chat to find photos and the model picks one of eight search tools, passing
 the search text itself.
 
 | Tool                         | Finds photos by                                                                 |
@@ -350,15 +350,19 @@ the search text itself.
 | `search_photos_by_filename`  | Text in the file name or folder path (case-insensitive; every word must appear) |
 | `search_photos_semantic`     | Meaning — photos whose description is similar to the query (see "Similarity search" below). Optional `match_level`: `loose` (the default, similarity ≥ 0.3), `moderate` (0.5), `strict` (0.7), `very_strict` (0.85) |
 | `search_photos_by_text`      | Plain text match across everything known about a photo: file name and path, description, Florence-2 caption, location, names of people tagged in it, and tags (every word must appear somewhere) |
-| `search_photos_by_individual`| Person — photos with a face tagged to the named individual, manually or automatically |
+| `search_photos_by_individual`| Person or pet — photos with a face tagged to the named individual, manually or automatically; an individual group's name means any of its members |
 | `search_photos_by_tag`       | Tag — photos carrying the named tag |
+| `search_photos_by_album`     | Album — the album's photos, computed at the time of the search like any album view |
+| `search_photos_by_trip`      | Trip — the photos of a trip or day outing (dismissed trips are left out) |
+| `search_photos_by_details`   | File type (`image`, `video`, `animated`), date range (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`, inclusive) and country/state/city; every detail given must match |
 
-For the last two, a name matches exactly (ignoring case) if it can, and
-otherwise by any name containing it — "alice" finds "Alice Smith" unless
-someone is called just "Alice". Two more tools, `list_individuals` and
-`list_tags`, give the model every person and tag with its photo count, so
-it can answer "who's in my library?" or look up the right name first;
-those only produce text, not gallery results.
+For the four named searches, a name matches exactly (ignoring case) if it
+can, and otherwise by any name containing it — "alice" finds "Alice
+Smith" unless someone is called just "Alice". Four more tools,
+`list_individuals` (with person/pet and group), `list_tags`, `list_albums`
+and `list_trips` (with dates), give the model every name with its photo
+count, so it can answer "who's in my library?" or look up the right name
+first; those only produce text, not gallery results.
 
 **The search list.** Matches are kept out of the model's context, so a
 model with a small context window isn't handed hundreds of file names. A

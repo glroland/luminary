@@ -13,7 +13,7 @@ import psycopg
 from PIL import Image, ImageOps
 from PIL.ExifTags import IFD
 
-from . import backend_connection, config, embeddings, perceptual
+from . import albums, backend_connection, config, embeddings, perceptual
 from . import rerank as rerank_module
 from .database import get_connection
 
@@ -586,16 +586,19 @@ def search_photos_by_text(
 
 
 def list_individual_names() -> list[dict]:
-    """Every catalogued individual as {"name", "photo_count"} (photos with
-    at least one face tagged to them, manually or automatically), by name.
-    Backs chat.py's list_individuals tool."""
+    """Every catalogued individual as {"name", "kind", "group",
+    "photo_count"} -- `kind` is "person" or "pet", `group` the name of its
+    individual group or None, and the count is photos with at least one
+    face tagged to them, manually or automatically -- by name. Backs
+    chat.py's list_individuals tool."""
     with get_connection() as conn:
         rows = conn.execute(
             """
-            SELECT i.name, COUNT(DISTINCT f.photo_id) AS photo_count
+            SELECT i.name, i.kind, g.name AS "group", COUNT(DISTINCT f.photo_id) AS photo_count
             FROM individuals i
+            LEFT JOIN individual_groups g ON g.id = i.group_id
             LEFT JOIN faces f ON f.person_id = i.id
-            GROUP BY i.id, i.name
+            GROUP BY i.id, i.name, i.kind, g.name
             ORDER BY i.name
             """
         ).fetchall()
@@ -618,43 +621,69 @@ def list_tag_names() -> list[dict]:
         return [dict(row) for row in rows]
 
 
-def _match_names(conn, table: str, name: str) -> list[dict]:
-    """Rows ({"id", "name"}) of `table` (individuals or tags) that `name`
-    refers to: an exact match ignoring case if there is one, otherwise
-    every name containing it -- so "alice" finds "Alice Smith", but
-    doesn't also drag in "Alice Jones" when there's someone called just
-    "Alice"."""
-    exact = conn.execute(
-        f"SELECT id, name FROM {table} WHERE lower(name) = lower(%s) ORDER BY name", (name.strip(),)
-    ).fetchall()
-    if exact:
-        return [dict(row) for row in exact]
+def _match_names(conn, table: str, name: str, exact: Optional[bool] = None, where: str = "TRUE") -> list[dict]:
+    """Rows ({"id", "name"}) of `table` (individuals, tags, albums...) that
+    `name` refers to: an exact match ignoring case if there is one,
+    otherwise every name containing it -- so "alice" finds "Alice Smith",
+    but doesn't also drag in "Alice Jones" when there's someone called
+    just "Alice". `exact` True/False asks for only that half of the rule;
+    `where` (trusted SQL, no parameters) narrows the rows considered."""
+    if exact is not False:
+        rows = conn.execute(
+            f"SELECT id, name FROM {table} WHERE lower(name) = lower(%s) AND ({where}) ORDER BY name", (name.strip(),)
+        ).fetchall()
+        if rows or exact:
+            return [dict(row) for row in rows]
     patterns = _like_patterns(name)
     if not patterns:
         return []
-    where = " AND ".join(["name ILIKE %s"] * len(patterns))
-    rows = conn.execute(f"SELECT id, name FROM {table} WHERE {where} ORDER BY name", patterns).fetchall()
+    like = " AND ".join(["name ILIKE %s"] * len(patterns))
+    rows = conn.execute(f"SELECT id, name FROM {table} WHERE {like} AND ({where}) ORDER BY name", patterns).fetchall()
     return [dict(row) for row in rows]
+
+
+def _match_individuals(conn, name: str) -> tuple[list[str], list[str]]:
+    """The individuals `name` refers to, as (descriptions of what matched,
+    individual ids). It may name an individual or an individual group (a
+    group means all its members); an exact name of either beats a partial
+    one, and an individual beats a group at the same level."""
+    for exact in (True, False):
+        people = _match_names(conn, "individuals", name, exact=exact)
+        if people:
+            return [row["name"] for row in people], [row["id"] for row in people]
+        groups = _match_names(conn, "individual_groups", name, exact=exact)
+        if groups:
+            described, ids = [], []
+            for group in groups:
+                members = conn.execute(
+                    "SELECT id, name FROM individuals WHERE group_id = %s ORDER BY name", (group["id"],)
+                ).fetchall()
+                names = ", ".join(row["name"] for row in members) or "no members"
+                described.append(f"group {group['name']} ({names})")
+                ids += [row["id"] for row in members]
+            return described, ids
+    return [], []
 
 
 def search_photos_by_individual(
     name: str, limit: int = SEARCH_RESULTS_LIMIT, photo_ids: Optional[list[str]] = None
 ) -> tuple[list[str], list[dict]]:
     """Photos with a face tagged (manually or automatically) to the
-    individual(s) `name` refers to -- see _match_names. Returns (the names
-    matched, the photos, newest first); both empty when nobody matches.
-    Backs chat.py's search_photos_by_individual tool."""
+    individual(s) `name` refers to -- a person, a pet, or a whole
+    individual group (see _match_individuals). Returns (what was matched,
+    the photos, newest first); both empty when nothing matches. Backs
+    chat.py's search_photos_by_individual tool."""
     with get_connection() as conn:
-        matched = _match_names(conn, "individuals", name)
+        matched, individual_ids = _match_individuals(conn, name)
         if not matched:
             return [], []
         rows = conn.execute(
             f"SELECT {METADATA_COLUMNS} FROM photos WHERE id IN "
             f"(SELECT photo_id FROM faces WHERE person_id = ANY(%s)) AND {_RESTRICT_TO_IDS} "
             "ORDER BY created_at DESC NULLS LAST LIMIT %s",
-            ([row["id"] for row in matched], photo_ids, photo_ids, limit),
+            (individual_ids, photo_ids, photo_ids, limit),
         ).fetchall()
-        return [row["name"] for row in matched], [dict(row) for row in rows]
+        return matched, [dict(row) for row in rows]
 
 
 def search_photos_by_tag(
@@ -674,6 +703,132 @@ def search_photos_by_tag(
             ([row["id"] for row in matched], photo_ids, photo_ids, limit),
         ).fetchall()
         return [row["name"] for row in matched], [dict(row) for row in rows]
+
+
+def _photos_by_ids(conn, ids: list[str], limit: int, photo_ids: Optional[list[str]], order: str) -> list[dict]:
+    rows = conn.execute(
+        f"SELECT {METADATA_COLUMNS} FROM photos WHERE id = ANY(%s) AND {_RESTRICT_TO_IDS} ORDER BY {order} LIMIT %s",
+        (ids, photo_ids, photo_ids, limit),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def list_album_names() -> list[dict]:
+    """Every album as {"name", "photo_count"}, by name -- the count computed
+    now, like the album's members (see albums.member_ids). Backs chat.py's
+    list_albums tool."""
+    return [{"name": album["name"], "photo_count": album["photo_count"]} for album in albums.list_albums()]
+
+
+def search_photos_by_album(
+    name: str, limit: int = SEARCH_RESULTS_LIMIT, photo_ids: Optional[list[str]] = None
+) -> tuple[list[str], list[dict]]:
+    """Photos in the album(s) `name` refers to (same matching and return
+    shape as search_photos_by_tag). Membership is computed now by
+    albums.member_ids, never stored. Backs chat.py's search_photos_by_album
+    tool."""
+    with get_connection() as conn:
+        matched = _match_names(conn, "albums", name)
+        if not matched:
+            return [], []
+        member_ids: list[str] = []
+        for row in matched:
+            album = dict(conn.execute("SELECT * FROM albums WHERE id = %s", (row["id"],)).fetchone())
+            tag_ids, individual_ids = albums._id_sets(conn, album["id"])
+            member_ids += albums.member_ids(conn, album, tag_ids, individual_ids)
+        photos = _photos_by_ids(conn, member_ids, limit, photo_ids, "created_at DESC NULLS LAST")
+        return [row["name"] for row in matched], photos
+
+
+# Trips the chat can see: dismissed ones are hidden from everyone but an admin
+# (GET /trips?status=dismissed), so they're left out here altogether.
+_ACTIVE_TRIP = "status = 'active'"
+
+
+def list_trip_names() -> list[dict]:
+    """Every active trip as {"name", "kind", "start", "end", "photo_count"}
+    (`kind` "trip" or "outing"; start/end are dates, YYYY-MM-DD, or None),
+    oldest first. Backs chat.py's list_trips tool."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT t.name, t.kind, left(t.start_at, 10) AS start, left(t.end_at, 10) AS "end",
+                   COUNT(tp.photo_id) AS photo_count
+            FROM trips t LEFT JOIN trip_photos tp ON tp.trip_id = t.id
+            WHERE t.{_ACTIVE_TRIP}
+            GROUP BY t.id
+            ORDER BY t.start_at NULLS LAST, t.name
+            """
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def search_photos_by_trip(
+    name: str, limit: int = SEARCH_RESULTS_LIMIT, photo_ids: Optional[list[str]] = None
+) -> tuple[list[str], list[dict]]:
+    """Photos in the active trip(s) `name` refers to, oldest first (a trip's
+    own order); same matching and return shape as search_photos_by_tag.
+    Backs chat.py's search_photos_by_trip tool."""
+    with get_connection() as conn:
+        matched = _match_names(conn, "trips", name, where=_ACTIVE_TRIP)
+        if not matched:
+            return [], []
+        ids = [
+            row["photo_id"]
+            for row in conn.execute(
+                "SELECT photo_id FROM trip_photos WHERE trip_id = ANY(%s)", ([row["id"] for row in matched],)
+            ).fetchall()
+        ]
+        photos = _photos_by_ids(conn, ids, limit, photo_ids, "created_at ASC NULLS LAST, filename")
+        return [row["name"] for row in matched], photos
+
+
+MEDIA_KINDS = ("image", "video", "animated")
+
+
+def search_photos_by_details(
+    media_kind: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    country: Optional[str] = None,
+    state: Optional[str] = None,
+    city: Optional[str] = None,
+    limit: int = SEARCH_RESULTS_LIMIT,
+    photo_ids: Optional[list[str]] = None,
+) -> list[dict]:
+    """Photos matching every detail given, newest first. `media_kind` is one
+    of MEDIA_KINDS. `date_from`/`date_to` are "YYYY", "YYYY-MM" or
+    "YYYY-MM-DD", both inclusive at their own precision ("2019" to "2019"
+    is the whole year); an undated photo never matches a date. country/
+    state/city are case-insensitive substrings of the structured location
+    columns (see geocode.location_fields). Backs chat.py's
+    search_photos_by_details tool; the caller checks the formats."""
+    where, params = [], []
+    if media_kind:
+        where.append("media_kind = %s")
+        params.append(media_kind)
+    # created_at is an ISO string, so comparing its first len(bound)
+    # characters compares at the bound's own precision.
+    if date_from:
+        where.append("created_at IS NOT NULL AND left(created_at, %s) >= %s")
+        params += [len(date_from), date_from]
+    if date_to:
+        where.append("created_at IS NOT NULL AND left(created_at, %s) <= %s")
+        params += [len(date_to), date_to]
+    for column, value in (("location_country", country), ("location_state", state), ("location_city", city)):
+        if value:
+            patterns = _like_patterns(value)
+            where += [f"{column} ILIKE %s"] * len(patterns)
+            params += patterns
+    if not where:
+        return []
+    with get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT {METADATA_COLUMNS} FROM photos WHERE {' AND '.join(where)} AND {_RESTRICT_TO_IDS} "
+            "ORDER BY created_at DESC NULLS LAST, filename LIMIT %s",
+            (*params, photo_ids, photo_ids, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
 
 def stream_original(metadata: dict):
