@@ -4,11 +4,19 @@ that can call tools of ours. If a photo is open it's attached to the
 message, so the model can see it; with none open the chat is about the
 library as a whole.
 
+Roles: every tool declares the least role that may use it (_TOOL_ROLES)
+and the REST routes already serving its data (_TOOL_DATA_ROUTES); a
+caller is only *offered* the tools their role allows, the role is checked
+again before any call runs, and text the model reads only names tools it
+was offered. The role comes from the session, never from the conversation.
+
 The tools (see _TOOLS below; the model decides when to call one):
 
 - search_photos_by_filename / search_photos_semantic /
-  search_photos_by_text / search_photos_by_individual /
-  search_photos_by_tag search the library. This is the app's only search
+  search_photos_by_text / search_photos_by_individual (people, pets,
+  individual groups) / search_photos_by_tag / search_photos_by_album /
+  search_photos_by_trip / search_photos_by_details (file type, date range,
+  country/state/city) search the library. This is the app's only search
   UI -- there is no search box. Their matches go into the *search list*,
   a scored list of photos kept outside the model's context (see _Turn):
   a search replaces it, filters it or adds to it, and the model is told
@@ -18,7 +26,8 @@ The tools (see _TOOLS below; the model decides when to call one):
 - search_list_stats / truncate_search_list report on that list (count,
   highest/median/lowest score, how many are above or below a given
   score) and drop its entries below a score.
-- list_individuals / list_tags tell the model which people and tags
+- list_individuals / list_tags / list_albums / list_trips tell the model
+  which people and pets (with their groups), tags, albums and trips
   exist. Their result is only text for the model to answer from.
 - locate_object, only offered while a photo is open, finds an object in
   that photo with a local Florence-2 vision-language model (see
@@ -851,7 +860,9 @@ def _tool_search_semantic(arguments: dict, turn: _Turn) -> str:
         photos = storage.search_photos(query, _MATCH_LEVELS[level], **_restriction(turn, mode))
     except embeddings.EmbeddingNotConfigured:
         logger.warning("Chat model called search_photos_semantic, but the embedding model isn't available")
-        return "Semantic search isn't available on this server. Try search_photos_by_text instead."
+        return "Semantic search isn't available on this server." + _tool_hint(
+            turn, "search_photos_by_text", " Try search_photos_by_text instead."
+        )
     return _apply_search(turn, mode, photos, f'"{query}" ({level} semantic match)')
 
 
@@ -913,6 +924,12 @@ def _tool_list_tags(arguments: dict, turn: _Turn) -> str:
     return _name_list_text(storage.list_tag_names(), "tags")
 
 
+def _tool_hint(turn: _Turn, tool: str, text: str) -> str:
+    """`text`, which points the model at `tool`, only if the caller may use
+    that tool -- the model is never told about a tool it wasn't offered."""
+    return text if _tool_permitted(tool, turn) else ""
+
+
 def _named_search(arguments: dict, turn: _Turn, search, kind: str, list_tool: str) -> str:
     """Shared by search_photos_by_individual/_by_tag: `search` is the
     storage function, returning (names matched, photos)."""
@@ -928,7 +945,7 @@ def _named_search(arguments: dict, turn: _Turn, search, kind: str, list_tool: st
     if not matched:
         # Not recorded as a search: nothing was looked for, so the search
         # list (and the user's gallery) is left alone.
-        return f'There is no {kind} matching "{name}". Call {list_tool} to see the ones that exist.'
+        return f'There is no {kind} matching "{name}".' + _tool_hint(turn, list_tool, f" Call {list_tool} to see the ones that exist.")
     return _apply_search(turn, mode, photos, f"the {kind} {', '.join(matched)}")
 
 
@@ -1035,8 +1052,11 @@ def _tool_locate_object(arguments: dict, turn: _Turn) -> str:
 # *which* tool to call, never whether the caller may. Every tool here only
 # reads (or edits this turn's in-memory search list), so all are open to a
 # guest. A tool that changes anything must be declared ADMIN; a tool missing
-# from this table is refused, and tests/test_auth.py checks the two tables
-# name the same tools.
+# from this table is refused, and tests/test_auth.py checks the tables
+# below name the same tools. A tool's role also may not be lower than the
+# routes serving its data (_TOOL_DATA_ROUTES), and nothing the model reads
+# names a tool its caller wasn't offered (_tool_hint, and a test over the
+# offered descriptions).
 _TOOL_ROLES = {
     "search_photos_by_filename": auth.GUEST,
     "search_photos_semantic": auth.GUEST,
@@ -1053,6 +1073,39 @@ _TOOL_ROLES = {
     "search_list_stats": auth.GUEST,
     "truncate_search_list": auth.GUEST,
     "locate_object": auth.GUEST,
+}
+
+# The REST routes that already serve each tool's data to a browser. A tool
+# must never need a lower role than any of them (tests/test_auth.py checks
+# this against auth.ROUTE_POLICY), so the chat can't become a way around a
+# route's policy: e.g. dismissed trips (admin-only via GET /trips) are left
+# out of list_trips/search_photos_by_trip altogether. Declare the routes
+# for a new tool here too; an empty tuple means it reads only the turn's
+# own search list.
+_TOOL_DATA_ROUTES = {
+    "search_photos_by_filename": (("GET", "/api/photos"),),
+    "search_photos_semantic": (("GET", "/api/photos"), ("GET", "/api/photos/search")),
+    "search_photos_by_text": (
+        ("GET", "/api/photos"),
+        ("GET", "/api/photos/{photo_id}/faces"),
+        ("GET", "/api/photos/{photo_id}/tags"),
+    ),
+    "list_individuals": (("GET", "/api/individuals"), ("GET", "/api/individual-groups")),
+    "search_photos_by_individual": (
+        ("GET", "/api/individuals"),
+        ("GET", "/api/individual-groups"),
+        ("GET", "/api/individuals/{person_id}/photos"),
+    ),
+    "list_tags": (("GET", "/api/tags"),),
+    "search_photos_by_tag": (("GET", "/api/tags"), ("GET", "/api/tags/{tag_id}/photos")),
+    "list_albums": (("GET", "/api/albums"),),
+    "search_photos_by_album": (("GET", "/api/albums"), ("GET", "/api/albums/{album_id}/photos")),
+    "list_trips": (("GET", "/api/trips"),),
+    "search_photos_by_trip": (("GET", "/api/trips"), ("GET", "/api/trips/{trip_id}/photos")),
+    "search_photos_by_details": (("GET", "/api/photos"),),
+    "search_list_stats": (),
+    "truncate_search_list": (),
+    "locate_object": (("GET", "/api/photos/{photo_id}/original"),),
 }
 
 _TOOL_HANDLERS = {

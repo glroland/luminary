@@ -1,5 +1,7 @@
 """Authentication and authorization (docs/security.md)."""
 
+import json
+
 import pytest
 
 from app import auth, chat
@@ -314,6 +316,64 @@ def test_every_chat_tool_declares_a_role():
     assert all(role in (auth.GUEST, auth.EDITOR, auth.ADMIN) for role in chat._TOOL_ROLES.values())
     offered = {tool["function"]["name"] for tool in chat._SEARCH_TOOLS + [chat._LOCATE_OBJECT_TOOL]}
     assert offered <= set(chat._TOOL_ROLES)
+
+
+# What a route's policy demands, as the least chat role that satisfies it.
+_POLICY_ROLE = {auth.USER: auth.GUEST, auth.EDITOR_UP: auth.EDITOR, auth.ADMIN_ONLY: auth.ADMIN}
+
+
+def test_no_chat_tool_reads_data_its_role_could_not_get_from_the_api():
+    assert set(chat._TOOL_DATA_ROUTES) == set(chat._TOOL_ROLES)
+    for tool, routes in chat._TOOL_DATA_ROUTES.items():
+        for route in routes:
+            assert route in auth.ROUTE_POLICY, f"{tool}: {route} is not a route"
+            needed = _POLICY_ROLE[auth.ROUTE_POLICY[route]]
+            assert auth.role_allows(chat._TOOL_ROLES[tool], needed), (
+                f"{tool} is open to {chat._TOOL_ROLES[tool]} but reads data {route} gives only to {needed}"
+            )
+
+
+def _offered(role, photo_bytes=b"photo"):
+    turn = chat._Turn(photo_bytes, role=role)
+    return chat._chat_tools(0, turn).get("tools", [])
+
+
+@pytest.mark.parametrize("role", [auth.GUEST, auth.EDITOR, auth.ADMIN])
+def test_offered_tool_descriptions_only_name_offered_tools(monkeypatch, role):
+    monkeypatch.setattr(chat, "_object_search_available", lambda: True)
+    offered = _offered(role)
+    names = {tool["function"]["name"] for tool in offered}
+    text = json.dumps(offered)
+    for other in set(chat._TOOL_ROLES) - names:
+        assert other not in text, f"{role} is told about {other} without being offered it"
+
+
+def test_a_restricted_tool_is_hidden_from_descriptions_and_results_too(monkeypatch):
+    """If a tool is above a caller's role, the model neither gets it nor is
+    pointed at it in another tool's result."""
+    monkeypatch.setattr(chat, "_object_search_available", lambda: True)
+    monkeypatch.setitem(chat._TOOL_ROLES, "list_tags", auth.ADMIN)
+    monkeypatch.setattr(chat.storage, "search_photos_by_tag", lambda name, **kwargs: ([], []))
+    call = {"id": "1", "name": "search_photos_by_tag", "arguments": '{"name": "nope"}'}
+
+    assert "list_tags" not in {t["function"]["name"] for t in _offered(auth.GUEST)}
+    assert "list_tags" not in chat._run_tool_call(call, chat._Turn(None, role=auth.GUEST))
+    assert "list_tags" in chat._run_tool_call(call, chat._Turn(None, role=auth.ADMIN))
+
+
+@pytest.mark.parametrize("tool", sorted(chat._TOOL_ROLES))
+def test_every_tool_is_refused_without_a_sufficient_role(monkeypatch, tool):
+    """Each real tool, raised to admin-only, is neither offered to nor run
+    for a guest, whatever the model asks for."""
+    monkeypatch.setattr(chat, "_object_search_available", lambda: True)
+    monkeypatch.setitem(chat._TOOL_ROLES, tool, auth.ADMIN)
+    ran = []
+    monkeypatch.setitem(chat._TOOL_HANDLERS, tool, lambda arguments, turn: ran.append(tool) or "ran")
+
+    assert tool not in {t["function"]["name"] for t in _offered(auth.GUEST)}
+    result = chat._run_tool_call({"id": "1", "name": tool, "arguments": "{}"}, chat._Turn(b"photo", role=auth.GUEST))
+    assert "Not permitted" in result
+    assert ran == []
 
 
 def test_a_chat_tool_needing_admin_is_refused_for_a_guest(monkeypatch):
