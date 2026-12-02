@@ -1,0 +1,187 @@
+"""albums.py: dynamic membership, through the HTTP API."""
+
+import uuid
+from datetime import datetime
+
+from app import tags
+from app.database import get_connection
+
+
+def add_photo(when=None, **columns):
+    photo_id = str(uuid.uuid4())
+    values = {
+        "id": photo_id,
+        "filename": f"{photo_id}.jpg",
+        "content_type": "image/jpeg",
+        "size_bytes": 1,
+        "created_at": when.isoformat() if when else None,
+        "thumbnail": b"x",
+    }
+    values.update(columns)
+    with get_connection() as conn:
+        conn.execute(
+            f"INSERT INTO photos ({', '.join(values)}) VALUES ({', '.join(['%s'] * len(values))})",
+            tuple(values.values()),
+        )
+        conn.commit()
+    return photo_id
+
+
+def add_face(photo_id, person_id):
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO faces (id, photo_id, x1, y1, x2, y2, person_id) VALUES (%s, %s, 0, 0, 1, 1, %s)",
+            (str(uuid.uuid4()), photo_id, person_id),
+        )
+        conn.commit()
+
+
+def make_album(client, **body):
+    body.setdefault("name", "Album")
+    response = client.post("/api/albums", json=body)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def ids(client, album):
+    return client.get(f"/api/albums/{album['id']}/photos").json()["photo_ids"]
+
+
+def test_create_list_rename_delete(client):
+    album = make_album(client, name="Summer")
+    assert album["photo_count"] == 0
+    assert [a["name"] for a in client.get("/api/albums").json()["albums"]] == ["Summer"]
+    assert client.post("/api/albums", json={"name": "Summer"}).status_code == 409
+    assert client.post("/api/albums", json={"name": "  "}).status_code == 422
+    renamed = client.patch(f"/api/albums/{album['id']}", json={"name": "Winter"})
+    assert renamed.json()["name"] == "Winter"
+    assert client.delete(f"/api/albums/{album['id']}").status_code == 204
+    assert client.get(f"/api/albums/{album['id']}").status_code == 404
+
+
+def test_empty_album_has_no_photos(client):
+    add_photo(datetime(2020, 1, 1))
+    assert ids(client, make_album(client)) == []
+
+
+def test_manual_add_and_remove(client):
+    a, b = add_photo(), add_photo()
+    album = make_album(client)
+    updated = client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [a, a, "nope"]}).json()
+    assert updated["manual_photo_count"] == 1
+    assert ids(client, album) == [a]
+    client.post(f"/api/albums/{album['id']}/photos/remove", json={"photo_ids": [a, b]})
+    assert ids(client, album) == []
+
+
+def test_manual_photo_ids_lists_only_hand_picks_and_ignores_the_date_range(client):
+    by_hand = add_photo(datetime(2020, 1, 1))
+    by_tag = add_photo(datetime(2024, 6, 1))
+    tag = tags.create_tag("t")
+    tags.tag_photo(by_tag, tag["id"])
+    album = make_album(client, tag_ids=[tag["id"]], date_from="2024-01-01")
+    client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [by_hand]})
+    assert ids(client, album) == [by_tag]  # the pick is outside the range
+    manual = client.get(f"/api/albums/{album['id']}/manual-photos")
+    assert manual.json()["photo_ids"] == [by_hand]
+    assert client.get("/api/albums/nope/manual-photos").status_code == 404
+
+
+def test_sources_are_unioned(client):
+    by_tag, by_person, by_hand, other = add_photo(), add_photo(), add_photo(), add_photo()
+    tag = tags.create_tag("beach")
+    tags.tag_photo(by_tag, tag["id"])
+    person = client.post("/api/individuals", json={"name": "Ann"}).json()
+    add_face(by_person, person["id"])
+    album = make_album(client, tag_ids=[tag["id"]], individual_ids=[person["id"]])
+    client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [by_hand]})
+    assert set(ids(client, album)) == {by_tag, by_person, by_hand}
+    assert other not in ids(client, album)
+
+
+def test_membership_is_dynamic(client):
+    photo = add_photo()
+    tag = tags.create_tag("later")
+    album = make_album(client, tag_ids=[tag["id"]])
+    assert ids(client, album) == []
+    tags.tag_photo(photo, tag["id"])
+    assert ids(client, album) == [photo]
+    assert client.get(f"/api/albums/{album['id']}").json()["photo_count"] == 1
+
+
+def test_tag_match_any_vs_all(client):
+    both, only_one = add_photo(), add_photo()
+    t1, t2 = tags.create_tag("a"), tags.create_tag("b")
+    tags.tag_photo(both, t1["id"])
+    tags.tag_photo(both, t2["id"])
+    tags.tag_photo(only_one, t1["id"])
+    any_album = make_album(client, name="any", tag_ids=[t1["id"], t2["id"]])
+    all_album = make_album(client, name="all", tag_ids=[t1["id"], t2["id"]], tag_match="all")
+    assert set(ids(client, any_album)) == {both, only_one}
+    assert ids(client, all_album) == [both]
+
+
+def test_individual_match_all(client):
+    both, only_one = add_photo(), add_photo()
+    p1 = client.post("/api/individuals", json={"name": "A"}).json()["id"]
+    p2 = client.post("/api/individuals", json={"name": "B"}).json()["id"]
+    add_face(both, p1)
+    add_face(both, p2)
+    add_face(only_one, p1)
+    album = make_album(client, individual_ids=[p1, p2], individual_match="all")
+    assert ids(client, album) == [both]
+
+
+def test_date_range_is_inclusive_and_filters_everything(client):
+    before = add_photo(datetime(2024, 5, 31, 23, 59))
+    first = add_photo(datetime(2024, 6, 1, 0, 0))
+    last = add_photo(datetime(2024, 6, 30, 23, 59))
+    after = add_photo(datetime(2024, 7, 1, 0, 0))
+    undated = add_photo()
+    tag = tags.create_tag("t")
+    for photo in (before, first, last, after, undated):
+        tags.tag_photo(photo, tag["id"])
+    album = make_album(client, tag_ids=[tag["id"]], date_from="2024-06-01", date_to="2024-06-30")
+    assert set(ids(client, album)) == {first, last}
+    # Manual picks outside the range are hidden too.
+    client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [before, undated]})
+    assert set(ids(client, album)) == {first, last}
+
+
+def test_date_only_album_is_every_photo_in_range(client):
+    inside = add_photo(datetime(2024, 6, 15))
+    add_photo(datetime(2023, 6, 15))
+    add_photo()
+    assert ids(client, make_album(client, date_from="2024-06-15", date_to="2024-06-15")) == [inside]
+
+
+def test_open_ended_range(client):
+    old, new = add_photo(datetime(2020, 1, 1)), add_photo(datetime(2024, 1, 1))
+    assert ids(client, make_album(client, name="from", date_from="2022-01-01")) == [new]
+    assert ids(client, make_album(client, name="to", date_to="2022-01-01")) == [old]
+
+
+def test_invalid_range_and_mode(client):
+    assert client.post("/api/albums", json={"name": "x", "date_from": "2024-02-01", "date_to": "2024-01-01"}).status_code == 422
+    assert client.post("/api/albums", json={"name": "x", "tag_match": "some"}).status_code == 422
+
+
+def test_patch_is_partial_and_null_clears_a_date(client):
+    album = make_album(client, date_from="2024-01-01", date_to="2024-02-01")
+    patched = client.patch(f"/api/albums/{album['id']}", json={"date_to": None}).json()
+    assert patched["date_from"] == "2024-01-01"
+    assert patched["date_to"] is None
+
+
+def test_deleting_a_tag_or_individual_or_photo_cleans_up(client):
+    photo = add_photo()
+    tag = tags.create_tag("x")
+    person = client.post("/api/individuals", json={"name": "P"}).json()["id"]
+    album = make_album(client, tag_ids=[tag["id"]], individual_ids=[person])
+    client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [photo]})
+    client.delete(f"/api/tags/{tag['id']}")
+    client.delete(f"/api/individuals/{person}")
+    client.delete(f"/api/photos/{photo}")
+    after = client.get(f"/api/albums/{album['id']}").json()
+    assert after["tag_ids"] == [] and after["individual_ids"] == []
+    assert after["manual_photo_count"] == 0

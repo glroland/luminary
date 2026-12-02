@@ -24,6 +24,7 @@ describe("App", () => {
     vi.spyOn(client, "fetchIndividuals").mockResolvedValue([]);
     vi.spyOn(client, "fetchIndividualGroups").mockResolvedValue([]);
     vi.spyOn(client, "fetchTags").mockResolvedValue([]);
+    vi.spyOn(client, "fetchAlbums").mockResolvedValue([]);
     vi.spyOn(client, "fetchTrips").mockResolvedValue([]);
   });
 
@@ -159,6 +160,50 @@ describe("App", () => {
 
     fireEvent.click(screen.getByText("All Images"));
     await waitFor(() => expect(screen.getByAltText("beach.jpg")).toBeInTheDocument());
+  });
+
+  it("narrows the grid to an album's photos, and adds a photo to an album from the right-click menu", async () => {
+    vi.spyOn(client, "fetchPhotos").mockResolvedValue([
+      { id: "1", filename: "beach.jpg", width: 100, height: 100, created_at: new Date().toISOString() },
+      { id: "2", filename: "party.jpg", width: 100, height: 100, created_at: new Date().toISOString() },
+    ]);
+    const album = {
+      id: "a1",
+      name: "Summer",
+      date_from: null,
+      date_to: null,
+      tag_match: "any",
+      individual_match: "any",
+      tag_ids: [],
+      individual_ids: [],
+      manual_photo_count: 1,
+      photo_count: 1,
+    };
+    vi.spyOn(client, "fetchAlbums").mockResolvedValue([album]);
+    const fetchAlbumPhotoIds = vi.spyOn(client, "fetchAlbumPhotoIds").mockResolvedValue(["2"]);
+    const addAlbumPhotos = vi.spyOn(client, "addAlbumPhotos").mockResolvedValue(album);
+    vi.spyOn(client, "fetchPhotoTags").mockResolvedValue([]);
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByAltText("beach.jpg")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /toggle sidebar/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^by album$/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Summer" }));
+
+    await waitFor(() => expect(screen.queryByAltText("beach.jpg")).not.toBeInTheDocument());
+    expect(screen.getByAltText("party.jpg")).toBeInTheDocument();
+    expect(fetchAlbumPhotoIds).toHaveBeenCalledWith("a1");
+    expect(screen.getByRole("heading", { name: "Summer" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("All Images"));
+    await waitFor(() => expect(screen.getByAltText("beach.jpg")).toBeInTheDocument());
+    expect(screen.queryByRole("heading", { name: "Summer" })).not.toBeInTheDocument();
+
+    fireEvent.contextMenu(screen.getByAltText("beach.jpg").closest(".photo-card"));
+    fireEvent.click(await screen.findByText("Add to album…"));
+    fireEvent.click(screen.getAllByText("Summer").find((el) => el.classList.contains("tag-menu-item")));
+    await waitFor(() => expect(addAlbumPhotos).toHaveBeenCalledWith("a1", ["1"]));
   });
 
   it("shows skeleton tiles while the photo list is loading", async () => {

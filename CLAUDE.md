@@ -97,7 +97,7 @@ auth is on and they're missing/weak.
   `enforce_policy`. **A route missing from the table is refused (fail
   closed).** Adding any route means adding its policy; `tests/test_auth.py`
   fails if the table and the app disagree or a non-GET route isn't
-  admin-only (allowlist: login, logout, chat, face tag/untag). Everything the Manage page
+  admin-only (allowlist: login, logout, chat, face tag/untag, album writes). Everything the Manage page
   reads is admin-only too; the sidebar's guest-readable data has its own
   endpoints (e.g. `GET /individuals/{id}/photos` — ids only — vs the admin-only
   `/faces`). A handler can narrow further with `auth.require_admin(request)`
@@ -118,6 +118,25 @@ auth is on and they're missing/weak.
   rename/delete/group controls);
   `LoginScreen` replaces the app when sign-in is required. GUI checks are
   convenience only — the API is the authority.
+
+- **Albums** (`albums.py`, `routers/albums.py`, `web/src/components/AlbumHeader.jsx`,
+  the sidebar's "By Album"): named, *dynamic* views — see `docs/database-schema.md`.
+  **Membership is never stored; it is computed in `albums.member_ids` on every open**
+  (don't cache it or write a membership table). It is the union of manual picks
+  (`album_photos`), tags (`album_tags`, any/all via `tag_match`) and individuals
+  (`album_individuals`, any/all via `individual_match`); a date range then filters the
+  whole union (manual included, undated photos never match, a range alone = every
+  photo in it, nothing at all = empty). **Writes are `EDITOR_UP`** and are in
+  `auth.NON_ADMIN_MUTATIONS`; reads are `USER`. Anything that deletes a photo, tag or
+  individual must clean the matching `album_*` rows (no FKs). Web: `App.jsx`'s
+  `selectedAlbum` clears/is cleared by every other filter; `albumsVersion` re-fetches
+  the ids, and `loadTags()` calls `loadAlbums()` (so does closing the photo modal and
+  leaving the Faces page). `PhotoGrid`'s right-click menu opens for editors too, but
+  the tag and trip items are admin-only. "Remove from this album" only removes manual
+  picks, and **only from `AlbumsPage.jsx`** (view `"albums"`, editor-and-up, the header's
+  album button; expand an album -> `GET /albums/{id}/manual-photos` -> ×). The
+  gallery's right-click menu deliberately has no remove item (explicit requirement);
+  it only adds ("Add to album…", incl. creating one).
 
 ## API architecture (`api/src/app/`)
 

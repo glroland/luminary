@@ -154,7 +154,7 @@ describe("Sidebar", () => {
     const headers = screen
       .getAllByRole("button", { name: /^by /i })
       .map((button) => button.textContent.replace("›", "").trim());
-    expect(headers).toEqual(["By Folder", "By Tag", "By Individual", "By Location", "By Date", "By Trip", "By Type"]);
+    expect(headers).toEqual(["By Folder", "By Tag", "By Album", "By Individual", "By Location", "By Date", "By Trip", "By Type"]);
     expandSection(/^by tag$/i);
     expect(screen.getByText("Favorites").closest(".directory-tree-item")).toHaveAttribute("data-count", "3");
     expect(screen.getByText("Empty").closest(".directory-tree-item")).not.toHaveAttribute("data-count");
@@ -390,5 +390,23 @@ describe("Sidebar individual groups", () => {
     expect(screen.queryByText("Empty")).not.toBeInTheDocument(); // empty groups are hidden
     const names = screen.getAllByRole("button", { name: /^(Zoe|Amy|Max|Solo)$/ }).map((b) => b.textContent.slice(1));
     expect(names).toEqual(["Zoe", "Amy", "Max", "Solo"]);
+  });
+
+  it("lists albums under By Album and selects one", () => {
+    const albums = [
+      { id: "a1", name: "Summer 2024", photo_count: 12 },
+      { id: "a2", name: "Empty album", photo_count: 0 },
+    ];
+    const { onSelectAlbum } = renderSidebar({ open: true, albums, onSelectAlbum: vi.fn() });
+    expandSection("By Album");
+    fireEvent.click(screen.getByRole("button", { name: "Summer 2024" }));
+    expect(onSelectAlbum).toHaveBeenCalledWith("a1");
+    expect(screen.getByRole("button", { name: "Empty album" })).toBeInTheDocument();
+  });
+
+  it("says so when there are no albums", () => {
+    renderSidebar({ open: true });
+    expandSection("By Album");
+    expect(screen.getByText("No albums created yet.")).toBeInTheDocument();
   });
 });

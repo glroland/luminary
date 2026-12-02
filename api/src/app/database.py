@@ -241,6 +241,34 @@ def init_db() -> None:
             """
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photo_tags_tag_id ON photo_tags (tag_id)")
+        # Albums -- see db/create_tables.sql's matching tables and albums.py.
+        # No FK constraints (explicit cleanup, like photo_tags above).
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS albums (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                date_from DATE,
+                date_to DATE,
+                tag_match TEXT NOT NULL DEFAULT 'any',
+                individual_match TEXT NOT NULL DEFAULT 'any',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS album_photos ("
+            "album_id TEXT NOT NULL, photo_id TEXT NOT NULL, PRIMARY KEY (album_id, photo_id))"
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_album_photos_photo_id ON album_photos (photo_id)")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS album_tags ("
+            "album_id TEXT NOT NULL, tag_id TEXT NOT NULL, PRIMARY KEY (album_id, tag_id))"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS album_individuals ("
+            "album_id TEXT NOT NULL, individual_id TEXT NOT NULL, PRIMARY KEY (album_id, individual_id))"
+        )
         # Trips -- see db/create_tables.sql's matching tables and
         # trips.py / trip_detection.py. No FK constraints.
         conn.execute(

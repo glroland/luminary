@@ -275,6 +275,48 @@ No foreign key, same explicit-cleanup rationale as `faces.photo_id`/
 alongside its `faces` rows, and `tags.delete_tag` deletes a removed tag's
 `photo_tags` rows before deleting the `tags` row itself.
 
+## `albums` / `album_photos` / `album_tags` / `album_individuals`
+
+Albums are named, **dynamic** views of the library. Nothing about an album's
+contents is stored except its *rules*; `albums.member_ids` computes the photo
+list every time an album is opened (`GET /api/albums/{id}/photos`, and the
+`photo_count` on `GET /api/albums`). All four tables are Postgres-only — albums
+never touch the photos backend.
+
+### `albums`
+
+| Column             | Type   | Nullable | Description |
+|--------------------|--------|----------|--------------|
+| `id`               | `TEXT` | no       | UUID primary key. |
+| `name`             | `TEXT` | no       | Unique (a duplicate is a `409`). |
+| `date_from`        | `DATE` | yes      | Inclusive lower bound on the photo's own date (`left(photos.created_at, 10)`; no time zone is applied). `NULL` = no lower bound. |
+| `date_to`          | `DATE` | yes      | Inclusive upper bound; `NULL` = no upper bound. Must not be before `date_from`. |
+| `tag_match`        | `TEXT` | no       | `any` (default) or `all`: how several `album_tags` combine. |
+| `individual_match` | `TEXT` | no       | `any` (default) or `all`: how several `album_individuals` combine. |
+| `created_at`       | `TEXT` | no       | ISO timestamp. |
+
+### Membership
+
+The union of three independent sources:
+
+1. `album_photos(album_id, photo_id)` — photos added by hand (the gallery's
+   right-click "Add to album…"). Only these can be removed from the gallery.
+2. `album_tags(album_id, tag_id)` — photos with *any* (or, `tag_match = 'all'`,
+   *every*) of those tags in `photo_tags`.
+3. `album_individuals(album_id, individual_id)` — photos with a face tagged
+   to any (or every) of those individuals in `faces.person_id`.
+
+If a date range is set it then filters the **whole** union, manual picks
+included, and a photo with no date never satisfies it. An album with a date
+range and none of the three sources is every photo in the range. An album
+with nothing is empty.
+
+No foreign keys, same explicit-cleanup rationale as `photo_tags`:
+`storage.delete_photo`/`purge_all` and `sync._delete_missing` delete a removed
+photo's `album_photos` rows, `tags.delete_tag` its `album_tags` rows,
+`people.delete_individual` its `album_individuals` rows, and
+`albums.delete_album` all of an album's rows.
+
 ## `homes` / `trips` / `trip_photos` / `trip_exclusions`
 
 Trip detection — see `trips.py` (storage, reconciliation, job) and

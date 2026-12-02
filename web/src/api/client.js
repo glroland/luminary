@@ -539,3 +539,58 @@ export async function fetchJobs() {
 export async function cancelJob() {
   return request("/jobs/cancel", { method: "POST" });
 }
+
+// Albums (albums.py): named, dynamic views. Membership is computed by the
+// server each time an album's photos are fetched.
+export async function fetchAlbums() {
+  const data = await request("/albums");
+  return data.albums;
+}
+
+export async function createAlbum(body) {
+  return request("/albums", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+// `patch` holds only the fields to change; a null date clears it.
+export async function updateAlbum(albumId, patch) {
+  return request(`/albums/${albumId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteAlbum(albumId) {
+  await request(`/albums/${albumId}`, { method: "DELETE" });
+}
+
+export async function fetchAlbumPhotoIds(albumId) {
+  const data = await request(`/albums/${albumId}/photos`);
+  return data.photo_ids;
+}
+
+export async function addAlbumPhotos(albumId, photoIds) {
+  return request(`/albums/${albumId}/photos/add`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ photo_ids: photoIds }),
+  });
+}
+
+export async function removeAlbumPhotos(albumId, photoIds) {
+  return request(`/albums/${albumId}/photos/remove`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ photo_ids: photoIds }),
+  });
+}
+
+// Photos added to an album by hand (the only ones removable one by one).
+export async function fetchAlbumManualPhotoIds(albumId) {
+  const data = await request(`/albums/${albumId}/manual-photos`);
+  return data.photo_ids;
+}

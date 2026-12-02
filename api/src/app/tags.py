@@ -91,6 +91,7 @@ def delete_tag(tag_id: str) -> bool:
     existed."""
     with get_connection() as conn:
         conn.execute("DELETE FROM photo_tags WHERE tag_id = %s", (tag_id,))
+        conn.execute("DELETE FROM album_tags WHERE tag_id = %s", (tag_id,))
         cursor = conn.execute("DELETE FROM tags WHERE id = %s", (tag_id,))
         conn.commit()
         return cursor.rowcount > 0

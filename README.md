@@ -558,6 +558,33 @@ shape as "Refresh Faces"/"Refresh Descriptions" (own thread, progress
 polling, `idle`/`running`/`completed`/`error`), and subject to the same
 one-request-per-second cap against the public Nominatim instance above.
 
+### Albums
+
+An album is a named, **dynamic** view of the library, shown under **By Album** in
+the sidebar. Its contents are never stored: they are computed each time it is
+opened (`GET /api/albums/{id}/photos`), so a photo tagged tomorrow appears
+without anyone touching the album. An album is the union of:
+
+- photos added by hand (right-click one or a selection → **Add to album…**, or
+  type a name there to create a new album with them),
+- photos with any (or all) of a set of **tags**,
+- photos containing any (or all) of a set of **individuals**.
+
+An optional **date range** (inclusive at both ends, either end may be left open)
+then restricts everything, including hand-picked photos; undated photos never
+match a range. An album with only a date range is every photo in it. Edit the
+rules from the header above an open album. Hand-picked photos are removed on the
+**Albums** page (the album button in the header, next to Faces): expand an album and
+click the × on a photo. There is deliberately no remove item in the gallery's
+right-click menu. Photos that are in an album because of a tag, individual or date
+change by editing those rules. Editors and admins can manage albums; guests can
+browse them. Albums only exist in Postgres:
+deleting one never touches a photo or the photos backend.
+
+API: `GET`/`POST /api/albums`, `GET`/`PATCH`/`DELETE /api/albums/{id}`,
+`GET /api/albums/{id}/photos`, `GET /api/albums/{id}/manual-photos` (hand-added only),
+`POST /api/albums/{id}/photos/add` and `/remove`.
+
 ### Trips
 
 The sidebar's **By Trip** section groups photos into trips: runs of photos

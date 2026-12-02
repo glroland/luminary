@@ -51,6 +51,7 @@ describe("authentication in the GUI", () => {
     vi.spyOn(client, "fetchIndividuals").mockResolvedValue([]);
     vi.spyOn(client, "fetchIndividualGroups").mockResolvedValue([]);
     vi.spyOn(client, "fetchTags").mockResolvedValue([]);
+    vi.spyOn(client, "fetchAlbums").mockResolvedValue([]);
     vi.spyOn(client, "fetchTrips").mockResolvedValue([]);
   });
 
@@ -102,9 +103,11 @@ describe("authentication in the GUI", () => {
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     // Job status is admin-only.
     expect(fetchJobs).not.toHaveBeenCalled();
-    // No photo tag menu (tags are admin-only), no job controls.
+    // The right-click menu offers albums but no tagging or trips (admin-only).
     fireEvent.contextMenu(screen.getByAltText("beach.jpg"));
-    expect(document.querySelector(".tag-menu")).toBeNull();
+    expect(document.querySelector(".tag-menu")).not.toBeNull();
+    expect(screen.getByText("Add to album…")).toBeInTheDocument();
+    expect(screen.queryByText("No tags catalogued yet")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Faces" }));
     expect(await screen.findByRole("heading", { name: "Faces" })).toBeInTheDocument();

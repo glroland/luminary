@@ -23,7 +23,7 @@ passwords) and the seam where OAuth/OIDC plugs in later. Code: `api/src/app/auth
 | Role | Can |
 |---|---|
 | `guest` | Read photos, thumbnails, originals, sidebar trees (individuals, tags, trips, dates, locations), photo details, **chat/search** |
-| `editor` | Everything a guest can, plus correcting face tagging: tag/untag a face to an *existing* individual, read an individual's tagged faces and face crops, and the Faces page. No creating/renaming/deleting individuals or groups, nothing else that changes data |
+| `editor` | Everything a guest can, plus correcting face tagging: tag/untag a face to an *existing* individual, read an individual's tagged faces and face crops, and the Faces page; and creating, editing and deleting **albums** and adding photos to them (`/albums` writes). No creating/renaming/deleting individuals or groups, nothing else that changes data |
 | `admin` | Everything an editor can, plus every other mutation and the Manage page |
 
 Roles are ordered guest < editor < admin; a policy level means "this role or above".
@@ -84,7 +84,7 @@ One table in `auth.py`, `ROUTE_POLICY`, maps every `(method, path)` to a level:
 
 - `public`: `/health`, `/auth/*`
 - `user`: any principal, guest included
-- `editor`: editor or admin (face tagging only: `POST`/`DELETE /faces/{id}/tag`, `GET /individuals/{id}/faces`, `GET /faces/{id}/thumbnail`)
+- `editor`: editor or admin (face tagging: `POST`/`DELETE /faces/{id}/tag`, `GET /individuals/{id}/faces`, `GET /faces/{id}/thumbnail`; and album management: `POST /albums`, `PATCH`/`DELETE /albums/{id}`, `POST /albums/{id}/photos/add|remove`, `GET /albums/{id}/manual-photos`). Album reads are `user`. Albums are a view over existing data and never change tags, individuals or photos, which is why they are open to editors
 - `admin`: admin only
 
 A single app-level dependency (`enforce_policy`) looks the matched route up in the
@@ -137,6 +137,8 @@ Chat is the one POST guests may use, and it runs tools on the server, so the LLM
 - Editor: as a guest, plus face tagging in the viewer and a "Faces" button (header,
   upper right) for the Faces page (remove a face's tag, or open photos with unmatched
   faces to tag them). Nothing there creates, renames, deletes or groups individuals.
+  Editors also get the album controls: "Add to album…" in the gallery's right-click
+  menu (which, for them, has no tag or trip entries) the Albums page (remove hand-picked photos) and the album header's editor.
 - Auth on, guest mode off, not signed in: only the login screen renders.
 - A `401` from any call returns the app to the session check/login; a `403` shows
   "admin only".

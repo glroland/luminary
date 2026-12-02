@@ -246,6 +246,7 @@ def delete_individual(person_id: str) -> bool:
             (person_id,),
         )
         conn.execute("DELETE FROM face_rejections WHERE person_id = %s", (person_id,))
+        conn.execute("DELETE FROM album_individuals WHERE individual_id = %s", (person_id,))
         cursor = conn.execute("DELETE FROM individuals WHERE id = %s", (person_id,))
         conn.commit()
 

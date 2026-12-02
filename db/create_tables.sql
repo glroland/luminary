@@ -260,6 +260,44 @@ CREATE TABLE IF NOT EXISTS photo_tags (
 
 CREATE INDEX IF NOT EXISTS idx_photo_tags_tag_id ON photo_tags (tag_id);
 
+-- Albums (albums.py / routers/albums.py): a named, *dynamic* view of the
+-- library. Membership is never stored -- it is computed when an album is
+-- opened, as the union of manual picks (`album_photos`), photos carrying
+-- any/all of `album_tags`, and photos with a face tagged to any/all of
+-- `album_individuals`; a date range (inclusive, either end may be NULL)
+-- then filters the whole result. An album with only a date range is every
+-- photo in the range. No FK constraints, same explicit-delete rationale
+-- as photo_tags (storage.delete_photo/purge_all, sync._delete_missing,
+-- tags.delete_tag and people.delete_individual clean these up).
+CREATE TABLE IF NOT EXISTS albums (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    date_from DATE,
+    date_to DATE,
+    tag_match TEXT NOT NULL DEFAULT 'any',
+    individual_match TEXT NOT NULL DEFAULT 'any',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS album_photos (
+    album_id TEXT NOT NULL,
+    photo_id TEXT NOT NULL,
+    PRIMARY KEY (album_id, photo_id)
+);
+CREATE INDEX IF NOT EXISTS idx_album_photos_photo_id ON album_photos (photo_id);
+
+CREATE TABLE IF NOT EXISTS album_tags (
+    album_id TEXT NOT NULL,
+    tag_id TEXT NOT NULL,
+    PRIMARY KEY (album_id, tag_id)
+);
+
+CREATE TABLE IF NOT EXISTS album_individuals (
+    album_id TEXT NOT NULL,
+    individual_id TEXT NOT NULL,
+    PRIMARY KEY (album_id, individual_id)
+);
+
 -- Trips (trips.py / trip_detection.py): runs of dated, GPS-tagged photos
 -- taken away from home. No FK constraints, same explicit-delete rationale
 -- as photo_tags above (storage.delete_photo/purge_all and

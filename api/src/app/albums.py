@@ -1,0 +1,277 @@
+"""Albums: named, *dynamic* views of the library -- see routers/albums.py and
+db/create_tables.sql's `albums` section.
+
+Membership is never stored. `member_ids` computes it each time an album is
+opened, as the UNION of three independent sources:
+
+  * manual picks (`album_photos`),
+  * photos carrying any (or, `tag_match = 'all'`, every) tag in `album_tags`,
+  * photos with a face tagged to any (or every) individual in
+    `album_individuals`,
+
+then, if a date range is set, keeps only photos whose own date falls inside
+it, inclusive of both end days. Photos with no date never satisfy a range.
+An album with a date range but none of the three sources is every photo in
+the range. An album with nothing at all is empty. `created_at` is stored as
+the photo's wall-clock ISO string (see storage.py), so the day is its first
+ten characters -- no time zone is applied, same as trips.
+
+Postgres only: albums never touch the photos backend.
+"""
+
+import logging
+import uuid
+from datetime import date, datetime, timezone
+from typing import Optional
+
+from .database import get_connection
+
+logger = logging.getLogger(__name__)
+
+MATCH_MODES = ("any", "all")
+
+
+class AlbumInvalid(ValueError):
+    """Bad input (mapped to 422 by the router)."""
+
+
+def _day(value: Optional[date]) -> Optional[str]:
+    return value.isoformat() if value else None
+
+
+def _id_sets(conn, album_id: str) -> tuple[list[str], list[str]]:
+    tag_ids = [
+        r["tag_id"]
+        for r in conn.execute(
+            "SELECT tag_id FROM album_tags WHERE album_id = %s ORDER BY tag_id", (album_id,)
+        ).fetchall()
+    ]
+    individual_ids = [
+        r["individual_id"]
+        for r in conn.execute(
+            "SELECT individual_id FROM album_individuals WHERE album_id = %s ORDER BY individual_id",
+            (album_id,),
+        ).fetchall()
+    ]
+    return tag_ids, individual_ids
+
+
+def member_ids(conn, album: dict, tag_ids: list[str], individual_ids: list[str]) -> list[str]:
+    """Photo ids in the album right now, newest first (undated last)."""
+    sources = ["SELECT photo_id FROM album_photos WHERE album_id = %s"]
+    source_params: list = [album["id"]]
+
+    if tag_ids:
+        if album["tag_match"] == "all":
+            sources.append(
+                "SELECT photo_id FROM photo_tags WHERE tag_id = ANY(%s) "
+                "GROUP BY photo_id HAVING COUNT(DISTINCT tag_id) = %s"
+            )
+            source_params += [tag_ids, len(set(tag_ids))]
+        else:
+            sources.append("SELECT photo_id FROM photo_tags WHERE tag_id = ANY(%s)")
+            source_params.append(tag_ids)
+
+    if individual_ids:
+        if album["individual_match"] == "all":
+            sources.append(
+                "SELECT photo_id FROM faces WHERE person_id = ANY(%s) "
+                "GROUP BY photo_id HAVING COUNT(DISTINCT person_id) = %s"
+            )
+            source_params += [individual_ids, len(set(individual_ids))]
+        else:
+            sources.append("SELECT photo_id FROM faces WHERE person_id = ANY(%s)")
+            source_params.append(individual_ids)
+
+    has_manual = (
+        conn.execute("SELECT 1 FROM album_photos WHERE album_id = %s LIMIT 1", (album["id"],)).fetchone()
+        is not None
+    )
+    has_source = bool(tag_ids or individual_ids or has_manual)
+    date_from, date_to = _day(album["date_from"]), _day(album["date_to"])
+    has_range = date_from is not None or date_to is not None
+
+    where: list[str] = []
+    params: list = []
+    if has_source:
+        where.append("p.id IN (" + " UNION ".join(sources) + ")")
+        params += source_params
+    elif not has_range:
+        return []  # nothing selected at all
+
+    if has_range:
+        where.append("p.created_at IS NOT NULL")  # undated never satisfies a range
+        if date_from:
+            where.append("left(p.created_at, 10) >= %s")
+            params.append(date_from)
+        if date_to:
+            where.append("left(p.created_at, 10) <= %s")
+            params.append(date_to)
+
+    sql = (
+        "SELECT p.id FROM photos p WHERE "
+        + " AND ".join(where)
+        + " ORDER BY p.created_at DESC NULLS LAST, p.id"
+    )
+    return [r["id"] for r in conn.execute(sql, params).fetchall()]
+
+
+def _row_to_album(conn, row: dict) -> dict:
+    tag_ids, individual_ids = _id_sets(conn, row["id"])
+    manual = conn.execute(
+        "SELECT COUNT(*) AS n FROM album_photos WHERE album_id = %s", (row["id"],)
+    ).fetchone()["n"]
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "date_from": row["date_from"],
+        "date_to": row["date_to"],
+        "tag_match": row["tag_match"],
+        "individual_match": row["individual_match"],
+        "tag_ids": tag_ids,
+        "individual_ids": individual_ids,
+        "manual_photo_count": manual,
+        "photo_count": len(member_ids(conn, row, tag_ids, individual_ids)),
+        "created_at": row["created_at"],
+    }
+
+
+def list_albums() -> list[dict]:
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM albums ORDER BY lower(name)").fetchall()
+        return [_row_to_album(conn, dict(r)) for r in rows]
+
+
+def get_album(album_id: str) -> Optional[dict]:
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM albums WHERE id = %s", (album_id,)).fetchone()
+        return _row_to_album(conn, dict(row)) if row else None
+
+
+def list_photo_ids(album_id: str) -> Optional[list[str]]:
+    """Ids of the album's photos, computed now. None if no such album."""
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM albums WHERE id = %s", (album_id,)).fetchone()
+        if not row:
+            return None
+        tag_ids, individual_ids = _id_sets(conn, album_id)
+        return member_ids(conn, dict(row), tag_ids, individual_ids)
+
+
+def list_manual_photo_ids(album_id: str) -> Optional[list[str]]:
+    """Ids of the photos added to this album by hand -- the only members
+    that can be removed individually; the rest are there by rule. Ignores
+    the date range (a hidden pick is still a pick). None if no such album."""
+    with get_connection() as conn:
+        if not conn.execute("SELECT 1 FROM albums WHERE id = %s", (album_id,)).fetchone():
+            return None
+        rows = conn.execute(
+            """
+            SELECT ap.photo_id FROM album_photos ap
+            JOIN photos p ON p.id = ap.photo_id
+            WHERE ap.album_id = %s
+            ORDER BY p.created_at DESC NULLS LAST, p.id
+            """,
+            (album_id,),
+        ).fetchall()
+        return [row["photo_id"] for row in rows]
+
+
+def _validate(date_from, date_to, tag_match, individual_match) -> None:
+    if date_from and date_to and date_to < date_from:
+        raise AlbumInvalid("date_to must not be before date_from")
+    if tag_match not in MATCH_MODES or individual_match not in MATCH_MODES:
+        raise AlbumInvalid("match mode must be 'any' or 'all'")
+
+
+def _replace_links(conn, table: str, column: str, album_id: str, ids: list[str]) -> None:
+    conn.execute(f"DELETE FROM {table} WHERE album_id = %s", (album_id,))
+    for value in dict.fromkeys(ids):
+        conn.execute(f"INSERT INTO {table} (album_id, {column}) VALUES (%s, %s)", (album_id, value))
+
+
+def create_album(
+    name: str,
+    date_from: Optional[date] = None,
+    date_to: Optional[date] = None,
+    tag_match: str = "any",
+    individual_match: str = "any",
+    tag_ids: Optional[list[str]] = None,
+    individual_ids: Optional[list[str]] = None,
+) -> dict:
+    """Raises psycopg.errors.UniqueViolation for a duplicate name (router -> 409)."""
+    _validate(date_from, date_to, tag_match, individual_match)
+    album_id = str(uuid.uuid4())
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO albums (id, name, date_from, date_to, tag_match, individual_match, created_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (album_id, name, date_from, date_to, tag_match, individual_match,
+             datetime.now(timezone.utc).isoformat()),
+        )
+        _replace_links(conn, "album_tags", "tag_id", album_id, tag_ids or [])
+        _replace_links(conn, "album_individuals", "individual_id", album_id, individual_ids or [])
+        conn.commit()
+    return get_album(album_id)
+
+
+def update_album(album_id: str, **fields) -> Optional[dict]:
+    """Partial update: only keys present in `fields` change; None clears a
+    date. Returns None for an unknown album."""
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM albums WHERE id = %s", (album_id,)).fetchone()
+        if not row:
+            return None
+        merged = {k: fields.get(k, row[k]) for k in
+                  ("name", "date_from", "date_to", "tag_match", "individual_match")}
+        _validate(merged["date_from"], merged["date_to"], merged["tag_match"], merged["individual_match"])
+        conn.execute(
+            "UPDATE albums SET name = %s, date_from = %s, date_to = %s, tag_match = %s, "
+            "individual_match = %s WHERE id = %s",
+            (merged["name"], merged["date_from"], merged["date_to"], merged["tag_match"],
+             merged["individual_match"], album_id),
+        )
+        if "tag_ids" in fields:
+            _replace_links(conn, "album_tags", "tag_id", album_id, fields["tag_ids"] or [])
+        if "individual_ids" in fields:
+            _replace_links(conn, "album_individuals", "individual_id", album_id,
+                           fields["individual_ids"] or [])
+        conn.commit()
+    return get_album(album_id)
+
+
+def delete_album(album_id: str) -> bool:
+    with get_connection() as conn:
+        for table in ("album_photos", "album_tags", "album_individuals"):
+            conn.execute(f"DELETE FROM {table} WHERE album_id = %s", (album_id,))
+        cursor = conn.execute("DELETE FROM albums WHERE id = %s", (album_id,))
+        conn.commit()
+        return cursor.rowcount > 0
+
+
+def add_photos(album_id: str, photo_ids: list[str]) -> Optional[dict]:
+    """Manually add photos (idempotent; unknown photo ids are skipped)."""
+    with get_connection() as conn:
+        if not conn.execute("SELECT 1 FROM albums WHERE id = %s", (album_id,)).fetchone():
+            return None
+        conn.execute(
+            "INSERT INTO album_photos (album_id, photo_id) "
+            "SELECT %s, id FROM photos WHERE id = ANY(%s) ON CONFLICT DO NOTHING",
+            (album_id, list(dict.fromkeys(photo_ids))),
+        )
+        conn.commit()
+    return get_album(album_id)
+
+
+def remove_photos(album_id: str, photo_ids: list[str]) -> Optional[dict]:
+    """Remove *manual* picks. A photo that is in the album because of a tag,
+    individual or date rule is unaffected (edit the rule instead)."""
+    with get_connection() as conn:
+        if not conn.execute("SELECT 1 FROM albums WHERE id = %s", (album_id,)).fetchone():
+            return None
+        conn.execute(
+            "DELETE FROM album_photos WHERE album_id = %s AND photo_id = ANY(%s)",
+            (album_id, list(photo_ids)),
+        )
+        conn.commit()
+    return get_album(album_id)

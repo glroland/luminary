@@ -123,6 +123,78 @@ describe("PhotoGrid", () => {
     });
   });
 
+  describe("album actions in the right-click menu", () => {
+    const ALBUMS = [
+      { id: "a1", name: "Summer" },
+      { id: "a2", name: "Winter" },
+    ];
+
+    it("offers no album entries without a handler", async () => {
+      render(<PhotoGrid photos={PHOTOS} onSelect={() => {}} albums={ALBUMS} />);
+      rightClick(screen.getByAltText("beach.jpg").closest(".photo-card"));
+      await screen.findByText("Vacation");
+      expect(screen.queryByText(/add to album/i)).not.toBeInTheDocument();
+    });
+
+    it("adds a whole selection to a chosen album", async () => {
+      const onAddToAlbum = vi.fn().mockResolvedValue();
+      render(<PhotoGrid photos={PHOTOS} onSelect={() => {}} albums={ALBUMS} onAddToAlbum={onAddToAlbum} />);
+      fireEvent.click(screen.getByAltText("beach.jpg"), { ctrlKey: true });
+      fireEvent.click(screen.getByAltText("mountain.jpg"), { ctrlKey: true });
+      rightClick(screen.getByAltText("beach.jpg").closest(".photo-card"));
+
+      fireEvent.click(await screen.findByText(/add to album/i));
+      fireEvent.click(screen.getByText("Winter"));
+
+      await waitFor(() => expect(onAddToAlbum).toHaveBeenCalledWith("a2", ["1", "2"]));
+      await waitFor(() => expect(document.querySelector(".tag-menu")).not.toBeInTheDocument());
+    });
+
+    it("creates a new album with the photos", async () => {
+      const onCreateAlbumWith = vi.fn().mockResolvedValue();
+      render(
+        <PhotoGrid
+          photos={PHOTOS}
+          onSelect={() => {}}
+          albums={ALBUMS}
+          onAddToAlbum={vi.fn()}
+          onCreateAlbumWith={onCreateAlbumWith}
+        />
+      );
+      rightClick(screen.getByAltText("beach.jpg").closest(".photo-card"));
+      fireEvent.click(await screen.findByText(/add to album/i));
+      const input = screen.getByLabelText("New album name");
+      fireEvent.change(input, { target: { value: "Fresh" } });
+      fireEvent.submit(input.closest("form"));
+      await waitFor(() => expect(onCreateAlbumWith).toHaveBeenCalledWith("Fresh", ["1"]));
+    });
+
+    it("inside an album, doesn't offer that album to add to, and has no remove item", async () => {
+      render(
+        <PhotoGrid
+          photos={PHOTOS}
+          onSelect={() => {}}
+          albums={ALBUMS}
+          currentAlbumId="a1"
+          onAddToAlbum={vi.fn()}
+        />
+      );
+      rightClick(screen.getByAltText("beach.jpg").closest(".photo-card"));
+      fireEvent.click(await screen.findByText(/add to album/i));
+      expect(screen.queryByText("Summer")).not.toBeInTheDocument();
+      expect(screen.queryByText(/remove from this album/i)).not.toBeInTheDocument();
+    });
+
+    it("shows a failure's message and keeps the menu open", async () => {
+      const onAddToAlbum = vi.fn().mockRejectedValue(new Error("boom"));
+      render(<PhotoGrid photos={PHOTOS} onSelect={() => {}} albums={ALBUMS} onAddToAlbum={onAddToAlbum} />);
+      rightClick(screen.getByAltText("beach.jpg").closest(".photo-card"));
+      fireEvent.click(await screen.findByText(/add to album/i));
+      fireEvent.click(screen.getByText("Summer"));
+      expect(await screen.findByText("boom")).toBeInTheDocument();
+    });
+  });
+
   describe("trip actions in the right-click menu", () => {
     const TRIPS = [
       { id: "t1", name: "Italy, May 2019" },

@@ -118,6 +118,10 @@ def test_guest_cannot_change_anything(guest_mode_client):
         ("post", "/api/trips"),
         ("post", "/api/homes"),
         ("post", "/api/trips/merge"),
+        ("post", "/api/albums"),
+        ("patch", "/api/albums/x"),
+        ("delete", "/api/albums/x"),
+        ("post", "/api/albums/x/photos/add"),
         ("delete", "/api/purge"),
         ("delete", "/api/photos/x"),
         ("put", "/api/photos/x/rotation"),
@@ -411,6 +415,22 @@ def test_editor_can_correct_faces_but_not_create_individuals_or_groups(editor_cl
     ]:
         response = getattr(c, method)(path, **({"json": {}} if method in ("post", "put", "patch") else {}))
         assert response.status_code == 403, f"{method} {path} -> {response.status_code}"
+
+
+def test_editor_can_manage_albums(editor_client):
+    c = editor_client
+    album = c.post("/api/albums", json={"name": "Trip"})
+    assert album.status_code == 201
+    album_id = album.json()["id"]
+    assert c.patch(f"/api/albums/{album_id}", json={"name": "Trip 2"}).status_code == 200
+    assert c.post(f"/api/albums/{album_id}/photos/add", json={"photo_ids": []}).status_code == 200
+    assert c.get(f"/api/albums/{album_id}/photos").status_code == 200
+    assert c.delete(f"/api/albums/{album_id}").status_code == 204
+
+
+def test_guest_can_read_but_not_change_albums(guest_mode_client):
+    assert guest_mode_client.get("/api/albums").status_code == 200
+    assert guest_mode_client.get("/api/albums/x/manual-photos").status_code == 403
 
 
 def test_guest_cannot_correct_faces(guest_mode_client):

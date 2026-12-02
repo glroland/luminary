@@ -5,6 +5,7 @@ import LoginScreen from "./components/LoginScreen.jsx";
 import { useAuth } from "./auth.jsx";
 import ChatWidget from "./components/ChatWidget.jsx";
 import Logo from "./components/Logo.jsx";
+import AlbumsPage from "./components/AlbumsPage.jsx";
 import FacesPage from "./components/FacesPage.jsx";
 import ManagementPage from "./components/ManagementPage.jsx";
 import PhotoGrid from "./components/PhotoGrid.jsx";
@@ -12,6 +13,7 @@ import PhotoModal from "./components/PhotoModal.jsx";
 import { UNMATCHED_INDIVIDUAL } from "./unmatched.js";
 import Sidebar from "./components/Sidebar.jsx";
 import SortControl, { SORT_OPTIONS } from "./components/SortControl.jsx";
+import AlbumHeader from "./components/AlbumHeader.jsx";
 import TripHeader from "./components/TripHeader.jsx";
 import {
   fetchIndividualPhotoIds,
@@ -20,7 +22,14 @@ import {
   fetchIndividuals,
   fetchPhotos,
   fetchJobs,
+  addAlbumPhotos,
   addTripPhotos,
+  createAlbum,
+  deleteAlbum,
+  fetchAlbumPhotoIds,
+  fetchAlbums,
+  removeAlbumPhotos,
+  updateAlbum,
   dismissTrip,
   fetchTagPhotoIds,
   fetchTags,
@@ -142,7 +151,7 @@ export default function App() {
   // GET /api/jobs) -- null until first fetched.
   const [jobs, setJobs] = useState(null);
   const previousJobsActiveRef = useRef(null);
-  const [requestedView, setView] = useState("gallery"); // "gallery" | "manage" | "faces"
+  const [requestedView, setView] = useState("gallery"); // "gallery" | "manage" | "faces" | "albums"
   // Only an admin may see the Manage page and only an editor (or admin) the
   // Faces page, whatever was asked for.
   const view =
@@ -150,7 +159,9 @@ export default function App() {
       ? "manage"
       : requestedView === "faces" && isEditor
         ? "faces"
-        : "gallery";
+        : requestedView === "albums" && isEditor
+          ? "albums"
+          : "gallery";
   // The Faces page opens photos with the face boxes already showing, and
   // reloads its lists when the viewer closes (faces may have been tagged).
   const [facesReloadKey, setFacesReloadKey] = useState(0);
@@ -198,6 +209,14 @@ export default function App() {
   const [selectedTag, setSelectedTag] = useState(null);
   const [tagPhotoIds, setTagPhotoIds] = useState(null);
   const [tagsVersion, setTagsVersion] = useState(0);
+  // The sidebar's "By Album" section (albums.py). An album's contents are
+  // computed by the server whenever its ids are fetched, so albumsVersion
+  // (bumped by every loadAlbums()) re-fetches the selected album after
+  // anything that could change them: an edit, a tag, a tagged face.
+  const [albums, setAlbums] = useState([]);
+  const [selectedAlbum, setSelectedAlbum] = useState(null);
+  const [albumPhotoIds, setAlbumPhotoIds] = useState(null);
+  const [albumsVersion, setAlbumsVersion] = useState(0);
   // The sidebar's "By Trip" section: detected trips (trips.py), the
   // selected trip id (null = no trip filter), its photo ids in the trip's own
   // chronological order, and what its map draws. `selectedStop` is the map
@@ -295,6 +314,17 @@ export default function App() {
       .catch((err) => setError(err.message));
   }, []);
 
+  const loadAlbums = useCallback(() => {
+    fetchAlbums()
+      .then((list) => {
+        setAlbums(list);
+        // A selected album deleted since can't filter anything any more.
+        setSelectedAlbum((prev) => (prev !== null && !list.some((album) => album.id === prev) ? null : prev));
+        setAlbumsVersion((prev) => prev + 1);
+      })
+      .catch((err) => setError(err.message));
+  }, []);
+
   const loadTags = useCallback(() => {
     fetchTags()
       .then((list) => {
@@ -305,7 +335,9 @@ export default function App() {
         setTagsVersion((prev) => prev + 1);
       })
       .catch((err) => setError(err.message));
-  }, []);
+    // An album's contents follow its tags (and tagged faces).
+    loadAlbums();
+  }, [loadAlbums]);
 
   const loadTrips = useCallback(() => {
     fetchTrips()
@@ -417,6 +449,59 @@ export default function App() {
     };
   }, [selectedTag, tagsVersion]);
 
+  // Same as the tag effect above, for the selected album. The server
+  // computes the ids on every request, so they are always current.
+  useEffect(() => {
+    if (selectedAlbum === null) {
+      setAlbumPhotoIds(null);
+      return;
+    }
+    let cancelled = false;
+    fetchAlbumPhotoIds(selectedAlbum)
+      .then((ids) => {
+        if (!cancelled) setAlbumPhotoIds(ids);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAlbum, albumsVersion]);
+
+  // Album edits reject on failure so the header's form / the grid's menu
+  // can show why. Each reloads the album list (counts) and, through
+  // albumsVersion, the selected album's photos.
+  async function handleCreateAlbumWith(name, photoIds) {
+    const album = await createAlbum({ name });
+    if (photoIds.length > 0) await addAlbumPhotos(album.id, photoIds);
+    loadAlbums();
+  }
+
+  async function handleAddToAlbum(albumId, photoIds) {
+    await addAlbumPhotos(albumId, photoIds);
+    loadAlbums();
+  }
+
+  // Removal lives on the Albums page, not in the gallery's menu.
+  async function handleRemoveFromAlbumById(albumId, photoIds) {
+    await removeAlbumPhotos(albumId, photoIds);
+    loadAlbums();
+  }
+
+  async function handleSaveAlbum(patch) {
+    await updateAlbum(selectedAlbum, patch);
+    loadAlbums();
+    resetGrid();
+  }
+
+  async function handleDeleteAlbum() {
+    await deleteAlbum(selectedAlbum);
+    setSelectedAlbum(null);
+    loadAlbums();
+    resetGrid();
+  }
+
   // Same as the tag effect above, for the selected trip -- its ids arrive in
   // the trip's own order -- plus the map's stops. Changing trips drops any
   // stop selection.
@@ -471,6 +556,7 @@ export default function App() {
   async function handleDismissTrip() {
     await dismissTrip(selectedTrip);
     setSelectedTrip(null);
+    setSelectedAlbum(null);
     setSelectedType(null);
     loadTrips();
     resetGrid();
@@ -531,6 +617,7 @@ export default function App() {
     setSelectedIndividual(null);
     setSelectedTag(null);
     setSelectedTrip(null);
+    setSelectedAlbum(null);
     setSelectedType(null);
     setSelectedDate(null);
     setSelectedLocation(null);
@@ -593,6 +680,12 @@ export default function App() {
   // comment).
   const visiblePhotos = useMemo(() => {
     if (searchResults !== null) return searchResults;
+    if (selectedAlbum !== null) {
+      // An album arrives in the server's order (newest first) -- or, with
+      // no date to go on, as computed; the sort control reorders it.
+      const wanted = new Set(albumPhotoIds ?? []);
+      return photos.filter((photo) => wanted.has(photo.id)).sort((a, b) => comparePhotos(a, b, sortOrder));
+    }
     if (selectedTrip !== null) {
       // A trip keeps its own chronological order -- never the sort control's.
       const inTrip = orderByIds(photos, tripPhotoIds ?? []);
@@ -629,6 +722,8 @@ export default function App() {
     individualPhotoIds,
     selectedTag,
     tagPhotoIds,
+    selectedAlbum,
+    albumPhotoIds,
     selectedTrip,
     tripPhotoIds,
     tripLocations,
@@ -680,6 +775,7 @@ export default function App() {
           setSelectedDate(null);
           setSelectedLocation(null);
           setSelectedTrip(null);
+          setSelectedAlbum(null);
           setSelectedType(null);
           setSearchResults(null);
           setView("gallery");
@@ -692,6 +788,22 @@ export default function App() {
           setSelectedIndividual(personId);
           setSelectedTag(null);
           setSelectedDirectory(null);
+          setSelectedDate(null);
+          setSelectedLocation(null);
+          setSelectedTrip(null);
+          setSelectedAlbum(null);
+          setSelectedType(null);
+          setSearchResults(null);
+          setView("gallery");
+          resetGrid();
+        }}
+        albums={albums}
+        selectedAlbum={selectedAlbum}
+        onSelectAlbum={(albumId) => {
+          setSelectedAlbum(albumId);
+          setSelectedTag(null);
+          setSelectedDirectory(null);
+          setSelectedIndividual(null);
           setSelectedDate(null);
           setSelectedLocation(null);
           setSelectedTrip(null);
@@ -709,6 +821,7 @@ export default function App() {
           setSelectedDate(null);
           setSelectedLocation(null);
           setSelectedTrip(null);
+          setSelectedAlbum(null);
           setSelectedType(null);
           setSearchResults(null);
           setView("gallery");
@@ -722,6 +835,7 @@ export default function App() {
           setSelectedTag(null);
           setSelectedDate(null);
           setSelectedTrip(null);
+          setSelectedAlbum(null);
           setSelectedType(null);
           setSearchResults(null);
           setView("gallery");
@@ -736,6 +850,7 @@ export default function App() {
           setSelectedDate(null);
           setSelectedLocation(null);
           setSelectedTrip(null);
+          setSelectedAlbum(null);
           setSearchResults(null);
           setView("gallery");
           resetGrid();
@@ -746,6 +861,7 @@ export default function App() {
         onToggleOutings={handleToggleOutings}
         onSelectTrip={(tripId) => {
           setSelectedTrip(tripId);
+          setSelectedAlbum(null);
           setSelectedType(null);
           setSelectedDirectory(null);
           setSelectedIndividual(null);
@@ -764,6 +880,7 @@ export default function App() {
           setSelectedIndividual(null);
           setSelectedTag(null);
           setSelectedTrip(null);
+          setSelectedAlbum(null);
           setSelectedType(null);
           setSearchResults(null);
           setView("gallery");
@@ -776,6 +893,7 @@ export default function App() {
           setSelectedDate(null);
           setSelectedLocation(null);
           setSelectedTrip(null);
+          setSelectedAlbum(null);
           setSelectedType(null);
           setSearchResults(null);
           setView("gallery");
@@ -869,6 +987,20 @@ export default function App() {
                 </svg>
               </button>
             )}
+            {isEditor && (
+              <button
+                type="button"
+                className="theme-toggle albums-button"
+                onClick={() => setView((prev) => (prev === "albums" ? "gallery" : "albums"))}
+                aria-label="Albums"
+                title="Manage albums"
+                aria-pressed={view === "albums"}
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <path d="M4 5h13a2 2 0 0 1 2 2v12H6a2 2 0 0 1-2-2zM8 5v14M11 9h5" />
+                </svg>
+              </button>
+            )}
             {canSignIn && (
               <button type="button" className="signin-button" onClick={() => setLoginOpen(true)}>
                 Sign in
@@ -897,7 +1029,28 @@ export default function App() {
             {error}
           </p>
         )}
-        {view === "faces" ? (
+        {view === "albums" ? (
+          <AlbumsPage
+            albums={albums}
+            photos={photos}
+            onBack={() => setView("gallery")}
+            onRemovePhotos={handleRemoveFromAlbumById}
+            onOpenPhoto={(photo) => handleSelectPhoto(photo)}
+            onOpenAlbum={(albumId) => {
+              setSelectedAlbum(albumId);
+              setSelectedTag(null);
+              setSelectedDirectory(null);
+              setSelectedIndividual(null);
+              setSelectedDate(null);
+              setSelectedLocation(null);
+              setSelectedTrip(null);
+              setSelectedType(null);
+              setSearchResults(null);
+              setView("gallery");
+              resetGrid();
+            }}
+          />
+        ) : view === "faces" ? (
           <FacesPage
             individuals={individuals}
             photos={photos}
@@ -905,6 +1058,7 @@ export default function App() {
             onBack={() => {
               setView("gallery");
               loadIndividuals();
+              loadAlbums();
             }}
             onOpenPhoto={(photo) => handleSelectPhoto(photo)}
           />
@@ -930,6 +1084,7 @@ export default function App() {
               setSelectedDate(null);
               setSelectedLocation(null);
               setSelectedTrip(null);
+              setSelectedAlbum(null);
               setSelectedType(null);
               setSearchResults(null);
               setLastSearchResults(null);
@@ -950,6 +1105,16 @@ export default function App() {
           </div>
         ) : (
           <>
+            {selectedAlbum !== null && searchResults === null && albums.some((album) => album.id === selectedAlbum) && (
+              <AlbumHeader
+                key={selectedAlbum}
+                album={albums.find((album) => album.id === selectedAlbum)}
+                tags={tags}
+                individuals={individuals}
+                onSave={isEditor ? handleSaveAlbum : undefined}
+                onDelete={isEditor ? handleDeleteAlbum : undefined}
+              />
+            )}
             {selectedTrip !== null && searchResults === null && trips.some((trip) => trip.id === selectedTrip) && (
               <TripHeader
                 trip={trips.find((trip) => trip.id === selectedTrip)}
@@ -979,6 +1144,10 @@ export default function App() {
             onAddToTrip={isAdmin ? handleAddToTrip : null}
             onRemoveFromTrip={isAdmin ? handleRemoveFromTrip : null}
             onSetTripCover={isAdmin ? handleSetTripCover : null}
+            albums={albums}
+            currentAlbumId={selectedAlbum}
+            onAddToAlbum={isEditor ? handleAddToAlbum : null}
+            onCreateAlbumWith={isEditor ? handleCreateAlbumWith : null}
             emptyMessage={
               searchResults === null
                 ? "No photos yet."
@@ -1006,6 +1175,8 @@ export default function App() {
             // So may faces; the Faces page (if showing) re-fetches.
             loadIndividuals();
             setFacesReloadKey((prev) => prev + 1);
+            // A tagged face can move a photo in or out of an album.
+            loadAlbums();
           }}
         />
       </div>

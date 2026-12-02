@@ -79,6 +79,7 @@ const ICON_PATHS = {
   pin: "M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
   calendar: "M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM4 10h16M8 3v4M16 3v4",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+  album: "M4 5h13a2 2 0 0 1 2 2v12H6a2 2 0 0 1-2-2zM8 5v14M11 9h5",
   trip: "M4 8h16v11H4zM9 8V5h6v3M4 13h16",
   film: "M4 5h16v14H4zM8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4",
   sliders: "M4 7h10M18 7h2M4 17h2M10 17h10M16 4v6M8 14v6",
@@ -158,6 +159,9 @@ export default function Sidebar({
   tags = [],
   selectedTag = null,
   onSelectTag = () => {},
+  albums = [],
+  selectedAlbum = null,
+  onSelectAlbum = () => {},
   selectedType = null,
   onSelectType = () => {},
   selectedLocation = null,
@@ -225,6 +229,7 @@ export default function Sidebar({
   const [foldersExpanded, setFoldersExpanded] = useState(false);
   const [individualsExpanded, setIndividualsExpanded] = useState(false);
   const [tagsExpanded, setTagsExpanded] = useState(false);
+  const [albumsExpanded, setAlbumsExpanded] = useState(false);
   const locationTree = useMemo(() => buildLocationTree(photos), [photos]);
   const [locationsExpanded, setLocationsExpanded] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
@@ -240,6 +245,7 @@ export default function Sidebar({
     selectedDirectory === null &&
     selectedIndividual === null &&
     selectedTag === null &&
+    selectedAlbum === null &&
     selectedLocation === null &&
     selectedTrip === null &&
     selectedType === null &&
@@ -326,6 +332,33 @@ export default function Sidebar({
                     <span className="directory-tree-toggle-spacer" aria-hidden="true" />
                     <button type="button" className="directory-tree-label" onClick={() => onSelectTag(tag.id)}>
                       {tag.name}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+
+        <Section
+          title="By Album"
+          icon="album"
+          expanded={albumsExpanded}
+          onToggle={() => setAlbumsExpanded((prev) => !prev)}
+        >
+          {albums.length === 0 ? (
+            <p className="sidebar-individuals-empty">No albums created yet.</p>
+          ) : (
+            <ul className="directory-tree">
+              {albums.map((album) => (
+                <li key={album.id}>
+                  <div
+                    className={`directory-tree-item${selectedAlbum === album.id ? " directory-tree-item-active" : ""}`}
+                    data-count={album.photo_count > 0 ? album.photo_count.toLocaleString() : undefined}
+                  >
+                    <span className="directory-tree-toggle-spacer" aria-hidden="true" />
+                    <button type="button" className="directory-tree-label" onClick={() => onSelectAlbum(album.id)}>
+                      {album.name}
                     </button>
                   </div>
                 </li>

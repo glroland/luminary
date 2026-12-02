@@ -102,9 +102,17 @@ export default function PhotoGrid({
   onAddToTrip = null,
   onRemoveFromTrip = null,
   onSetTripCover = null,
+  // Albums (all optional). Same shape as trips: `currentAlbumId` is the
+  // album being browsed. Editors may manage albums, so the menu opens for
+  // them too, but only an admin sees the tag/trip items.
+  albums = [],
+  currentAlbumId = null,
+  onAddToAlbum = null,
+  onCreateAlbumWith = null,
 }) {
-  // Only an admin can tag or move photos (docs/security.md).
-  const { isAdmin } = useAuth();
+  // Tagging and trips are admin-only; albums are editor-and-up
+  // (docs/security.md).
+  const { isAdmin, isEditor } = useAuth();
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
   const galleryRef = useRef(null);
   // The `data-section-id` of the section whose header is stuck to the top
@@ -222,6 +230,8 @@ export default function PhotoGrid({
   const [tagActionError, setTagActionError] = useState(null);
   const [tagBusy, setTagBusy] = useState(false);
   const [tripPickerOpen, setTripPickerOpen] = useState(false);
+  const [albumPickerOpen, setAlbumPickerOpen] = useState(false);
+  const [newAlbumName, setNewAlbumName] = useState("");
 
   useEffect(() => {
     if (!tagMenu) return;
@@ -327,7 +337,7 @@ export default function PhotoGrid({
   function handleContextMenu(event, photo) {
     // The tag/trip menu changes things, which only an admin may do; a guest
     // keeps the browser's own menu.
-    if (!isAdmin) return;
+    if (!isEditor) return;
     event.preventDefault();
     let photoIds;
     if (selectionRef.current.ids.has(photo.id)) {
@@ -338,8 +348,11 @@ export default function PhotoGrid({
     }
     setTagMenu({ photoIds, x: event.clientX, y: event.clientY });
     setTripPickerOpen(false);
+    setAlbumPickerOpen(false);
+    setNewAlbumName("");
     setTagActionError(null);
     setTagsByPhoto({});
+    if (!isAdmin) return;
     if (catalogTags === null) {
       fetchTags()
         .then(setCatalogTags)
@@ -457,7 +470,7 @@ export default function PhotoGrid({
           {tagMenu.photoIds.length > 1 && (
             <div className="tag-menu-item tag-menu-message">{tagMenu.photoIds.length} photos selected</div>
           )}
-          {catalogTags === null || !photoTagsLoaded ? (
+          {isAdmin && (catalogTags === null || !photoTagsLoaded ? (
             <div className="tag-menu-item tag-menu-message">Loading…</div>
           ) : catalogTags.length === 0 ? (
             <div className="tag-menu-item tag-menu-message">No tags catalogued yet</div>
@@ -480,21 +493,21 @@ export default function PhotoGrid({
                 </div>
               );
             })
-          )}
-          {(currentTripId !== null || (onAddToTrip && addTargets.length > 0)) && (
+          ))}
+          {isAdmin && (currentTripId !== null || (onAddToTrip && addTargets.length > 0)) && (
             <div className="tag-menu-separator" role="separator" />
           )}
-          {currentTripId !== null && onRemoveFromTrip && (
+          {isAdmin && currentTripId !== null && onRemoveFromTrip && (
             <div className="tag-menu-item" onClick={() => runTripAction(() => onRemoveFromTrip(tagMenu.photoIds))}>
               Remove from this trip
             </div>
           )}
-          {currentTripId !== null && onSetTripCover && tagMenu.photoIds.length === 1 && (
+          {isAdmin && currentTripId !== null && onSetTripCover && tagMenu.photoIds.length === 1 && (
             <div className="tag-menu-item" onClick={() => runTripAction(() => onSetTripCover(tagMenu.photoIds[0]))}>
               Use as the trip&apos;s cover
             </div>
           )}
-          {onAddToTrip && addTargets.length > 0 && (
+          {isAdmin && onAddToTrip && addTargets.length > 0 && (
             <>
               <div
                 className="tag-menu-item"
@@ -514,6 +527,53 @@ export default function PhotoGrid({
                       {trip.name}
                     </div>
                   ))}
+                </div>
+              )}
+            </>
+          )}
+          {isAdmin && onAddToAlbum && (
+            <div className="tag-menu-separator" role="separator" />
+          )}
+          {onAddToAlbum && (
+            <>
+              <div
+                className="tag-menu-item"
+                aria-expanded={albumPickerOpen}
+                onClick={() => setAlbumPickerOpen((prev) => !prev)}
+              >
+                Add to album…
+              </div>
+              {albumPickerOpen && (
+                <div className="tag-menu-trips">
+                  {albums
+                    .filter((album) => album.id !== currentAlbumId)
+                    .map((album) => (
+                      <div
+                        key={album.id}
+                        className="tag-menu-item tag-menu-trip"
+                        onClick={() => runTripAction(() => onAddToAlbum(album.id, tagMenu.photoIds))}
+                      >
+                        {album.name}
+                      </div>
+                    ))}
+                  {onCreateAlbumWith && (
+                    <form
+                      className="tag-menu-item tag-menu-new-album"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const name = newAlbumName.trim();
+                        if (name) runTripAction(() => onCreateAlbumWith(name, tagMenu.photoIds));
+                      }}
+                    >
+                      <input
+                        type="text"
+                        aria-label="New album name"
+                        placeholder="New album…"
+                        value={newAlbumName}
+                        onChange={(event) => setNewAlbumName(event.target.value)}
+                      />
+                    </form>
+                  )}
                 </div>
               )}
             </>

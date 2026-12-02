@@ -1,5 +1,7 @@
 from typing import Literal, Optional
 
+from datetime import date
+
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -488,3 +490,53 @@ class JobsStatus(BaseModel):
     pets: PetRefreshStatus
     trips: TripRefreshStatus
     duplicates: DuplicateRefreshStatus
+
+
+class Album(BaseModel):
+    id: str
+    name: str
+    date_from: Optional[date] = None
+    date_to: Optional[date] = None
+    # How several tags / several individuals combine: "any" or "all".
+    tag_match: str = "any"
+    individual_match: str = "any"
+    tag_ids: list[str] = []
+    individual_ids: list[str] = []
+    # Photos added by hand, and the album's current total (computed now).
+    manual_photo_count: int = 0
+    photo_count: int = 0
+    created_at: str
+
+
+class AlbumList(BaseModel):
+    albums: list[Album]
+
+
+class AlbumPhotoIds(BaseModel):
+    photo_ids: list[str]
+
+
+class CreateAlbumRequest(BaseModel):
+    name: str
+    date_from: Optional[date] = None
+    date_to: Optional[date] = None
+    tag_match: str = "any"
+    individual_match: str = "any"
+    tag_ids: list[str] = []
+    individual_ids: list[str] = []
+
+
+class UpdateAlbumRequest(BaseModel):
+    # Partial: only fields present in the body change; an explicit null
+    # clears a date.
+    name: Optional[str] = None
+    date_from: Optional[date] = None
+    date_to: Optional[date] = None
+    tag_match: Optional[str] = None
+    individual_match: Optional[str] = None
+    tag_ids: Optional[list[str]] = None
+    individual_ids: Optional[list[str]] = None
+
+
+class AlbumPhotosRequest(BaseModel):
+    photo_ids: list[str]
