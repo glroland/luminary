@@ -11,7 +11,7 @@ APP_ID   := com.glroland.luminary.slideshow
 GRADLE   := ./gradlew
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint install run uninstall devices emulator logs clean stop
+.PHONY: help build test lint install run uninstall devices emulator logs clean stop release
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -48,6 +48,19 @@ emulator: ## Start the first virtual device (Ctrl-C to quit; use a 2nd terminal 
 
 logs: ## Follow the app's log output (Ctrl-C to quit)
 	$(ADB) logcat --pid=$$($(ADB) shell pidof $(APP_ID))
+
+# Release tag is android-<yyyymmdd_hhmmss> (not semantic versions yet).
+# Evaluated once per make run, so every line below uses the same value.
+STAMP := $(shell date +%Y%m%d_%H%M%S)
+
+release: test build ## Publish a GitHub release android-<timestamp> with the APK (needs gh)
+	@command -v gh >/dev/null || { echo "Install the GitHub CLI first: brew install gh && gh auth login"; exit 1; }
+	@[ -z "$$(git status --porcelain)" ] || { echo "Uncommitted changes: commit them first."; exit 1; }
+	git push origin HEAD
+	cp $(APK) build/luminary-slideshow-$(STAMP).apk
+	gh release create android-$(STAMP) build/luminary-slideshow-$(STAMP).apk \
+		--target $$(git rev-parse HEAD) --title "Luminary Slideshow $(STAMP)" --generate-notes
+	@echo "Released android-$(STAMP)"
 
 clean: ## Delete build outputs
 	$(GRADLE) clean
