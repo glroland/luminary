@@ -135,6 +135,19 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            OutlinedTextField(
+                value = form.retry,
+                onValueChange = { v -> viewModel.update { it.copy(retry = v.filter(Char::isDigit)) } },
+                label = { Text("Retry when offline (seconds)") },
+                singleLine = true,
+                isError = errors.retry != null,
+                supportingText = {
+                    Text(errors.retry ?: "Wait this long before trying the server again. The current photo stays up.")
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
             SwitchRow("Keep screen on", form.keepScreenOn) { on ->
                 viewModel.update { it.copy(keepScreenOn = on) }
             }

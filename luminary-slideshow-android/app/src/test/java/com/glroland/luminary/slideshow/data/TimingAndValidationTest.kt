@@ -17,19 +17,12 @@ class TimingAndValidationTest {
     }
 
     @Test
-    fun `error backoff doubles from 5s and caps at 5min`() {
-        val b = Backoff.forErrors()
-        val seq = List(8) { b.next() }
-        assertEquals(listOf(5_000L, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000), seq)
-        b.reset()
-        assertEquals(5_000L, b.next())
-    }
-
-    @Test
-    fun `throttle backoff doubles from 30s and caps at 10min`() {
-        val b = Backoff.forThrottle()
-        val seq = List(7) { b.next() }
-        assertEquals(listOf(30_000L, 60_000, 120_000, 240_000, 480_000, 600_000, 600_000), seq)
+    fun `retry interval is validated`() {
+        assertNull(checkRetry("300"))
+        assertNull(checkRetry("5"))
+        assertNotNull(checkRetry("4"))
+        assertNotNull(checkRetry(""))
+        assertNotNull(checkRetry("86401"))
     }
 
     @Test

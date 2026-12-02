@@ -202,3 +202,33 @@ def test_rotation_minutes_defaults_to_15_and_validates(client):
     assert client.patch(f"/api/albums/{album['id']}", json={"rotation_minutes": None}).json()["rotation_minutes"] == 30
     assert make_album(client, name="Quick", rotation_minutes=5)["rotation_minutes"] == 5
     assert client.post("/api/albums", json={"name": "Bad", "rotation_minutes": 0}).status_code == 422
+
+
+def test_videos_are_never_album_members(client):
+    image = add_photo(datetime(2020, 1, 1))
+    video = add_photo(datetime(2020, 1, 2), media_kind="video", content_type="video/mp4")
+    tag = tags.create_tag("clips")
+    tags.tag_photo(image, tag["id"])
+    tags.tag_photo(video, tag["id"])
+
+    # By tag rule and by date range: the video is left out.
+    by_tag = make_album(client, name="By tag", tag_ids=[tag["id"]])
+    assert ids(client, by_tag) == [image]
+    by_date = make_album(client, name="By date", date_from="2020-01-01", date_to="2020-01-31")
+    assert ids(client, by_date) == [image]
+
+    # Manual add skips the video, and the manual list never shows one.
+    manual = make_album(client, name="Manual")
+    client.post(f"/api/albums/{manual['id']}/photos/add", json={"photo_ids": [image, video]})
+    assert ids(client, manual) == [image]
+    assert client.get(f"/api/albums/{manual['id']}/manual-photos").json()["photo_ids"] == [image]
+
+
+def test_a_video_already_picked_by_hand_is_hidden(client):
+    video = add_photo(media_kind="video", content_type="video/mp4")
+    album = make_album(client)
+    with get_connection() as conn:
+        conn.execute("INSERT INTO album_photos (album_id, photo_id) VALUES (%s, %s)", (album["id"], video))
+        conn.commit()
+    assert ids(client, album) == []
+    assert client.get(f"/api/albums/{album['id']}/manual-photos").json()["photo_ids"] == []

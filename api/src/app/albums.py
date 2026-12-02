@@ -101,7 +101,7 @@ def member_ids(conn, album: dict, tag_ids: list[str], individual_ids: list[str])
     date_from, date_to = _day(album["date_from"]), _day(album["date_to"])
     has_range = date_from is not None or date_to is not None
 
-    where: list[str] = []
+    where: list[str] = ["p.media_kind <> 'video'"]  # albums hold images only
     params: list = []
     if has_source:
         where.append("p.id IN (" + " UNION ".join(sources) + ")")
@@ -180,7 +180,7 @@ def list_manual_photo_ids(album_id: str) -> Optional[list[str]]:
             """
             SELECT ap.photo_id FROM album_photos ap
             JOIN photos p ON p.id = ap.photo_id
-            WHERE ap.album_id = %s
+            WHERE ap.album_id = %s AND p.media_kind <> 'video'
             ORDER BY p.created_at DESC NULLS LAST, p.id
             """,
             (album_id,),
@@ -272,13 +272,13 @@ def delete_album(album_id: str) -> bool:
 
 
 def add_photos(album_id: str, photo_ids: list[str]) -> Optional[dict]:
-    """Manually add photos (idempotent; unknown photo ids are skipped)."""
+    """Manually add photos (idempotent; unknown photo ids and videos are skipped)."""
     with get_connection() as conn:
         if not conn.execute("SELECT 1 FROM albums WHERE id = %s", (album_id,)).fetchone():
             return None
         conn.execute(
             "INSERT INTO album_photos (album_id, photo_id) "
-            "SELECT %s, id FROM photos WHERE id = ANY(%s) ON CONFLICT DO NOTHING",
+            "SELECT %s, id FROM photos WHERE id = ANY(%s) AND media_kind <> 'video' ON CONFLICT DO NOTHING",
             (album_id, list(dict.fromkeys(photo_ids))),
         )
         conn.commit()

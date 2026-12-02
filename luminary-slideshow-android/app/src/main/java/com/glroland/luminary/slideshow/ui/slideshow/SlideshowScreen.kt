@@ -15,7 +15,14 @@ import com.glroland.luminary.slideshow.data.TransitionStyle
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -73,6 +80,7 @@ fun SlideshowScreen(
     val keepScreenOn by viewModel.keepScreenOn.collectAsStateWithLifecycle()
     val splashDone by viewModel.splashDone.collectAsStateWithLifecycle()
     val display by viewModel.display.collectAsStateWithLifecycle()
+    val offline by viewModel.offline.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // Paused while backgrounded (or while Settings covers this screen); resumes with a fresh fetch.
@@ -178,6 +186,15 @@ fun SlideshowScreen(
         }
 
         AnimatedVisibility(
+            visible = offline && splashDone,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+        ) {
+            OfflineIcon()
+        }
+
+        AnimatedVisibility(
             visible = gearVisible && splashDone,
             enter = fadeIn(),
             exit = fadeOut(tween(600)),
@@ -216,6 +233,22 @@ private fun transitionFor(display: DisplaySettings, target: SlideshowUiState): C
             (fadeIn(tween(d)) + scaleIn(tween(d), initialScale = 0.9f)) togetherWith
                 (fadeOut(tween(d)) + scaleOut(tween(d), targetScale = 1.1f))
         else -> fadeIn(tween(d)) togetherWith fadeOut(tween(d))
+    }
+}
+
+/** A thick red ring with a diagonal bar: "can't reach the server". */
+@Composable
+private fun OfflineIcon() {
+    Canvas(Modifier.size(40.dp).semantics { contentDescription = "Can't reach the server" }) {
+        val stroke = 5.dp.toPx()
+        val r = (size.minDimension - stroke) / 2
+        val red = Color(0xFFE53935)
+        drawCircle(Color.Black.copy(alpha = 0.45f), radius = r)
+        drawCircle(red, radius = r, style = Stroke(width = stroke))
+        val d = r * 0.7071f // inscribed at 45 degrees
+        val c = center
+        drawLine(red, Offset(c.x - d, c.y - d), Offset(c.x + d, c.y + d), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(red, Offset(c.x + d, c.y - d), Offset(c.x - d, c.y + d), strokeWidth = stroke, cap = StrokeCap.Round)
     }
 }
 

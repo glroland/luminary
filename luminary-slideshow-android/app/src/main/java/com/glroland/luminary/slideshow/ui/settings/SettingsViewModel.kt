@@ -17,6 +17,7 @@ import com.glroland.luminary.slideshow.data.TransitionStyle
 import com.glroland.luminary.slideshow.data.UrlCheck
 import com.glroland.luminary.slideshow.data.checkInterval
 import com.glroland.luminary.slideshow.data.checkMaxDimension
+import com.glroland.luminary.slideshow.data.checkRetry
 import com.glroland.luminary.slideshow.data.checkServerUrl
 import com.glroland.luminary.slideshow.data.checkToken
 import com.glroland.luminary.slideshow.data.describeTestResult
@@ -33,6 +34,7 @@ data class SettingsForm(
     val dimension: String = "",
     val interval: String = Settings.DEFAULT_INTERVAL_SECONDS.toString(),
     val keepScreenOn: Boolean = true,
+    val retry: String = Settings.DEFAULT_RETRY_SECONDS.toString(),
     val transitionStyle: TransitionStyle = TransitionStyle.Fade,
     val transitionMillis: Int = DEFAULT_TRANSITION_MS,
     val kenBurns: Boolean = false,
@@ -43,8 +45,9 @@ data class FormErrors(
     val token: String? = null,
     val dimension: String? = null,
     val interval: String? = null,
+    val retry: String? = null,
 ) {
-    val any get() = url != null || token != null || dimension != null || interval != null
+    val any get() = url != null || token != null || dimension != null || interval != null || retry != null
 }
 
 data class TestOutcome(val text: String, val ok: Boolean)
@@ -79,6 +82,7 @@ class SettingsViewModel(
                 dimension = s.maxDimension?.toString() ?: "",
                 interval = s.defaultIntervalSeconds.toString(),
                 keepScreenOn = s.keepScreenOn,
+                retry = s.retrySeconds.toString(),
                 transitionStyle = s.transitionStyle,
                 transitionMillis = s.transitionMillis,
                 kenBurns = s.kenBurns,
@@ -98,6 +102,7 @@ class SettingsViewModel(
             token = checkToken(form.token),
             dimension = if (form.autoDimension) null else checkMaxDimension(form.dimension),
             interval = checkInterval(form.interval),
+            retry = checkRetry(form.retry),
         )
 
     /** Plain http is allowed but warned about. */
@@ -112,6 +117,7 @@ class SettingsViewModel(
             maxDimension = if (form.autoDimension) null else form.dimension.trim().toInt(),
             defaultIntervalSeconds = form.interval.trim().toInt(),
             keepScreenOn = form.keepScreenOn,
+            retrySeconds = form.retry.trim().toInt(),
             transitionStyle = form.transitionStyle,
             transitionMillis = form.transitionMillis,
             kenBurns = form.kenBurns,

@@ -8,7 +8,6 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.glroland.luminary.slideshow.LuminarySlideshowApp
-import com.glroland.luminary.slideshow.data.Backoff
 import com.glroland.luminary.slideshow.data.FailureKind
 import com.glroland.luminary.slideshow.data.FetchResult
 import com.glroland.luminary.slideshow.data.LuminaryApi
@@ -67,6 +66,11 @@ class SlideshowViewModel(
         .map { DisplaySettings(it.transitionStyle, it.transitionMillis, it.kenBurns) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DisplaySettings())
 
+    private val _offline = MutableStateFlow(false)
+
+    /** True while the server can't be reached (or is throttling); the current photo stays up meanwhile. */
+    val offline: StateFlow<Boolean> = _offline.asStateFlow()
+
     private var loadedFor: String? = null
     private var currentPhotoId: String? = null
     private var setupPrompted = false
@@ -107,8 +111,7 @@ class SlideshowViewModel(
             _state.value = SlideshowUiState.Loading
         }
         val maxDimension = settings.maxDimension ?: screenMaxPx
-        val errorBackoff = Backoff.forErrors()
-        val throttleBackoff = Backoff.forThrottle()
+        val retryMs = settings.retrySeconds * 1000L
 
         var pending: Pending? = null
         var deadline = clock() // when the current slide's time is up (now = fetch straight away)
@@ -122,10 +125,9 @@ class SlideshowViewModel(
                         val bitmap = withContext(Dispatchers.Default) { decode(r.bytes, screenMaxPx) }
                         if (bitmap == null) {
                             reportProblem("Couldn't decode the image")
-                            fetchAt = clock() + errorBackoff.next()
+                            fetchAt = clock() + retryMs
                         } else {
-                            errorBackoff.reset()
-                            throttleBackoff.reset()
+                            _offline.value = false
                             pending = Pending(
                                 Slide(bitmap, r.photoId, resolveDisplaySeconds(r.displaySeconds, settings.defaultIntervalSeconds)),
                                 resolveDisplaySeconds(r.displaySeconds, settings.defaultIntervalSeconds),
@@ -133,8 +135,7 @@ class SlideshowViewModel(
                         }
                     }
                     is FetchResult.Empty -> {
-                        errorBackoff.reset()
-                        throttleBackoff.reset()
+                        _offline.value = false
                         delayUntil(deadline)
                         currentPhotoId = null
                         _state.value = SlideshowUiState.Empty
@@ -148,16 +149,16 @@ class SlideshowViewModel(
                         return
                     }
                     is FetchResult.Throttled -> {
-                        reportProblem("Throttled by the server, retrying shortly")
+                        reportProblem("Throttled by the server, retrying")
                         val wait = r.retryAfterSeconds?.coerceAtMost(MAX_RETRY_AFTER_SECONDS)?.times(1000L)
-                            ?: throttleBackoff.next()
+                            ?: retryMs
                         fetchAt = clock() + wait
                     }
                     is FetchResult.Failure -> {
                         reportProblem(
                             if (r.kind == FailureKind.Network) "Can't reach the server, retrying" else r.message
                         )
-                        fetchAt = clock() + errorBackoff.next()
+                        fetchAt = clock() + retryMs
                     }
                 }
                 continue
@@ -176,6 +177,7 @@ class SlideshowViewModel(
 
     /** Errors never replace a good image; they only describe why there isn't one yet. */
     private fun reportProblem(message: String) {
+        _offline.value = true
         if (_state.value !is SlideshowUiState.Showing) {
             _state.value = SlideshowUiState.Problem(message)
         }

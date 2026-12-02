@@ -23,6 +23,7 @@ show a gear for a few seconds. On first launch (nothing configured) Settings ope
 | Display token | 16-128 characters of `A-Za-z0-9_-`. Stored encrypted with an Android Keystore key; sent only in the `Authorization` header; never logged; excluded from backups. |
 | Max image size | *Auto* sends the screen's longer side in pixels as `max_dimension`; or set a fixed pixel value. The server downsizes, rotates and transcodes HEIC. |
 | Default interval | Seconds to show a photo **only if** the server sends no usable `X-Luminary-Display-Seconds`. Always at least 5. |
+| Retry when offline | Seconds to wait before trying the server again after a failure. Default 300 (5 min), 5-86400. |
 | Keep screen on | On by default; applies to the slideshow screen. |
 | Test connection | One real request, reported in plain words. Doesn't touch the running slideshow. |
 | Save / Cancel | Save applies the settings and restarts the loop with a fresh fetch. Cancel and Back discard edits. |
@@ -34,8 +35,10 @@ show a gear for a few seconds. On first launch (nothing configured) Settings ope
 - The next photo is fetched and decoded ~20 s before the current one's time is up
   (immediately if the interval is shorter) and swapped in with a 1 s crossfade.
 - `204`: "Album is empty", polled again after the interval. `401`: polling stops.
-  `429`: honours `Retry-After`, else backs off 30 s doubling to 10 min.
-  Network errors and `5xx`: 5 s doubling to 5 min. A good image is never replaced by an error.
+  `429`: honours `Retry-After`, else waits the retry interval.
+  Network errors, `5xx` and undecodable images: wait the retry interval (Settings), forever, with no
+  user action needed, at startup or mid-run. A good image is never replaced by an error; while the
+  server can't be reached a red circle with an X shows in the bottom-right corner.
 - The loop pauses when the app is backgrounded (or Settings is open) and starts with a fresh fetch on return.
 
 ## Build

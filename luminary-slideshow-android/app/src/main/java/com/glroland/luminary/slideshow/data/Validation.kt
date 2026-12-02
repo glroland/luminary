@@ -38,6 +38,16 @@ fun checkMaxDimension(raw: String): String? {
     } else null
 }
 
+const val MIN_RETRY_SECONDS = 5
+const val MAX_RETRY_SECONDS = 86_400
+
+fun checkRetry(raw: String): String? {
+    val v = raw.trim().toIntOrNull()
+    return if (v == null || v !in MIN_RETRY_SECONDS..MAX_RETRY_SECONDS) {
+        "Whole seconds, $MIN_RETRY_SECONDS-$MAX_RETRY_SECONDS"
+    } else null
+}
+
 fun checkInterval(raw: String): String? {
     val v = raw.trim().toIntOrNull()
     return if (v == null || v !in MIN_DISPLAY_SECONDS..MAX_DEFAULT_INTERVAL) {

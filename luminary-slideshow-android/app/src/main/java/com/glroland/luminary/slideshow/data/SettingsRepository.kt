@@ -19,6 +19,8 @@ data class Settings(
     val maxDimension: Int? = null,
     val defaultIntervalSeconds: Int = DEFAULT_INTERVAL_SECONDS,
     val keepScreenOn: Boolean = true,
+    /** Wait between attempts while the server can't be reached. */
+    val retrySeconds: Int = DEFAULT_RETRY_SECONDS,
     val transitionStyle: TransitionStyle = TransitionStyle.Fade,
     val transitionMillis: Int = DEFAULT_TRANSITION_MS,
     val kenBurns: Boolean = false,
@@ -27,6 +29,7 @@ data class Settings(
 
     companion object {
         const val DEFAULT_INTERVAL_SECONDS = 900
+        const val DEFAULT_RETRY_SECONDS = 300
     }
 }
 
@@ -44,6 +47,7 @@ class SettingsRepository(
                 maxDimension = p[MAX_DIMENSION]?.takeIf { it > 0 },
                 defaultIntervalSeconds = p[INTERVAL] ?: Settings.DEFAULT_INTERVAL_SECONDS,
                 keepScreenOn = p[KEEP_ON] ?: true,
+                retrySeconds = (p[RETRY] ?: Settings.DEFAULT_RETRY_SECONDS).coerceIn(MIN_RETRY_SECONDS, MAX_RETRY_SECONDS),
                 transitionStyle = TransitionStyle.fromName(p[TRANSITION]),
                 transitionMillis = clampTransitionMs(p[TRANSITION_MS] ?: DEFAULT_TRANSITION_MS),
                 kenBurns = p[KEN_BURNS] ?: false,
@@ -58,6 +62,7 @@ class SettingsRepository(
             p[MAX_DIMENSION] = s.maxDimension ?: 0
             p[INTERVAL] = s.defaultIntervalSeconds
             p[KEEP_ON] = s.keepScreenOn
+            p[RETRY] = s.retrySeconds
             p[TRANSITION] = s.transitionStyle.name
             p[TRANSITION_MS] = clampTransitionMs(s.transitionMillis)
             p[KEN_BURNS] = s.kenBurns
@@ -72,12 +77,13 @@ class SettingsRepository(
         val MAX_DIMENSION = intPreferencesKey("max_dimension")
         val INTERVAL = intPreferencesKey("default_interval_seconds")
         val KEEP_ON = booleanPreferencesKey("keep_screen_on")
+        val RETRY = intPreferencesKey("retry_seconds")
         val TRANSITION = stringPreferencesKey("transition_style")
         val TRANSITION_MS = intPreferencesKey("transition_ms")
         val KEN_BURNS = booleanPreferencesKey("ken_burns")
 
         /** Every key this class reads or writes. Add new keys here, or save() will delete them. */
         val KNOWN_KEYS: Set<Preferences.Key<*>> =
-            setOf(URL, TOKEN, MAX_DIMENSION, INTERVAL, KEEP_ON, TRANSITION, TRANSITION_MS, KEN_BURNS)
+            setOf(URL, TOKEN, MAX_DIMENSION, INTERVAL, KEEP_ON, RETRY, TRANSITION, TRANSITION_MS, KEN_BURNS)
     }
 }
