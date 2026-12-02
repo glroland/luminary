@@ -148,12 +148,12 @@ describe("Sidebar", () => {
     expect(props.onSelectIndividual).toHaveBeenCalledWith("p1");
   });
 
-  it("lists tags under By Tag, placed between By Folder and By Individual", () => {
+  it("lists tags under By Tag, placed between By Date and By Album", () => {
     renderSidebar({ open: true });
     const headers = screen
       .getAllByRole("button", { name: /^by /i })
       .map((button) => button.textContent.replace("›", "").trim());
-    expect(headers).toEqual(["By Folder", "By Tag", "By Album", "By Individual", "By Location", "By Date", "By Trip", "By Type"]);
+    expect(headers).toEqual(["By Date", "By Tag", "By Album", "By Trip", "By Individual", "By Location", "By Folder", "By Type"]);
     expandSection(/^by tag$/i);
     expect(screen.getByText("Favorites").closest(".directory-tree-item")).toHaveAttribute("data-count", "3");
     expect(screen.getByText("Empty").closest(".directory-tree-item")).not.toHaveAttribute("data-count");

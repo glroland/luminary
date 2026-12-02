@@ -1274,7 +1274,7 @@ cached) is also per-pod, in-memory state — same caveat.
   attribute rendered by a CSS `::after`, deliberately *not* text in the
   DOM: a row's accessible name stays just its label, and a count like "4"
   can't collide with a day-of-month label of "4".
-  "By Tag" (between "By Individual" and "By Date") lists `GET /api/tags`
+  "By Tag" (between "By Date" and "By Album") lists `GET /api/tags`
   with each tag's `photo_count`; selecting one fetches
   `GET /api/tags/{id}/photos` (ids only) and `App.jsx` filters the loaded
   list by it, same shape as "By Individual". `App.jsx` reloads tags (and
@@ -1295,7 +1295,7 @@ cached) is also per-pod, in-memory state — same caveat.
   `@fontsource/dancing-script` package (SIL OFL) rather than relying on a
   system cursive font, which differs wildly between operating systems.
 - **Trips** (`trips.js`, `TripTree.jsx`, `TripHeader.jsx`, `TripMap.jsx`):
-  "By Trip" in the sidebar (after "By Date") is `GET /api/trips` grouped by
+  "By Trip" in the sidebar (after "By Album") is `GET /api/trips` grouped by
   start year, with a "Show day outings" toggle (`localStorage`). Selecting a
   trip is `App.jsx`'s `selectedTrip` — same "clears the other filters" rule —
   and fetches `/trips/{id}/photos` (ids in the trip's own order, which

@@ -137,15 +137,16 @@ function Section({ title, icon, expanded, onToggle, children }) {
 // "All Images" clears every filter; "Search Results" shows whatever the
 // chat's last library search found (there is no search box here -- search
 // is done by asking the chat, see ChatWidget.jsx -- so this row is how to
-// get back to those results after browsing elsewhere); "By Folder" filters
-// by directory (via DirectoryTree, built from the photos' own paths); "By
-// Individual" filters to photos containing a selected catalogued person;
-// "By Tag" filters to photos with a selected tag attached; "By Trip"
-// filters to one detected trip (TripTree, from GET /api/trips); "By Date"
-// filters by the photo's created_at via a year -> month -> day tree
-// (DateTree, built from the photos' own created_at the same way the
-// folder tree is built from their filenames -- there's no dedicated
-// "date" concept in the API either).
+// get back to those results after browsing elsewhere). The "By" sections,
+// in display order: "By Date" filters by the photo's created_at via a
+// year -> month -> day tree (DateTree, built from the photos' own
+// created_at the same way the folder tree is built from their filenames --
+// there's no dedicated "date" concept in the API either); "By Tag" filters
+// to photos with a selected tag attached; "By Album" to an album's members;
+// "By Trip" to one detected trip (TripTree, from GET /api/trips); "By
+// Individual" to photos containing a selected catalogued person; "By
+// Location" by place; "By Folder" by directory (via DirectoryTree, built
+// from the photos' own paths); "By Type" to photos or movies.
 export default function Sidebar({
   open,
   photos,
@@ -284,34 +285,8 @@ export default function Sidebar({
           )}
         </div>
 
-        <Section title="By Folder" icon="folder" expanded={foldersExpanded} onToggle={() => setFoldersExpanded((prev) => !prev)}>
-          {/* A photo placed directly under the photos root (no "/" in its
-              filename) has no segment to appear as in buildTree's nested
-              map, so it would otherwise have no way to be selected from
-              this tree at all -- unlike every subfolder, which always gets
-              its own node. This fixed entry (selectedDirectory === "",
-              distinct from null's "no filter") is the only way to narrow
-              the grid to just those root-level photos, and it's always
-              shown, even when the tree below is empty. */}
-          <ul className="directory-tree">
-            <li>
-              <div
-                className={`directory-tree-item${selectedDirectory === "" ? " directory-tree-item-active" : ""}`}
-                data-count={tree.direct > 0 ? tree.direct.toLocaleString() : undefined}
-              >
-                <span className="directory-tree-toggle-spacer" aria-hidden="true" />
-                <button type="button" className="directory-tree-label" onClick={() => onSelectDirectory("")}>
-                  (Root)
-                </button>
-              </div>
-            </li>
-          </ul>
-          <DirectoryTree
-            node={tree}
-            path={null}
-            selectedDirectory={selectedDirectory}
-            onSelectDirectory={onSelectDirectory}
-          />
+        <Section title="By Date" icon="calendar" expanded={datesExpanded} onToggle={() => setDatesExpanded((prev) => !prev)}>
+          <DateTree node={dateTree} path={null} selectedDate={selectedDate} onSelectDate={onSelectDate} />
         </Section>
 
         <Section title="By Tag" icon="tag" expanded={tagsExpanded} onToggle={() => setTagsExpanded((prev) => !prev)}>
@@ -361,6 +336,17 @@ export default function Sidebar({
               ))}
             </ul>
           )}
+        </Section>
+
+        <Section title="By Trip" icon="trip" expanded={tripsExpanded} onToggle={() => setTripsExpanded((prev) => !prev)}>
+          <TripTree
+            trips={shownTrips}
+            hasTrips={trips.length > 0}
+            selectedTrip={selectedTrip}
+            onSelectTrip={onSelectTrip}
+            showOutings={showOutings}
+            onToggleOutings={onToggleOutings}
+          />
         </Section>
 
         <Section
@@ -436,18 +422,33 @@ export default function Sidebar({
           />
         )}
 
-        <Section title="By Date" icon="calendar" expanded={datesExpanded} onToggle={() => setDatesExpanded((prev) => !prev)}>
-          <DateTree node={dateTree} path={null} selectedDate={selectedDate} onSelectDate={onSelectDate} />
-        </Section>
-
-        <Section title="By Trip" icon="trip" expanded={tripsExpanded} onToggle={() => setTripsExpanded((prev) => !prev)}>
-          <TripTree
-            trips={shownTrips}
-            hasTrips={trips.length > 0}
-            selectedTrip={selectedTrip}
-            onSelectTrip={onSelectTrip}
-            showOutings={showOutings}
-            onToggleOutings={onToggleOutings}
+        <Section title="By Folder" icon="folder" expanded={foldersExpanded} onToggle={() => setFoldersExpanded((prev) => !prev)}>
+          {/* A photo placed directly under the photos root (no "/" in its
+              filename) has no segment to appear as in buildTree's nested
+              map, so it would otherwise have no way to be selected from
+              this tree at all -- unlike every subfolder, which always gets
+              its own node. This fixed entry (selectedDirectory === "",
+              distinct from null's "no filter") is the only way to narrow
+              the grid to just those root-level photos, and it's always
+              shown, even when the tree below is empty. */}
+          <ul className="directory-tree">
+            <li>
+              <div
+                className={`directory-tree-item${selectedDirectory === "" ? " directory-tree-item-active" : ""}`}
+                data-count={tree.direct > 0 ? tree.direct.toLocaleString() : undefined}
+              >
+                <span className="directory-tree-toggle-spacer" aria-hidden="true" />
+                <button type="button" className="directory-tree-label" onClick={() => onSelectDirectory("")}>
+                  (Root)
+                </button>
+              </div>
+            </li>
+          </ul>
+          <DirectoryTree
+            node={tree}
+            path={null}
+            selectedDirectory={selectedDirectory}
+            onSelectDirectory={onSelectDirectory}
           />
         </Section>
 
