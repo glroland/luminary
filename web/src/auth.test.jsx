@@ -64,7 +64,7 @@ describe("authentication in the GUI", () => {
     renderApp();
 
     await waitFor(() => expect(screen.getByAltText("beach.jpg")).toBeInTheDocument());
-    expect(screen.queryByText("Manage")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Manage" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
     // Job status is admin-only, so a guest never asks for it.
@@ -84,7 +84,7 @@ describe("authentication in the GUI", () => {
     vi.spyOn(client, "fetchSession").mockResolvedValue(ADMIN);
     renderApp();
 
-    await waitFor(() => expect(screen.getByText("Manage")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Manage" })).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
     await waitFor(() => expect(fetchJobs).toHaveBeenCalled());
@@ -99,7 +99,7 @@ describe("authentication in the GUI", () => {
     renderApp();
 
     await screen.findByAltText("beach.jpg");
-    expect(screen.queryByText("Manage")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Manage" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     // Job status is admin-only.
     expect(fetchJobs).not.toHaveBeenCalled();
@@ -133,7 +133,7 @@ describe("authentication in the GUI", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Sign in" }).pop());
 
     await waitFor(() => expect(login).toHaveBeenCalledWith("secret"));
-    await waitFor(() => expect(screen.getByText("Manage")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Manage" })).toBeInTheDocument());
   });
 
   it("shows only the login screen when sign-in is required, and loads nothing", async () => {
@@ -142,7 +142,7 @@ describe("authentication in the GUI", () => {
 
     await waitFor(() => expect(screen.getByLabelText("Password")).toBeInTheDocument());
     expect(fetchPhotos).not.toHaveBeenCalled();
-    expect(screen.queryByText("Manage")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Manage" })).not.toBeInTheDocument();
   });
 
   it("loads the gallery once a required sign-in succeeds, and shows a refusal", async () => {
@@ -164,7 +164,7 @@ describe("authentication in the GUI", () => {
     await waitFor(() => expect(login).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByAltText("beach.jpg")).toBeInTheDocument());
     // A guest who signed in with the guest password still has no Manage.
-    expect(screen.queryByText("Manage")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Manage" })).not.toBeInTheDocument();
   });
 
   it("treats an unreachable session check as not signed in", async () => {

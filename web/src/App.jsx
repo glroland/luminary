@@ -905,7 +905,6 @@ export default function App() {
           setView("gallery");
           resetGrid();
         }}
-        onManage={() => setView("manage")}
         onClearSearch={() => {
           // Forget the search entirely; if its results are showing, go
           // back to the full gallery.
@@ -971,6 +970,15 @@ export default function App() {
             )}
             <button
               type="button"
+              className="theme-toggle about-button"
+              onClick={() => setAboutOpen(true)}
+              aria-label="About Luminary"
+              title="About Luminary"
+            >
+              <span aria-hidden="true">i</span>
+            </button>
+            <button
+              type="button"
               className="theme-toggle"
               onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
               aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
@@ -1007,6 +1015,20 @@ export default function App() {
                 </svg>
               </button>
             )}
+            {isAdmin && (
+              <button
+                type="button"
+                className="theme-toggle manage-button"
+                onClick={() => setView((prev) => (prev === "manage" ? "gallery" : "manage"))}
+                aria-label="Manage"
+                title="Manage"
+                aria-pressed={view === "manage"}
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 4v6M8 14v6" />
+                </svg>
+              </button>
+            )}
             {canSignIn && (
               <button type="button" className="signin-button" onClick={() => setLoginOpen(true)}>
                 Sign in
@@ -1017,15 +1039,6 @@ export default function App() {
                 Sign out
               </button>
             )}
-            <button
-              type="button"
-              className="theme-toggle about-button"
-              onClick={() => setAboutOpen(true)}
-              aria-label="About Luminary"
-              title="About Luminary"
-            >
-              <span aria-hidden="true">i</span>
-            </button>
           </div>
         </header>
         {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}

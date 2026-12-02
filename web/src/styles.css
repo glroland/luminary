@@ -1755,16 +1755,14 @@ textarea {
    animating between 0 and 280px, so opening/closing slides them in and
    out from under the edge instead of re-wrapping every line of text on
    each frame. Keep in step with .sidebar-open's width. */
-.sidebar-tree,
-.sidebar-footer {
+.sidebar-tree {
   width: 280px;
   box-sizing: border-box;
   opacity: 0;
   transition: opacity 0.2s ease;
 }
 
-.sidebar-open .sidebar-tree,
-.sidebar-open .sidebar-footer {
+.sidebar-open .sidebar-tree {
   opacity: 1;
 }
 
@@ -1984,32 +1982,6 @@ textarea {
   color: var(--on-accent);
   font-size: 0.8rem;
   font-weight: 600;
-}
-
-.sidebar-footer {
-  padding: 0.75rem 1rem 1rem;
-  border-top: 1px solid var(--border);
-}
-
-.sidebar-manage-link {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  background: var(--accent);
-  color: var(--on-accent);
-  border-radius: 8px;
-  padding: 0.55rem 1rem;
-  font-size: 0.9rem;
-  font-weight: 600;
-  text-decoration: none;
-  transition: filter 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
-}
-
-.sidebar-manage-link:hover {
-  filter: brightness(1.12);
-  transform: translateY(-1px);
-  box-shadow: 0 6px 16px -6px var(--accent);
 }
 
 /* --- Directory tree (DirectoryTree.jsx / DateTree.jsx) --------------- */

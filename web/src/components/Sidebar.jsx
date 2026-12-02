@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { useAuth } from "../auth.jsx";
 import { UNMATCHED_INDIVIDUAL } from "../unmatched.js";
 import { individualThumbnailUrl } from "../api/client.js";
 import { buildIndividualSections } from "../individuals.js";
@@ -174,15 +173,12 @@ export default function Sidebar({
   selectedDate,
   onSelectDate,
   onAllImages,
-  onManage,
   // How many photos the last chat search found; null before any search.
   searchResultCount = null,
   searchActive = false,
   onSearchResults = () => {},
   onClearSearch = () => {},
 }) {
-  // Manage is for admins only (the API refuses it to anyone else too).
-  const { isAdmin } = useAuth();
   const tree = useMemo(() => buildTree(photos), [photos]);
   const individualSections = useMemo(
     () => buildIndividualSections(individuals, individualGroups),
@@ -477,21 +473,6 @@ export default function Sidebar({
         </Section>
       </nav>
 
-      {isAdmin && (
-      <div className="sidebar-footer">
-        <a
-          href="#manage"
-          className="sidebar-manage-link"
-          onClick={(event) => {
-            event.preventDefault();
-            onManage();
-          }}
-        >
-          <Icon name="sliders" />
-          Manage
-        </a>
-      </div>
-      )}
     </aside>
   );
 }

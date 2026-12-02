@@ -32,7 +32,6 @@ function renderSidebar(overrides = {}) {
     selectedDate: null,
     onSelectDate: vi.fn(),
     onAllImages: vi.fn(),
-    onManage: vi.fn(),
     searchResultCount: null,
     searchActive: false,
     onSearchResults: vi.fn(),
@@ -291,12 +290,6 @@ describe("Sidebar", () => {
     expect(screen.queryByText("2019")).not.toBeInTheDocument();
   });
 
-  it("calls onManage when the Manage link is clicked", () => {
-    const props = renderSidebar({ open: true });
-    fireEvent.click(screen.getByText("Manage"));
-    expect(props.onManage).toHaveBeenCalled();
-  });
-
   it("has no search box -- search is done through the chat", () => {
     renderSidebar({ open: true });
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
@@ -361,7 +354,6 @@ function propsFor(overrides) {
     selectedDate: null,
     onSelectDate: vi.fn(),
     onAllImages: vi.fn(),
-    onManage: vi.fn(),
     searchResultCount: null,
     searchActive: false,
     onSearchResults: vi.fn(),

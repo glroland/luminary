@@ -89,8 +89,7 @@ describe("App", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
 
     // Refresh lives on the Manage page -- navigate there like a user would.
-    fireEvent.click(screen.getByRole("button", { name: /toggle sidebar/i }));
-    fireEvent.click(screen.getByText("Manage"));
+    fireEvent.click(screen.getByRole("button", { name: "Manage" }));
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /^refresh$/i }));
