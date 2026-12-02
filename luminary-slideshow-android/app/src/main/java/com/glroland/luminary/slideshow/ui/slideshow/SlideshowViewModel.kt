@@ -13,6 +13,8 @@ import com.glroland.luminary.slideshow.data.FailureKind
 import com.glroland.luminary.slideshow.data.FetchResult
 import com.glroland.luminary.slideshow.data.LuminaryApi
 import com.glroland.luminary.slideshow.data.SettingsRepository
+import com.glroland.luminary.slideshow.data.DEFAULT_TRANSITION_MS
+import com.glroland.luminary.slideshow.data.TransitionStyle
 import com.glroland.luminary.slideshow.data.resolveDisplaySeconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -26,7 +28,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 
 /** Identity-compared on purpose: every new slide crossfades, even a repeat of the same photo. */
-class Slide(val bitmap: Bitmap, val photoId: String?)
+class Slide(val bitmap: Bitmap, val photoId: String?, val displaySeconds: Int = 0)
+
+data class DisplaySettings(
+    val style: TransitionStyle = TransitionStyle.Fade,
+    val millis: Int = DEFAULT_TRANSITION_MS,
+    val kenBurns: Boolean = false,
+)
 
 sealed interface SlideshowUiState {
     data object Loading : SlideshowUiState
@@ -54,9 +62,25 @@ class SlideshowViewModel(
         .map { it.keepScreenOn }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
+    /** Transition choices for the screen; live, so a change in Settings applies on return. */
+    val display: StateFlow<DisplaySettings> = settingsRepository.settings
+        .map { DisplaySettings(it.transitionStyle, it.transitionMillis, it.kenBurns) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DisplaySettings())
+
     private var loadedFor: String? = null
     private var currentPhotoId: String? = null
     private var setupPrompted = false
+
+    private val _splashDone = MutableStateFlow(false)
+
+    /** False for the first [SPLASH_MS] after launch; the loop runs underneath the logo. Survives rotation. */
+    val splashDone: StateFlow<Boolean> = _splashDone.asStateFlow()
+
+    suspend fun runSplash() {
+        if (_splashDone.value) return
+        delay(SPLASH_MS)
+        _splashDone.value = true
+    }
 
     /** True once per ViewModel: the screen sends a first-time user straight to Settings. */
     fun consumeSetupPrompt(): Boolean = !setupPrompted.also { setupPrompted = true }
@@ -103,7 +127,7 @@ class SlideshowViewModel(
                             errorBackoff.reset()
                             throttleBackoff.reset()
                             pending = Pending(
-                                Slide(bitmap, r.photoId),
+                                Slide(bitmap, r.photoId, resolveDisplaySeconds(r.displaySeconds, settings.defaultIntervalSeconds)),
                                 resolveDisplaySeconds(r.displaySeconds, settings.defaultIntervalSeconds),
                             )
                         }

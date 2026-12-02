@@ -12,6 +12,8 @@ import com.glroland.luminary.slideshow.LuminarySlideshowApp
 import com.glroland.luminary.slideshow.data.LuminaryApi
 import com.glroland.luminary.slideshow.data.Settings
 import com.glroland.luminary.slideshow.data.SettingsRepository
+import com.glroland.luminary.slideshow.data.DEFAULT_TRANSITION_MS
+import com.glroland.luminary.slideshow.data.TransitionStyle
 import com.glroland.luminary.slideshow.data.UrlCheck
 import com.glroland.luminary.slideshow.data.checkInterval
 import com.glroland.luminary.slideshow.data.checkMaxDimension
@@ -31,6 +33,9 @@ data class SettingsForm(
     val dimension: String = "",
     val interval: String = Settings.DEFAULT_INTERVAL_SECONDS.toString(),
     val keepScreenOn: Boolean = true,
+    val transitionStyle: TransitionStyle = TransitionStyle.Fade,
+    val transitionMillis: Int = DEFAULT_TRANSITION_MS,
+    val kenBurns: Boolean = false,
 )
 
 data class FormErrors(
@@ -74,6 +79,9 @@ class SettingsViewModel(
                 dimension = s.maxDimension?.toString() ?: "",
                 interval = s.defaultIntervalSeconds.toString(),
                 keepScreenOn = s.keepScreenOn,
+                transitionStyle = s.transitionStyle,
+                transitionMillis = s.transitionMillis,
+                kenBurns = s.kenBurns,
             )
             loaded = true
         }
@@ -104,6 +112,9 @@ class SettingsViewModel(
             maxDimension = if (form.autoDimension) null else form.dimension.trim().toInt(),
             defaultIntervalSeconds = form.interval.trim().toInt(),
             keepScreenOn = form.keepScreenOn,
+            transitionStyle = form.transitionStyle,
+            transitionMillis = form.transitionMillis,
+            kenBurns = form.kenBurns,
         )
     }
 

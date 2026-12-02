@@ -1,7 +1,17 @@
 package com.glroland.luminary.slideshow.ui.slideshow
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.graphicsLayer
+import com.glroland.luminary.slideshow.data.TransitionStyle
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -61,14 +71,17 @@ fun SlideshowScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val keepScreenOn by viewModel.keepScreenOn.collectAsStateWithLifecycle()
+    val splashDone by viewModel.splashDone.collectAsStateWithLifecycle()
+    val display by viewModel.display.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // Paused while backgrounded (or while Settings covers this screen); resumes with a fresh fetch.
     LaunchedEffect(lifecycleOwner, viewModel) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { viewModel.runLoop() }
     }
-    LaunchedEffect(state) {
-        if (state is SlideshowUiState.NotConfigured && viewModel.consumeSetupPrompt()) onOpenSettings()
+    LaunchedEffect(viewModel) { viewModel.runSplash() }
+    LaunchedEffect(state, splashDone) {
+        if (splashDone && state is SlideshowUiState.NotConfigured && viewModel.consumeSetupPrompt()) onOpenSettings()
     }
 
     val activity = LocalContext.current.findMainActivity()
@@ -111,20 +124,37 @@ fun SlideshowScreen(
                 }
             },
     ) {
-        Crossfade(
+        AnimatedContent(
             targetState = state,
-            animationSpec = tween(CROSSFADE_MS),
+            transitionSpec = { transitionFor(display, targetState) },
             modifier = Modifier.fillMaxSize(),
             label = "slide",
         ) { s ->
             when (s) {
                 is SlideshowUiState.Showing -> {
                     val image = remember(s.slide) { s.slide.bitmap.asImageBitmap() }
+                    val drift = remember { Animatable(0f) }
+                    LaunchedEffect(s.slide, display.kenBurns) {
+                        drift.snapTo(0f)
+                        if (display.kenBurns) {
+                            val ms = (s.slide.displaySeconds * 1000L + display.millis).coerceAtLeast(1_000L)
+                            drift.animateTo(1f, tween(ms.toInt().coerceAtMost(Int.MAX_VALUE), easing = LinearEasing))
+                        }
+                    }
                     Image(
                         bitmap = image,
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            val p = drift.value
+                            val scale = 1f + KEN_BURNS_ZOOM * p
+                            scaleX = scale
+                            scaleY = scale
+                            // Drift towards a corner picked from the slide, so successive slides differ.
+                            val dir = kenBurnsDirection(System.identityHashCode(s.slide))
+                            translationX = dir.first * size.width * KEN_BURNS_PAN * p
+                            translationY = dir.second * size.height * KEN_BURNS_PAN * p
+                        },
                     )
                 }
                 SlideshowUiState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -140,7 +170,15 @@ fun SlideshowScreen(
         }
 
         AnimatedVisibility(
-            visible = gearVisible,
+            visible = !splashDone,
+            enter = fadeIn(tween(0)),
+            exit = fadeOut(tween(CROSSFADE_MS)),
+        ) {
+            SplashScreen(splashStatus(state))
+        }
+
+        AnimatedVisibility(
+            visible = gearVisible && splashDone,
             enter = fadeIn(),
             exit = fadeOut(tween(600)),
             modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
@@ -152,6 +190,32 @@ fun SlideshowScreen(
                 Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color.White.copy(alpha = 0.8f))
             }
         }
+    }
+}
+
+private const val KEN_BURNS_ZOOM = 0.12f
+private const val KEN_BURNS_PAN = 0.03f
+
+private fun kenBurnsDirection(seed: Int): Pair<Float, Float> = when (Math.floorMod(seed, 4)) {
+    0 -> -1f to -1f
+    1 -> 1f to -1f
+    2 -> -1f to 1f
+    else -> 1f to 1f
+}
+
+private fun transitionFor(display: DisplaySettings, target: SlideshowUiState): ContentTransform {
+    val d = display.millis
+    val seed = (target as? SlideshowUiState.Showing)?.slide?.let(System::identityHashCode) ?: 0
+    return when (display.style.resolve(seed)) {
+        TransitionStyle.FadeThroughBlack ->
+            fadeIn(tween(d / 2, delayMillis = d / 2)) togetherWith fadeOut(tween(d / 2))
+        TransitionStyle.Slide ->
+            (slideInHorizontally(tween(d)) { it } + fadeIn(tween(d))) togetherWith
+                (slideOutHorizontally(tween(d)) { -it } + fadeOut(tween(d)))
+        TransitionStyle.Zoom ->
+            (fadeIn(tween(d)) + scaleIn(tween(d), initialScale = 0.9f)) togetherWith
+                (fadeOut(tween(d)) + scaleOut(tween(d), targetScale = 1.1f))
+        else -> fadeIn(tween(d)) togetherWith fadeOut(tween(d))
     }
 }
 

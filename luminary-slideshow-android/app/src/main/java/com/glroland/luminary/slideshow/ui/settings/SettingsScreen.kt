@@ -10,6 +10,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Slider
+import androidx.compose.foundation.layout.Box
+import com.glroland.luminary.slideshow.data.MAX_TRANSITION_MS
+import com.glroland.luminary.slideshow.data.MIN_TRANSITION_MS
+import com.glroland.luminary.slideshow.data.TransitionStyle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -130,6 +137,40 @@ fun SettingsScreen(
 
             SwitchRow("Keep screen on", form.keepScreenOn) { on ->
                 viewModel.update { it.copy(keepScreenOn = on) }
+            }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Transition")
+                var menuOpen by remember { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(onClick = { menuOpen = true }) { Text(form.transitionStyle.label) }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        TransitionStyle.entries.forEach { style ->
+                            DropdownMenuItem(
+                                text = { Text(style.label) },
+                                onClick = {
+                                    menuOpen = false
+                                    viewModel.update { it.copy(transitionStyle = style) }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            Column {
+                Text("Transition length: %.1f s".format(form.transitionMillis / 1000f))
+                Slider(
+                    value = form.transitionMillis.toFloat(),
+                    onValueChange = { v -> viewModel.update { it.copy(transitionMillis = (v / 100).toInt() * 100) } },
+                    valueRange = MIN_TRANSITION_MS.toFloat()..MAX_TRANSITION_MS.toFloat(),
+                )
+            }
+            SwitchRow("Ken Burns (slow pan and zoom)", form.kenBurns) { on ->
+                viewModel.update { it.copy(kenBurns = on) }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

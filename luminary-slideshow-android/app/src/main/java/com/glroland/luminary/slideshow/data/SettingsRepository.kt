@@ -19,6 +19,9 @@ data class Settings(
     val maxDimension: Int? = null,
     val defaultIntervalSeconds: Int = DEFAULT_INTERVAL_SECONDS,
     val keepScreenOn: Boolean = true,
+    val transitionStyle: TransitionStyle = TransitionStyle.Fade,
+    val transitionMillis: Int = DEFAULT_TRANSITION_MS,
+    val kenBurns: Boolean = false,
 ) {
     val isConfigured: Boolean get() = serverUrl.isNotBlank() && token.isNotBlank()
 
@@ -41,6 +44,9 @@ class SettingsRepository(
                 maxDimension = p[MAX_DIMENSION]?.takeIf { it > 0 },
                 defaultIntervalSeconds = p[INTERVAL] ?: Settings.DEFAULT_INTERVAL_SECONDS,
                 keepScreenOn = p[KEEP_ON] ?: true,
+                transitionStyle = TransitionStyle.fromName(p[TRANSITION]),
+                transitionMillis = clampTransitionMs(p[TRANSITION_MS] ?: DEFAULT_TRANSITION_MS),
+                kenBurns = p[KEN_BURNS] ?: false,
             )
         }
 
@@ -52,6 +58,9 @@ class SettingsRepository(
             p[MAX_DIMENSION] = s.maxDimension ?: 0
             p[INTERVAL] = s.defaultIntervalSeconds
             p[KEEP_ON] = s.keepScreenOn
+            p[TRANSITION] = s.transitionStyle.name
+            p[TRANSITION_MS] = clampTransitionMs(s.transitionMillis)
+            p[KEN_BURNS] = s.kenBurns
         }
     }
 
@@ -61,5 +70,8 @@ class SettingsRepository(
         val MAX_DIMENSION = intPreferencesKey("max_dimension")
         val INTERVAL = intPreferencesKey("default_interval_seconds")
         val KEEP_ON = booleanPreferencesKey("keep_screen_on")
+        val TRANSITION = stringPreferencesKey("transition_style")
+        val TRANSITION_MS = intPreferencesKey("transition_ms")
+        val KEN_BURNS = booleanPreferencesKey("ken_burns")
     }
 }
