@@ -185,3 +185,20 @@ def test_deleting_a_tag_or_individual_or_photo_cleans_up(client):
     after = client.get(f"/api/albums/{album['id']}").json()
     assert after["tag_ids"] == [] and after["individual_ids"] == []
     assert after["manual_photo_count"] == 0
+
+
+# --- rotation time and remote access ----------------------------------------------
+
+
+def test_rotation_minutes_defaults_to_15_and_validates(client):
+    album = make_album(client)
+    assert album["rotation_minutes"] == 15
+    patched = client.patch(f"/api/albums/{album['id']}", json={"rotation_minutes": 30})
+    assert patched.json()["rotation_minutes"] == 30
+    assert client.get(f"/api/albums/{album['id']}").json()["rotation_minutes"] == 30
+    for bad in (0, -1, 1441):
+        assert client.patch(f"/api/albums/{album['id']}", json={"rotation_minutes": bad}).status_code == 422
+    # an explicit null leaves it alone
+    assert client.patch(f"/api/albums/{album['id']}", json={"rotation_minutes": None}).json()["rotation_minutes"] == 30
+    assert make_album(client, name="Quick", rotation_minutes=5)["rotation_minutes"] == 5
+    assert client.post("/api/albums", json={"name": "Bad", "rotation_minutes": 0}).status_code == 422

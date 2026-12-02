@@ -137,6 +137,19 @@ auth is on and they're missing/weak.
   album button; expand an album -> `GET /albums/{id}/manual-photos` -> ×). The
   gallery's right-click menu deliberately has no remove item (explicit requirement);
   it only adds ("Add to album…", incl. creating one).
+  **Remote displays**: `albums.rotation_minutes` (default 15, 1-1440, editor-writable
+  through the normal PATCH; edited on `AlbumsPage.jsx`) and `album_tokens` (admin-only
+  `/albums/{id}/tokens` CRUD; a token is stored plaintext, globally unique, 16-128 chars
+  of `A-Za-z0-9_-`, random unless the admin typed one; `delete_album`/`purge_all` clean
+  them). `routers/remote.py`'s `GET /api/remote/album/image` is `PUBLIC` in
+  `ROUTE_POLICY` and checks `Authorization: Bearer <token>` itself (never a query param;
+  a token never becomes a `Principal` and opens nothing else; its own failure throttle,
+  `auth.token_retry_after`, separate from login's). It returns one random
+  `media_kind = 'image'` member as bytes (`storage.render_for_display`: rotation, HEIC
+  transcode, optional `max_dimension` downscale) with `X-Luminary-Display-Seconds`
+  (= `rotation_minutes * 60`, read fresh each call) and `X-Luminary-Photo-Id`; `?exclude=`
+  avoids a repeat; an empty album is `204` plus the interval header. Server keeps no
+  per-device state. Read-only against the photos backend.
 
 ## API architecture (`api/src/app/`)
 

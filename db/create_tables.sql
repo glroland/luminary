@@ -444,3 +444,19 @@ CREATE INDEX IF NOT EXISTS idx_faces_person_id ON faces (person_id);
 UPDATE photos SET face_detection_done = TRUE
     WHERE NOT face_detection_done
       AND EXISTS (SELECT 1 FROM faces WHERE faces.photo_id = photos.id);
+
+-- Slideshow interval (minutes each image is shown to a remote display) and
+-- the tokens that grant that display read access to one album
+-- (albums.py / routers/remote.py). Tokens are stored as given so an admin can
+-- view and edit them; they open GET /api/remote/album/image and nothing
+-- else. No FK: albums.delete_album removes an album's tokens.
+ALTER TABLE albums ADD COLUMN IF NOT EXISTS rotation_minutes INTEGER NOT NULL DEFAULT 15;
+
+CREATE TABLE IF NOT EXISTS album_tokens (
+    token TEXT PRIMARY KEY,
+    album_id TEXT NOT NULL,
+    label TEXT,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_album_tokens_album_id ON album_tokens (album_id);

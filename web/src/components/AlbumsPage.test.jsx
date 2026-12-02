@@ -4,9 +4,13 @@ import * as client from "../api/client.js";
 import AlbumsPage from "./AlbumsPage.jsx";
 
 const ALBUMS = [
-  { id: "a1", name: "Summer", photo_count: 5, manual_photo_count: 2 },
-  { id: "a2", name: "Winter", photo_count: 0, manual_photo_count: 0 },
+  { id: "a1", name: "Summer", photo_count: 5, manual_photo_count: 2, rotation_minutes: 15 },
+  { id: "a2", name: "Winter", photo_count: 0, manual_photo_count: 0, rotation_minutes: 15 },
 ];
+
+// Tests switch this to see the page as a non-admin.
+let session = { isAdmin: true };
+vi.mock("../auth.jsx", () => ({ useAuth: () => session }));
 const PHOTOS = [
   { id: "1", filename: "beach.jpg" },
   { id: "2", filename: "sand.jpg" },
@@ -18,6 +22,7 @@ function setup(props = {}) {
     onOpenPhoto: vi.fn(),
     onOpenAlbum: vi.fn(),
     onRemovePhotos: vi.fn().mockResolvedValue(),
+    onUpdateAlbum: vi.fn().mockResolvedValue(),
   };
   render(<AlbumsPage albums={ALBUMS} photos={PHOTOS} {...handlers} {...props} />);
   return handlers;
@@ -26,7 +31,11 @@ function setup(props = {}) {
 describe("AlbumsPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    session = { isAdmin: true };
     vi.spyOn(client, "fetchAlbumManualPhotoIds").mockResolvedValue(["1", "2"]);
+    vi.spyOn(client, "fetchAlbumTokens").mockResolvedValue([
+      { token: "kitchen-token-123456", label: "kitchen", created_at: "2026-01-01T00:00:00Z", last_used_at: null },
+    ]);
   });
 
   it("lists albums with their counts and says so when there are none", () => {
@@ -71,5 +80,67 @@ describe("AlbumsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand Summer" }));
     fireEvent.click(await screen.findByAltText("beach.jpg"));
     expect(onOpenPhoto).toHaveBeenCalledWith(PHOTOS[0]);
+  });
+
+  it("changes the slideshow interval on blur, and ignores an invalid value", async () => {
+    const { onUpdateAlbum } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Expand Summer" }));
+    const input = await screen.findByLabelText("Minutes to show each image from Summer");
+    expect(input).toHaveValue(15);
+    fireEvent.change(input, { target: { value: "30" } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(onUpdateAlbum).toHaveBeenCalledWith("a1", { rotation_minutes: 30 }));
+    fireEvent.change(input, { target: { value: "0" } });
+    fireEvent.blur(input);
+    expect(onUpdateAlbum).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue(15);
+  });
+
+  it("lists tokens and adds one that starts out random but editable", async () => {
+    vi.spyOn(client, "createAlbumToken").mockImplementation(async (_id, body) => ({
+      ...body,
+      created_at: "2026-01-02T00:00:00Z",
+      last_used_at: null,
+    }));
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Expand Summer" }));
+    expect(await screen.findByText("kitchen-token-123456")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add token" }));
+    const field = screen.getByLabelText("Token");
+    expect(field.value).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    fireEvent.change(field, { target: { value: "my-own-token-1234567" } });
+    fireEvent.change(screen.getByLabelText("Token label"), { target: { value: "den" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    expect(await screen.findByText("my-own-token-1234567")).toBeInTheDocument();
+    expect(client.createAlbumToken).toHaveBeenCalledWith("a1", { token: "my-own-token-1234567", label: "den" });
+  });
+
+  it("edits and deletes a token, showing the server's message on failure", async () => {
+    vi.spyOn(client, "updateAlbumToken").mockRejectedValueOnce(new Error("That token is already in use"));
+    vi.spyOn(client, "deleteAlbumToken").mockResolvedValue();
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Expand Summer" }));
+    await screen.findByText("kitchen-token-123456");
+    fireEvent.click(screen.getByRole("button", { name: "Edit token kitchen-token-123456" }));
+    fireEvent.change(screen.getByLabelText("Token"), { target: { value: "taken-token-1234567" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("already in use");
+    expect(client.updateAlbumToken).toHaveBeenCalledWith("a1", "kitchen-token-123456", {
+      token: "taken-token-1234567",
+      label: "kitchen",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete token kitchen-token-123456" }));
+    await waitFor(() => expect(screen.queryByText("kitchen-token-123456")).not.toBeInTheDocument());
+    expect(client.deleteAlbumToken).toHaveBeenCalledWith("a1", "kitchen-token-123456");
+  });
+
+  it("hides the tokens from a non-admin", async () => {
+    session = { isAdmin: false };
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Expand Summer" }));
+    await screen.findByAltText("beach.jpg");
+    expect(screen.queryByText("Remote access")).not.toBeInTheDocument();
+    expect(client.fetchAlbumTokens).not.toHaveBeenCalled();
   });
 });

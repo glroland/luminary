@@ -500,6 +500,8 @@ class Album(BaseModel):
     # How several tags / several individuals combine: "any" or "all".
     tag_match: str = "any"
     individual_match: str = "any"
+    # How many minutes a remote display shows each image from this album.
+    rotation_minutes: int = 15
     tag_ids: list[str] = []
     individual_ids: list[str] = []
     # Photos added by hand, and the album's current total (computed now).
@@ -522,6 +524,7 @@ class CreateAlbumRequest(BaseModel):
     date_to: Optional[date] = None
     tag_match: str = "any"
     individual_match: str = "any"
+    rotation_minutes: int = 15
     tag_ids: list[str] = []
     individual_ids: list[str] = []
 
@@ -534,9 +537,32 @@ class UpdateAlbumRequest(BaseModel):
     date_to: Optional[date] = None
     tag_match: Optional[str] = None
     individual_match: Optional[str] = None
+    rotation_minutes: Optional[int] = None
     tag_ids: Optional[list[str]] = None
     individual_ids: Optional[list[str]] = None
 
 
 class AlbumPhotosRequest(BaseModel):
     photo_ids: list[str]
+
+
+class AlbumToken(BaseModel):
+    token: str
+    label: Optional[str] = None
+    created_at: str
+    last_used_at: Optional[str] = None
+
+
+class AlbumTokenList(BaseModel):
+    tokens: list[AlbumToken]
+
+
+class CreateAlbumTokenRequest(BaseModel):
+    # Omit (or null) to have the server generate a random token.
+    token: Optional[str] = None
+    label: Optional[str] = None
+
+
+class UpdateAlbumTokenRequest(BaseModel):
+    token: Optional[str] = None
+    label: Optional[str] = None

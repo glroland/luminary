@@ -489,6 +489,12 @@ export default function App() {
     loadAlbums();
   }
 
+  // The Albums page's slideshow interval (and any other single-field change).
+  async function handleUpdateAlbumById(albumId, patch) {
+    await updateAlbum(albumId, patch);
+    loadAlbums();
+  }
+
   async function handleSaveAlbum(patch) {
     await updateAlbum(selectedAlbum, patch);
     loadAlbums();
@@ -1035,6 +1041,7 @@ export default function App() {
             photos={photos}
             onBack={() => setView("gallery")}
             onRemovePhotos={handleRemoveFromAlbumById}
+            onUpdateAlbum={handleUpdateAlbumById}
             onOpenPhoto={(photo) => handleSelectPhoto(photo)}
             onOpenAlbum={(albumId) => {
               setSelectedAlbum(albumId);

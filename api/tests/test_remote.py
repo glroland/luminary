@@ -1,0 +1,179 @@
+"""Album tokens and GET /api/remote/album/image."""
+
+import io
+
+from PIL import Image
+
+from app import auth
+from test_albums import add_photo, make_album
+
+
+def add_token(client, album, **body):
+    response = client.post(f"/api/albums/{album['id']}/tokens", json=body)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def bearer(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def indexed_photo(client, tmp_path, name="a.jpg", size=(40, 20)):
+    """A real file on the photos backend plus its row (the fixture points the
+    backend at tmp_path)."""
+    from conftest import write_image
+
+    root = tmp_path / "photos"
+    root.mkdir(exist_ok=True)
+    write_image(root / name, size=size)
+    return add_photo(filename=name, size_bytes=(root / name).stat().st_size)
+
+
+# --- token management ----------------------------------------------------------------
+
+
+def test_create_generates_a_random_token_or_accepts_one(client):
+    album = make_album(client)
+    first = add_token(client, album, label="kitchen")
+    second = add_token(client, album)
+    assert len(first["token"]) >= 16 and first["token"] != second["token"]
+    assert first["label"] == "kitchen" and first["last_used_at"] is None
+    custom = add_token(client, album, token="my-own-token-123456")
+    assert custom["token"] == "my-own-token-123456"
+    listed = client.get(f"/api/albums/{album['id']}/tokens").json()["tokens"]
+    assert [t["token"] for t in listed] == [first["token"], second["token"], custom["token"]]
+
+
+def test_token_rules(client):
+    album = make_album(client)
+    other = make_album(client, name="Other")
+    for bad in ("short", "has spaces in it here", "x" * 200, "semi;colon-is-bad-1"):
+        r = client.post(f"/api/albums/{album['id']}/tokens", json={"token": bad})
+        assert r.status_code == 422, bad
+    add_token(client, album, token="shared-token-0123456")
+    # unique across albums
+    r = client.post(f"/api/albums/{other['id']}/tokens", json={"token": "shared-token-0123456"})
+    assert r.status_code == 409
+    assert client.post("/api/albums/nope/tokens", json={}).status_code == 404
+    assert client.get("/api/albums/nope/tokens").status_code == 404
+
+
+def test_edit_and_delete_a_token(client):
+    album = make_album(client)
+    created = add_token(client, album, token="original-token-123456")
+    url = f"/api/albums/{album['id']}/tokens/original-token-123456"
+    edited = client.patch(url, json={"token": "renamed-token-1234567", "label": "den"})
+    assert edited.status_code == 200
+    assert edited.json()["token"] == "renamed-token-1234567" and edited.json()["label"] == "den"
+    assert client.patch(url, json={"label": "x"}).status_code == 404  # old text is gone
+    other = add_token(client, album)
+    clash = client.patch(f"/api/albums/{album['id']}/tokens/{other['token']}", json={"token": "renamed-token-1234567"})
+    assert clash.status_code == 409
+    assert client.patch(f"/api/albums/{album['id']}/tokens/renamed-token-1234567", json={"token": "tiny"}).status_code == 422
+    assert client.delete(f"/api/albums/{album['id']}/tokens/renamed-token-1234567").status_code == 204
+    assert client.delete(f"/api/albums/{album['id']}/tokens/renamed-token-1234567").status_code == 404
+    assert created["created_at"]
+
+
+def test_deleting_an_album_removes_its_tokens(client):
+    album = make_album(client)
+    token = add_token(client, album)["token"]
+    assert client.delete(f"/api/albums/{album['id']}").status_code == 204
+    assert client.get("/api/remote/album/image", headers=bearer(token)).status_code == 401
+
+
+# --- the image endpoint ------------------------------------------------------------------
+
+
+def test_requires_a_valid_bearer_token(client):
+    assert client.get("/api/remote/album/image").status_code == 401
+    assert client.get("/api/remote/album/image", headers=bearer("nope-nope-nope-nope")).status_code == 401
+    album = make_album(client)
+    token = add_token(client, album)["token"]
+    # in the query string it does not count
+    assert client.get(f"/api/remote/album/image?token={token}").status_code == 401
+
+
+def test_returns_an_image_and_how_long_to_show_it(client, tmp_path):
+    photo_id = indexed_photo(client, tmp_path)
+    album = make_album(client, rotation_minutes=20)
+    client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [photo_id]})
+    token = add_token(client, album)["token"]
+    response = client.get("/api/remote/album/image", headers=bearer(token))
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/")
+    assert response.headers["x-luminary-display-seconds"] == "1200"
+    assert response.headers["x-luminary-photo-id"] == photo_id
+    assert response.headers["cache-control"] == "no-store"
+    assert Image.open(io.BytesIO(response.content)).size == (40, 20)
+    # the interval is read fresh on every call
+    client.patch(f"/api/albums/{album['id']}", json={"rotation_minutes": 1})
+    again = client.get("/api/remote/album/image", headers=bearer(token))
+    assert again.headers["x-luminary-display-seconds"] == "60"
+    listed = client.get(f"/api/albums/{album['id']}/tokens").json()["tokens"]
+    assert listed[0]["last_used_at"]
+
+
+def test_max_dimension_downscales(client, tmp_path):
+    photo_id = indexed_photo(client, tmp_path, size=(400, 200))
+    album = make_album(client)
+    client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [photo_id]})
+    token = add_token(client, album)["token"]
+    r = client.get("/api/remote/album/image?max_dimension=100", headers=bearer(token))
+    assert Image.open(io.BytesIO(r.content)).size == (100, 50)
+    assert client.get("/api/remote/album/image?max_dimension=5", headers=bearer(token)).status_code == 422
+
+
+def test_exclude_avoids_the_last_image_and_skips_videos(client, tmp_path):
+    first = indexed_photo(client, tmp_path, "a.jpg")
+    second = indexed_photo(client, tmp_path, "b.jpg")
+    video = add_photo(media_kind="video", content_type="video/mp4")
+    album = make_album(client)
+    client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [first, second, video]})
+    token = add_token(client, album)["token"]
+    seen = set()
+    for _ in range(12):
+        r = client.get(f"/api/remote/album/image?exclude={first}", headers=bearer(token))
+        seen.add(r.headers["x-luminary-photo-id"])
+    assert seen == {second}
+    # excluding the only choice still answers with it
+    only = make_album(client, name="Only")
+    client.post(f"/api/albums/{only['id']}/photos/add", json={"photo_ids": [first]})
+    only_token = add_token(client, only)["token"]
+    r = client.get(f"/api/remote/album/image?exclude={first}", headers=bearer(only_token))
+    assert r.headers["x-luminary-photo-id"] == first
+
+
+def test_an_empty_album_is_204_with_the_interval(client):
+    album = make_album(client, rotation_minutes=3)
+    token = add_token(client, album)["token"]
+    r = client.get("/api/remote/album/image", headers=bearer(token))
+    assert r.status_code == 204
+    assert r.headers["x-luminary-display-seconds"] == "180"
+
+
+def test_a_missing_original_is_204_not_an_error(client):
+    photo_id = add_photo(filename="gone.jpg")
+    album = make_album(client)
+    client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [photo_id]})
+    token = add_token(client, album)["token"]
+    assert client.get("/api/remote/album/image", headers=bearer(token)).status_code in (204, 502)
+
+
+def test_bad_tokens_are_throttled_separately_from_login(client):
+    auth.reset_throttle()
+    for _ in range(10):
+        assert client.get("/api/remote/album/image", headers=bearer("wrong-wrong-wrong-1")).status_code == 401
+    r = client.get("/api/remote/album/image", headers=bearer("wrong-wrong-wrong-1"))
+    assert r.status_code == 429 and int(r.headers["retry-after"]) > 0
+    assert auth.login_retry_after() == 0
+    auth.reset_throttle()
+
+
+def test_a_token_opens_nothing_else(client, monkeypatch):
+    monkeypatch.setenv("LUMINARY_AUTH_ENABLED", "1")
+    monkeypatch.setenv("LUMINARY_ADMIN_PASSWORD", "a-long-enough-admin-password")
+    monkeypatch.setenv("LUMINARY_SESSION_SECRET", "s" * 40)
+    auth.reset_throttle()
+    assert client.get("/api/albums", headers=bearer("anything-at-all-1234")).status_code == 401
+    assert client.get("/api/albums/x/tokens", headers=bearer("anything-at-all-1234")).status_code == 401

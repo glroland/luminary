@@ -585,6 +585,23 @@ API: `GET`/`POST /api/albums`, `GET`/`PATCH`/`DELETE /api/albums/{id}`,
 `GET /api/albums/{id}/photos`, `GET /api/albums/{id}/manual-photos` (hand-added only),
 `POST /api/albums/{id}/photos/add` and `/remove`.
 
+**Remote displays.** For the phone/tablet slideshow apps, each album has a *slideshow
+interval* (minutes each image is shown, default 15; set on the **Albums** page by
+editors and admins) and, for admins, **remote-access tokens** (Albums page → expand an
+album → *Remote access* → *Add token*; a random token is filled in and can be edited).
+A display calls
+
+```
+GET /api/remote/album/image            Authorization: Bearer <token>
+    [?exclude=<photo id>] [&max_dimension=<pixels>]
+```
+
+and receives one random still image (videos and animated images are skipped) as raw image
+bytes, with `X-Luminary-Display-Seconds` (how long to show it before asking again) and
+`X-Luminary-Photo-Id` (pass it back as `exclude` to avoid a repeat). An album with no
+images answers `204` with the same interval header. `401` = bad token, `429` = too many
+bad tokens. Read-only: nothing is written to the photos backend.
+
 ### Trips
 
 The sidebar's **By Trip** section groups photos into trips: runs of photos

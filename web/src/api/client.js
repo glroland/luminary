@@ -594,3 +594,31 @@ export async function fetchAlbumManualPhotoIds(albumId) {
   const data = await request(`/albums/${albumId}/manual-photos`);
   return data.photo_ids;
 }
+
+// Remote-access tokens (admin only): what a phone/tablet display presents to
+// GET /api/remote/album/image to get random images from the album.
+export async function fetchAlbumTokens(albumId) {
+  const data = await request(`/albums/${albumId}/tokens`);
+  return data.tokens;
+}
+
+// `body` may hold `token` (omit for a random one) and `label`.
+export async function createAlbumToken(albumId, body = {}) {
+  return request(`/albums/${albumId}/tokens`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function updateAlbumToken(albumId, token, patch) {
+  return request(`/albums/${albumId}/tokens/${encodeURIComponent(token)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteAlbumToken(albumId, token) {
+  await request(`/albums/${albumId}/tokens/${encodeURIComponent(token)}`, { method: "DELETE" });
+}

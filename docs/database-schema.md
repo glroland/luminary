@@ -293,7 +293,21 @@ never touch the photos backend.
 | `date_to`          | `DATE` | yes      | Inclusive upper bound; `NULL` = no upper bound. Must not be before `date_from`. |
 | `tag_match`        | `TEXT` | no       | `any` (default) or `all`: how several `album_tags` combine. |
 | `individual_match` | `TEXT` | no       | `any` (default) or `all`: how several `album_individuals` combine. |
+| `rotation_minutes` | `INTEGER` | no    | How long a remote display shows each image from this album (default `15`, 1–1440). Returned as seconds in `X-Luminary-Display-Seconds` by `GET /api/remote/album/image`. |
 | `created_at`       | `TEXT` | no       | ISO timestamp. |
+
+### `album_tokens`
+
+Remote-access tokens: a phone/tablet display sends one as `Authorization: Bearer <token>` to
+`GET /api/remote/album/image` and gets a random still image from that album.
+
+| Column         | Type   | Nullable | Description |
+|----------------|--------|----------|--------------|
+| `token`        | `TEXT` | no       | Primary key, so unique across all albums. 16–128 characters of `A-Za-z0-9_-`; random (`secrets.token_urlsafe(24)`) unless the admin typed one. Stored as given, not hashed, so it can be shown and edited. |
+| `album_id`     | `TEXT` | no       | The one album it opens. Indexed. |
+| `label`        | `TEXT` | yes      | Free text ("kitchen tablet"), up to 100 characters. |
+| `created_at`   | `TEXT` | no       | ISO timestamp. |
+| `last_used_at` | `TEXT` | yes      | ISO timestamp of the last successful request; `NULL` = never used. |
 
 ### Membership
 
@@ -315,7 +329,7 @@ No foreign keys, same explicit-cleanup rationale as `photo_tags`:
 `storage.delete_photo`/`purge_all` and `sync._delete_missing` delete a removed
 photo's `album_photos` rows, `tags.delete_tag` its `album_tags` rows,
 `people.delete_individual` its `album_individuals` rows, and
-`albums.delete_album` all of an album's rows.
+`albums.delete_album` all of an album's rows (tokens included).
 
 ## `homes` / `trips` / `trip_photos` / `trip_exclusions`
 

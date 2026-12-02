@@ -142,6 +142,11 @@
             "title": "Photo Count",
             "type": "integer"
           },
+          "rotation_minutes": {
+            "default": 15,
+            "title": "Rotation Minutes",
+            "type": "integer"
+          },
           "tag_ids": {
             "default": [],
             "items": {
@@ -210,6 +215,62 @@
           "photo_ids"
         ],
         "title": "AlbumPhotosRequest",
+        "type": "object"
+      },
+      "AlbumToken": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "created_at"
+        ],
+        "title": "AlbumToken",
+        "type": "object"
+      },
+      "AlbumTokenList": {
+        "properties": {
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/AlbumToken"
+            },
+            "title": "Tokens",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tokens"
+        ],
+        "title": "AlbumTokenList",
         "type": "object"
       },
       "BackendStatus": {
@@ -393,6 +454,11 @@
             "title": "Name",
             "type": "string"
           },
+          "rotation_minutes": {
+            "default": 15,
+            "title": "Rotation Minutes",
+            "type": "integer"
+          },
           "tag_ids": {
             "default": [],
             "items": {
@@ -411,6 +477,34 @@
           "name"
         ],
         "title": "CreateAlbumRequest",
+        "type": "object"
+      },
+      "CreateAlbumTokenRequest": {
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          }
+        },
+        "title": "CreateAlbumTokenRequest",
         "type": "object"
       },
       "CreateIndividualRequest": {
@@ -2517,6 +2611,17 @@
             ],
             "title": "Name"
           },
+          "rotation_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rotation Minutes"
+          },
           "tag_ids": {
             "anyOf": [
               {
@@ -2544,6 +2649,34 @@
           }
         },
         "title": "UpdateAlbumRequest",
+        "type": "object"
+      },
+      "UpdateAlbumTokenRequest": {
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          }
+        },
+        "title": "UpdateAlbumTokenRequest",
         "type": "object"
       },
       "UpdateIndividualRequest": {
@@ -2990,6 +3123,189 @@
           }
         },
         "summary": "Remove Album Photos"
+      }
+    },
+    "/api/albums/{album_id}/tokens": {
+      "get": {
+        "operationId": "get_album_tokens_api_albums__album_id__tokens_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "album_id",
+            "required": true,
+            "schema": {
+              "title": "Album Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlbumTokenList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Album Tokens"
+      },
+      "post": {
+        "operationId": "create_album_token_api_albums__album_id__tokens_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "album_id",
+            "required": true,
+            "schema": {
+              "title": "Album Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAlbumTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlbumToken"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Album Token"
+      }
+    },
+    "/api/albums/{album_id}/tokens/{token}": {
+      "delete": {
+        "operationId": "delete_album_token_api_albums__album_id__tokens__token__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "album_id",
+            "required": true,
+            "schema": {
+              "title": "Album Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Album Token"
+      },
+      "patch": {
+        "operationId": "update_album_token_api_albums__album_id__tokens__token__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "album_id",
+            "required": true,
+            "schema": {
+              "title": "Album Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAlbumTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlbumToken"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Album Token"
       }
     },
     "/api/auth/login": {
@@ -4831,6 +5147,82 @@
           }
         },
         "summary": "Get Rejection Thumbnail"
+      }
+    },
+    "/api/remote/album/image": {
+      "get": {
+        "operationId": "get_remote_album_image_api_remote_album_image_get",
+        "parameters": [
+          {
+            "description": "Photo id to avoid (the one just shown)",
+            "in": "query",
+            "name": "exclude",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Photo id to avoid (the one just shown)",
+              "title": "Exclude"
+            }
+          },
+          {
+            "description": "Cap the longest side, in pixels",
+            "in": "query",
+            "name": "max_dimension",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 8192,
+                  "minimum": 64,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cap the longest side, in pixels",
+              "title": "Max Dimension"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "image/*": {}
+            },
+            "description": "One random image; see the X-Luminary-* headers"
+          },
+          "204": {
+            "description": "The album has no images right now; ask again after X-Luminary-Display-Seconds"
+          },
+          "401": {
+            "description": "Missing or unknown token"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many bad tokens; see Retry-After"
+          }
+        },
+        "summary": "Get Remote Album Image"
       }
     },
     "/api/sync": {

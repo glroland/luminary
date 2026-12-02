@@ -325,6 +325,33 @@ def render_rotated(data: bytes, rotation: int, *, exif_transpose: bool = False) 
         return buffer.getvalue(), "image/webp"
 
 
+def render_for_display(photo: dict, max_dimension: Optional[int] = None) -> Optional[tuple[bytes, str]]:
+    """A still photo as `(bytes, content_type)` ready for any client to
+    display: the user's rotation applied, HEIC/HEIF as JPEG, and, with
+    `max_dimension`, the longest side capped (re-encoded as JPEG, or WebP when
+    there's transparency). Whole image in memory. None if the original is
+    gone. Read-only against the photos backend."""
+    data = read_original_bytes(photo)
+    if data is None:
+        return None
+    content_type = photo["content_type"]
+    if photo.get("rotation"):
+        data, content_type = render_rotated(data, photo["rotation"], exif_transpose=True)
+    elif content_type in TRANSCODED_CONTENT_TYPES:
+        data, content_type = transcode_to_jpeg(data), "image/jpeg"
+    if max_dimension is None:
+        return data, content_type
+    with Image.open(io.BytesIO(data)) as raw:
+        image = ImageOps.exif_transpose(raw) or raw
+        image.thumbnail((max_dimension, max_dimension))
+        buffer = io.BytesIO()
+        if "A" in image.getbands() or "transparency" in image.info:
+            image.convert("RGBA").save(buffer, "WEBP", quality=88)
+            return buffer.getvalue(), "image/webp"
+        image.convert("RGB").save(buffer, "JPEG", quality=88)
+        return buffer.getvalue(), "image/jpeg"
+
+
 def set_rotation(photo_id: str, rotation: int) -> bool:
     """Store `rotation` (already normalized) for a photo. False if it doesn't
     exist. Postgres only -- the photos backend is never touched."""
@@ -792,6 +819,7 @@ def purge_all() -> None:
         conn.execute("DELETE FROM album_photos")
         conn.execute("DELETE FROM album_tags")
         conn.execute("DELETE FROM album_individuals")
+        conn.execute("DELETE FROM album_tokens")
         conn.execute("DELETE FROM albums")
         conn.execute("DELETE FROM trip_photos")
         conn.execute("DELETE FROM trip_exclusions")

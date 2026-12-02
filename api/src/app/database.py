@@ -269,6 +269,15 @@ def init_db() -> None:
             "CREATE TABLE IF NOT EXISTS album_individuals ("
             "album_id TEXT NOT NULL, individual_id TEXT NOT NULL, PRIMARY KEY (album_id, individual_id))"
         )
+        # Slideshow interval and remote-access tokens -- see albums.py and
+        # db/create_tables.sql.
+        conn.execute("ALTER TABLE albums ADD COLUMN IF NOT EXISTS rotation_minutes INTEGER NOT NULL DEFAULT 15")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS album_tokens ("
+            "token TEXT PRIMARY KEY, album_id TEXT NOT NULL, label TEXT, "
+            "created_at TEXT NOT NULL, last_used_at TEXT)"
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_album_tokens_album_id ON album_tokens (album_id)")
         # Trips -- see db/create_tables.sql's matching tables and
         # trips.py / trip_detection.py. No FK constraints.
         conn.execute(

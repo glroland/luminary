@@ -18,6 +18,17 @@ passwords) and the seam where OAuth/OIDC plugs in later. Code: `api/src/app/auth
 - Unchanged and independent: the photos backend is never written to
   (see CLAUDE.md "Hard invariant"). Authorization does not relax that for anyone.
 
+## Album tokens (remote displays)
+
+`GET /api/remote/album/image` is the one `public` route that is still guarded: the handler
+requires `Authorization: Bearer <album token>` (a query-string token is ignored, since URLs
+end up in logs). A token belongs to one album, never becomes a `Principal`, and opens nothing
+else, so a leaked token can only show random still images from that album. Unknown tokens get
+`401`; ten failures a minute get `429` (a throttle separate from login's, so guessing tokens
+can't lock the admin out). Tokens are stored in plaintext so an admin can view and edit them;
+revoke one by deleting it. Put the API behind TLS: a bearer token is only as private as the
+connection.
+
 ## Roles
 
 | Role | Can |
@@ -85,7 +96,7 @@ One table in `auth.py`, `ROUTE_POLICY`, maps every `(method, path)` to a level:
 - `public`: `/health`, `/auth/*`
 - `user`: any principal, guest included
 - `editor`: editor or admin (face tagging: `POST`/`DELETE /faces/{id}/tag`, `GET /individuals/{id}/faces`, `GET /faces/{id}/thumbnail`; and album management: `POST /albums`, `PATCH`/`DELETE /albums/{id}`, `POST /albums/{id}/photos/add|remove`, `GET /albums/{id}/manual-photos`). Album reads are `user`. Albums are a view over existing data and never change tags, individuals or photos, which is why they are open to editors
-- `admin`: admin only
+- `admin`: admin only. This includes album remote-access tokens (`/albums/{id}/tokens`): they are credentials, so even editors can't see or mint them
 
 A single app-level dependency (`enforce_policy`) looks the matched route up in the
 table before the handler runs:

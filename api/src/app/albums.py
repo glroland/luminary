@@ -20,6 +20,8 @@ Postgres only: albums never touch the photos backend.
 """
 
 import logging
+import re
+import secrets
 import uuid
 from datetime import date, datetime, timezone
 from typing import Optional
@@ -29,6 +31,14 @@ from .database import get_connection
 logger = logging.getLogger(__name__)
 
 MATCH_MODES = ("any", "all")
+
+DEFAULT_ROTATION_MINUTES = 15
+MIN_ROTATION_MINUTES = 1
+MAX_ROTATION_MINUTES = 1440
+
+MIN_TOKEN_LENGTH = 16
+MAX_TOKEN_LENGTH = 128
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
 class AlbumInvalid(ValueError):
@@ -128,6 +138,7 @@ def _row_to_album(conn, row: dict) -> dict:
         "date_to": row["date_to"],
         "tag_match": row["tag_match"],
         "individual_match": row["individual_match"],
+        "rotation_minutes": row["rotation_minutes"],
         "tag_ids": tag_ids,
         "individual_ids": individual_ids,
         "manual_photo_count": manual,
@@ -177,7 +188,15 @@ def list_manual_photo_ids(album_id: str) -> Optional[list[str]]:
         return [row["photo_id"] for row in rows]
 
 
-def _validate(date_from, date_to, tag_match, individual_match) -> None:
+def _validate(date_from, date_to, tag_match, individual_match, rotation_minutes=DEFAULT_ROTATION_MINUTES) -> None:
+    if (
+        isinstance(rotation_minutes, bool)
+        or not isinstance(rotation_minutes, int)
+        or not MIN_ROTATION_MINUTES <= rotation_minutes <= MAX_ROTATION_MINUTES
+    ):
+        raise AlbumInvalid(
+            f"rotation_minutes must be a whole number from {MIN_ROTATION_MINUTES} to {MAX_ROTATION_MINUTES}"
+        )
     if date_from and date_to and date_to < date_from:
         raise AlbumInvalid("date_to must not be before date_from")
     if tag_match not in MATCH_MODES or individual_match not in MATCH_MODES:
@@ -198,15 +217,16 @@ def create_album(
     individual_match: str = "any",
     tag_ids: Optional[list[str]] = None,
     individual_ids: Optional[list[str]] = None,
+    rotation_minutes: int = DEFAULT_ROTATION_MINUTES,
 ) -> dict:
     """Raises psycopg.errors.UniqueViolation for a duplicate name (router -> 409)."""
-    _validate(date_from, date_to, tag_match, individual_match)
+    _validate(date_from, date_to, tag_match, individual_match, rotation_minutes)
     album_id = str(uuid.uuid4())
     with get_connection() as conn:
         conn.execute(
-            "INSERT INTO albums (id, name, date_from, date_to, tag_match, individual_match, created_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
-            (album_id, name, date_from, date_to, tag_match, individual_match,
+            "INSERT INTO albums (id, name, date_from, date_to, tag_match, individual_match, "
+            "rotation_minutes, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (album_id, name, date_from, date_to, tag_match, individual_match, rotation_minutes,
              datetime.now(timezone.utc).isoformat()),
         )
         _replace_links(conn, "album_tags", "tag_id", album_id, tag_ids or [])
@@ -223,13 +243,14 @@ def update_album(album_id: str, **fields) -> Optional[dict]:
         if not row:
             return None
         merged = {k: fields.get(k, row[k]) for k in
-                  ("name", "date_from", "date_to", "tag_match", "individual_match")}
-        _validate(merged["date_from"], merged["date_to"], merged["tag_match"], merged["individual_match"])
+                  ("name", "date_from", "date_to", "tag_match", "individual_match", "rotation_minutes")}
+        _validate(merged["date_from"], merged["date_to"], merged["tag_match"], merged["individual_match"],
+                  merged["rotation_minutes"])
         conn.execute(
             "UPDATE albums SET name = %s, date_from = %s, date_to = %s, tag_match = %s, "
-            "individual_match = %s WHERE id = %s",
+            "individual_match = %s, rotation_minutes = %s WHERE id = %s",
             (merged["name"], merged["date_from"], merged["date_to"], merged["tag_match"],
-             merged["individual_match"], album_id),
+             merged["individual_match"], merged["rotation_minutes"], album_id),
         )
         if "tag_ids" in fields:
             _replace_links(conn, "album_tags", "tag_id", album_id, fields["tag_ids"] or [])
@@ -242,7 +263,7 @@ def update_album(album_id: str, **fields) -> Optional[dict]:
 
 def delete_album(album_id: str) -> bool:
     with get_connection() as conn:
-        for table in ("album_photos", "album_tags", "album_individuals"):
+        for table in ("album_photos", "album_tags", "album_individuals", "album_tokens"):
             conn.execute(f"DELETE FROM {table} WHERE album_id = %s", (album_id,))
         cursor = conn.execute("DELETE FROM albums WHERE id = %s", (album_id,))
         conn.commit()
@@ -275,3 +296,139 @@ def remove_photos(album_id: str, photo_ids: list[str]) -> Optional[dict]:
         )
         conn.commit()
     return get_album(album_id)
+
+
+# --- remote-access tokens ------------------------------------------------------
+#
+# A token lets a remote display (the phone/tablet apps) fetch random images
+# from one album via GET /api/remote/album/image, and nothing else: it never
+# becomes an auth.Principal. Stored as given (not hashed) so an admin can see
+# and edit it; it is only ever compared by equality on the primary key.
+
+
+class TokenInvalid(ValueError):
+    """Bad token text (mapped to 422 by the router)."""
+
+
+class TokenExists(Exception):
+    """That token string is already in use, on any album (mapped to 409)."""
+
+
+def generate_token() -> str:
+    return secrets.token_urlsafe(24)
+
+
+def _check_token(token: str) -> str:
+    token = (token or "").strip()
+    if not MIN_TOKEN_LENGTH <= len(token) <= MAX_TOKEN_LENGTH or not _TOKEN_RE.match(token):
+        raise TokenInvalid(
+            f"A token must be {MIN_TOKEN_LENGTH}-{MAX_TOKEN_LENGTH} characters: letters, digits, '-' and '_'"
+        )
+    return token
+
+
+def _clean_label(label: Optional[str]) -> Optional[str]:
+    label = (label or "").strip()
+    return label[:100] or None
+
+
+def list_tokens(album_id: str) -> Optional[list[dict]]:
+    """The album's tokens, oldest first. None if no such album."""
+    with get_connection() as conn:
+        if not conn.execute("SELECT 1 FROM albums WHERE id = %s", (album_id,)).fetchone():
+            return None
+        rows = conn.execute(
+            "SELECT token, label, created_at, last_used_at FROM album_tokens "
+            "WHERE album_id = %s ORDER BY created_at, token",
+            (album_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def create_token(album_id: str, token: Optional[str] = None, label: Optional[str] = None) -> Optional[dict]:
+    """Add a token (random unless one is given). None if no such album."""
+    token = _check_token(token) if token else generate_token()
+    with get_connection() as conn:
+        if not conn.execute("SELECT 1 FROM albums WHERE id = %s", (album_id,)).fetchone():
+            return None
+        cursor = conn.execute(
+            "INSERT INTO album_tokens (token, album_id, label, created_at) VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (token) DO NOTHING",
+            (token, album_id, _clean_label(label), datetime.now(timezone.utc).isoformat()),
+        )
+        if cursor.rowcount == 0:
+            raise TokenExists(token)
+        conn.commit()
+        row = conn.execute(
+            "SELECT token, label, created_at, last_used_at FROM album_tokens WHERE token = %s", (token,)
+        ).fetchone()
+        return dict(row)
+
+
+def update_token(album_id: str, current: str, **fields) -> Optional[dict]:
+    """Partial update of the token `current` (new `token` text and/or `label`). None if
+    the album has no such token."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM album_tokens WHERE token = %s AND album_id = %s", (current, album_id)
+        ).fetchone()
+        if not row:
+            return None
+        new_token = _check_token(fields["token"]) if fields.get("token") is not None else current
+        label = _clean_label(fields["label"]) if "label" in fields else row["label"]
+        if new_token != current:
+            clash = conn.execute("SELECT 1 FROM album_tokens WHERE token = %s", (new_token,)).fetchone()
+            if clash:
+                raise TokenExists(new_token)
+        conn.execute(
+            "UPDATE album_tokens SET token = %s, label = %s WHERE token = %s",
+            (new_token, label, current),
+        )
+        conn.commit()
+        updated = conn.execute(
+            "SELECT token, label, created_at, last_used_at FROM album_tokens WHERE token = %s", (new_token,)
+        ).fetchone()
+        return dict(updated)
+
+
+def delete_token(album_id: str, token: str) -> bool:
+    with get_connection() as conn:
+        cursor = conn.execute(
+            "DELETE FROM album_tokens WHERE token = %s AND album_id = %s", (token, album_id)
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+
+def album_for_token(token: str) -> Optional[dict]:
+    """The album a token opens (and note the use), or None for an unknown
+    token."""
+    if not token or len(token) > MAX_TOKEN_LENGTH:
+        return None
+    with get_connection() as conn:
+        row = conn.execute(
+            "UPDATE album_tokens SET last_used_at = %s WHERE token = %s RETURNING album_id",
+            (datetime.now(timezone.utc).isoformat(), token),
+        ).fetchone()
+        if not row:
+            return None
+        album = conn.execute("SELECT * FROM albums WHERE id = %s", (row["album_id"],)).fetchone()
+        conn.commit()
+        return dict(album) if album else None
+
+
+def random_image_id(album: dict, exclude: Optional[str] = None) -> Optional[str]:
+    """A random still-image photo from the album (videos and animated images
+    are skipped), avoiding `exclude` unless it is the only choice."""
+    with get_connection() as conn:
+        tag_ids, individual_ids = _id_sets(conn, album["id"])
+        ids = member_ids(conn, album, tag_ids, individual_ids)
+        if not ids:
+            return None
+        rows = conn.execute(
+            "SELECT id FROM photos WHERE id = ANY(%s) AND media_kind = 'image'", (ids,)
+        ).fetchall()
+    choices = [r["id"] for r in rows]
+    if exclude and len(choices) > 1:
+        choices = [c for c in choices if c != exclude]
+    return secrets.choice(choices) if choices else None

@@ -1,5 +1,13 @@
-import { useState } from "react";
-import { fetchAlbumManualPhotoIds, thumbnailUrl } from "../api/client.js";
+import { useEffect, useState } from "react";
+import {
+  createAlbumToken,
+  deleteAlbumToken,
+  fetchAlbumManualPhotoIds,
+  fetchAlbumTokens,
+  thumbnailUrl,
+  updateAlbumToken,
+} from "../api/client.js";
+import { useAuth } from "../auth.jsx";
 
 // Album management for editors and admins. Each album expands to the photos
 // that were added to it *by hand*, each with a "×" that removes it from the
@@ -8,14 +16,37 @@ import { fetchAlbumManualPhotoIds, thumbnailUrl } from "../api/client.js";
 // album's header ("Open album" -> "Edit album"). Albums are created from
 // the gallery's right-click menu ("Add to album…" -> a new name).
 //
-// `onRemovePhotos(albumId, photoIds)` returns a promise; a rejection's
-// message is shown at the top. `onOpenAlbum(albumId)` shows it in the gallery.
-export default function AlbumsPage({ albums, photos, onBack, onOpenPhoto, onOpenAlbum, onRemovePhotos }) {
+// Each expanded album also sets how long a remote display shows each image
+// ("slideshow interval", in minutes) and, for admins, lists the access tokens
+// that let a phone/tablet app fetch random images from it.
+//
+// `onRemovePhotos(albumId, photoIds)` and `onUpdateAlbum(albumId, patch)`
+// return promises; a rejection's message is shown at the top.
+// `onOpenAlbum(albumId)` shows the album in the gallery.
+export default function AlbumsPage({
+  albums,
+  photos,
+  onBack,
+  onOpenPhoto,
+  onOpenAlbum,
+  onRemovePhotos,
+  onUpdateAlbum,
+}) {
+  const { isAdmin } = useAuth();
   const [expandedIds, setExpandedIds] = useState(() => new Set());
   // album id -> hand-added photo ids. A key's absence means "not fetched yet",
   // distinct from an empty array.
   const [manualByAlbum, setManualByAlbum] = useState({});
   const [error, setError] = useState(null);
+
+  async function handleRotationChange(albumId, minutes) {
+    try {
+      await onUpdateAlbum(albumId, { rotation_minutes: minutes });
+      setError(null);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
 
   function toggleExpanded(albumId) {
     setExpandedIds((prev) => {
@@ -98,6 +129,11 @@ export default function AlbumsPage({ albums, photos, onBack, onOpenPhoto, onOpen
                 </div>
 
                 {expanded && (
+                  <RotationControl album={album} onChange={(minutes) => handleRotationChange(album.id, minutes)} />
+                )}
+                {expanded && isAdmin && <TokenSection album={album} onError={setError} />}
+
+                {expanded && (
                   <div className="management-individual-faces">
                     {ids === undefined ? (
                       <p>Loading…</p>
@@ -137,4 +173,211 @@ export default function AlbumsPage({ albums, photos, onBack, onOpenPhoto, onOpen
       )}
     </div>
   );
+}
+
+// "Show each image for [15] minutes". Saved on blur or Enter; an invalid
+// entry snaps back to the album's current value.
+function RotationControl({ album, onChange }) {
+  const [draft, setDraft] = useState(String(album.rotation_minutes ?? 15));
+  const [lastSaved, setLastSaved] = useState(album.rotation_minutes ?? 15);
+  if ((album.rotation_minutes ?? 15) !== lastSaved) {
+    setLastSaved(album.rotation_minutes ?? 15);
+    setDraft(String(album.rotation_minutes ?? 15));
+  }
+
+  function commit() {
+    const minutes = Number(draft);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+      setDraft(String(lastSaved));
+      return;
+    }
+    if (minutes !== lastSaved) onChange(minutes);
+  }
+
+  return (
+    <div className="management-individual-faces">
+      <label>
+        Show each image for{" "}
+        <input
+          type="number"
+          min="1"
+          max="1440"
+          step="1"
+          value={draft}
+          aria-label={`Minutes to show each image from ${album.name}`}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => event.key === "Enter" && commit()}
+          style={{ width: "5rem" }}
+        />{" "}
+        minutes
+      </label>{" "}
+      <span className="management-hint">Used by remote displays (the phone and tablet apps).</span>
+    </div>
+  );
+}
+
+// Remote access: tokens a display presents to fetch random images from this
+// album. "Add token" fills in a random token the admin may edit before saving.
+function TokenSection({ album, onError }) {
+  // undefined = not fetched yet.
+  const [tokens, setTokens] = useState(undefined);
+  const [adding, setAdding] = useState(null); // {token, label} while the add form is open
+  const [editing, setEditing] = useState(null); // {original, token, label}
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAlbumTokens(album.id)
+      .then((list) => !cancelled && setTokens(list))
+      .catch((err) => !cancelled && onError(err.message));
+    return () => {
+      cancelled = true;
+    };
+  }, [album.id, onError]);
+
+  async function run(action) {
+    try {
+      await action();
+      onError(null);
+    } catch (err) {
+      onError(err.message);
+    }
+  }
+
+  const startAdding = () => setAdding({ token: randomToken(), label: "" });
+
+  const saveAdd = () =>
+    run(async () => {
+      const created = await createAlbumToken(album.id, { token: adding.token.trim(), label: adding.label });
+      setTokens((prev) => [...(prev ?? []), created]);
+      setAdding(null);
+    });
+
+  const saveEdit = () =>
+    run(async () => {
+      const updated = await updateAlbumToken(album.id, editing.original, {
+        token: editing.token.trim(),
+        label: editing.label,
+      });
+      setTokens((prev) => prev.map((t) => (t.token === editing.original ? updated : t)));
+      setEditing(null);
+    });
+
+  const remove = (token) =>
+    run(async () => {
+      await deleteAlbumToken(album.id, token);
+      setTokens((prev) => prev.filter((t) => t.token !== token));
+    });
+
+  return (
+    <div className="management-individual-faces">
+      <h3>Remote access</h3>
+      <p className="management-hint">
+        A display presents a token as <code>Authorization: Bearer &lt;token&gt;</code> to{" "}
+        <code>GET /api/remote/album/image</code> to get a random image from this album. A token opens nothing
+        else. Tokens are 16–128 letters, digits, - or _.
+      </p>
+      {tokens === undefined ? (
+        <p>Loading…</p>
+      ) : tokens.length === 0 && !adding ? (
+        <p className="empty-state">No tokens yet.</p>
+      ) : (
+        <ul className="management-individuals">
+          {tokens.map((entry) =>
+            editing?.original === entry.token ? (
+              <li key={entry.token} className="management-individual">
+                <TokenFields
+                  value={editing}
+                  onChange={setEditing}
+                  onSave={saveEdit}
+                  onCancel={() => setEditing(null)}
+                  saveLabel="Save"
+                />
+              </li>
+            ) : (
+              <li key={entry.token} className="management-individual">
+                <div className="management-individual-header">
+                  <span className="management-individual-name">
+                    <code>{entry.token}</code>
+                    {entry.label ? ` — ${entry.label}` : ""}{" "}
+                    <span className="management-hint">
+                      {entry.last_used_at ? `last used ${new Date(entry.last_used_at).toLocaleString()}` : "never used"}
+                    </span>
+                  </span>
+                  <span className="management-individual-actions">
+                    <button
+                      type="button"
+                      onClick={() => navigator.clipboard?.writeText(entry.token)}
+                      aria-label={`Copy token ${entry.token}`}
+                    >
+                      Copy
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditing({ original: entry.token, token: entry.token, label: entry.label ?? "" })}
+                      aria-label={`Edit token ${entry.token}`}
+                    >
+                      Edit
+                    </button>
+                    <button type="button" onClick={() => remove(entry.token)} aria-label={`Delete token ${entry.token}`}>
+                      Delete
+                    </button>
+                  </span>
+                </div>
+              </li>
+            ),
+          )}
+        </ul>
+      )}
+      {adding ? (
+        <TokenFields
+          value={adding}
+          onChange={setAdding}
+          onSave={saveAdd}
+          onCancel={() => setAdding(null)}
+          saveLabel="Create token"
+        />
+      ) : (
+        <button type="button" onClick={startAdding}>
+          Add token
+        </button>
+      )}
+    </div>
+  );
+}
+
+function TokenFields({ value, onChange, onSave, onCancel, saveLabel }) {
+  return (
+    <div>
+      <input
+        type="text"
+        value={value.token}
+        aria-label="Token"
+        onChange={(event) => onChange({ ...value, token: event.target.value })}
+        style={{ width: "22rem", maxWidth: "100%" }}
+      />{" "}
+      <input
+        type="text"
+        value={value.label}
+        placeholder="Label (e.g. kitchen tablet)"
+        aria-label="Token label"
+        maxLength={100}
+        onChange={(event) => onChange({ ...value, label: event.target.value })}
+      />{" "}
+      <button type="button" onClick={onSave}>
+        {saveLabel}
+      </button>{" "}
+      <button type="button" onClick={onCancel}>
+        Cancel
+      </button>
+    </div>
+  );
+}
+
+// 32 URL-safe characters from the browser's CSPRNG (the server would make one
+// too, but showing it first lets the admin edit it before it is saved).
+function randomToken() {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes, (b) => alphabet[b % 64]).join("");
 }

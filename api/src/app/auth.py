@@ -173,33 +173,62 @@ def authenticate(credentials: dict) -> Optional[Principal]:
 
 _THROTTLE_WINDOW_SECONDS = 60.0
 _THROTTLE_MAX_FAILURES = 10
-_failures: deque = deque()
-_failures_lock = threading.Lock()
 
 
-def _prune(now: float) -> None:
-    while _failures and now - _failures[0] > _THROTTLE_WINDOW_SECONDS:
-        _failures.popleft()
+class _Throttle:
+    """Counts recent failures; blocks further attempts once there are too many."""
+
+    def __init__(self) -> None:
+        self.failures: deque = deque()
+        self.lock = threading.Lock()
+
+    def _prune(self, now: float) -> None:
+        while self.failures and now - self.failures[0] > _THROTTLE_WINDOW_SECONDS:
+            self.failures.popleft()
+
+    def retry_after(self) -> int:
+        """Seconds to wait before another attempt, 0 if allowed."""
+        now = time.monotonic()
+        with self.lock:
+            self._prune(now)
+            if len(self.failures) < _THROTTLE_MAX_FAILURES:
+                return 0
+            return max(1, int(_THROTTLE_WINDOW_SECONDS - (now - self.failures[0])) + 1)
+
+    def record(self) -> None:
+        with self.lock:
+            self.failures.append(time.monotonic())
+
+    def reset(self) -> None:
+        with self.lock:
+            self.failures.clear()
+
+
+_login_throttle = _Throttle()
+# Separate from the login one, so someone guessing album tokens can't lock
+# the admin out of signing in (or the reverse).
+_token_throttle = _Throttle()
 
 
 def login_retry_after() -> int:
-    """Seconds to wait before another login attempt, 0 if allowed."""
-    now = time.monotonic()
-    with _failures_lock:
-        _prune(now)
-        if len(_failures) < _THROTTLE_MAX_FAILURES:
-            return 0
-        return max(1, int(_THROTTLE_WINDOW_SECONDS - (now - _failures[0])) + 1)
+    return _login_throttle.retry_after()
 
 
 def record_login_failure() -> None:
-    with _failures_lock:
-        _failures.append(time.monotonic())
+    _login_throttle.record()
+
+
+def token_retry_after() -> int:
+    return _token_throttle.retry_after()
+
+
+def record_token_failure() -> None:
+    _token_throttle.record()
 
 
 def reset_throttle() -> None:
-    with _failures_lock:
-        _failures.clear()
+    _login_throttle.reset()
+    _token_throttle.reset()
 
 
 # --- sessions ------------------------------------------------------------------
@@ -324,6 +353,9 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/api/auth/session"): PUBLIC,
     ("POST", "/api/auth/login"): PUBLIC,
     ("POST", "/api/auth/logout"): PUBLIC,
+    # Public as far as sessions go: the handler checks the album token itself
+    # (routers/remote.py). A token is never a Principal.
+    ("GET", "/api/remote/album/image"): PUBLIC,
     # guest-readable
     ("GET", "/api/about"): USER,
     ("GET", "/api/backend/status"): USER,
@@ -378,6 +410,11 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/api/homes/{home_id}/confirm"): ADMIN_ONLY,
     ("DELETE", "/api/homes/{home_id}"): ADMIN_ONLY,
     ("GET", "/api/albums/{album_id}/manual-photos"): EDITOR_UP,
+    # remote-access tokens are credentials: admin only
+    ("GET", "/api/albums/{album_id}/tokens"): ADMIN_ONLY,
+    ("POST", "/api/albums/{album_id}/tokens"): ADMIN_ONLY,
+    ("PATCH", "/api/albums/{album_id}/tokens/{token}"): ADMIN_ONLY,
+    ("DELETE", "/api/albums/{album_id}/tokens/{token}"): ADMIN_ONLY,
     ("POST", "/api/albums"): EDITOR_UP,
     ("PATCH", "/api/albums/{album_id}"): EDITOR_UP,
     ("DELETE", "/api/albums/{album_id}"): EDITOR_UP,
