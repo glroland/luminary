@@ -61,6 +61,8 @@ class SettingsRepository(
             p[TRANSITION] = s.transitionStyle.name
             p[TRANSITION_MS] = clampTransitionMs(s.transitionMillis)
             p[KEN_BURNS] = s.kenBurns
+            // Drop keys left behind by removed/renamed settings.
+            p.asMap().keys.filter { it !in KNOWN_KEYS }.forEach { p.remove(it) }
         }
     }
 
@@ -73,5 +75,9 @@ class SettingsRepository(
         val TRANSITION = stringPreferencesKey("transition_style")
         val TRANSITION_MS = intPreferencesKey("transition_ms")
         val KEN_BURNS = booleanPreferencesKey("ken_burns")
+
+        /** Every key this class reads or writes. Add new keys here, or save() will delete them. */
+        val KNOWN_KEYS: Set<Preferences.Key<*>> =
+            setOf(URL, TOKEN, MAX_DIMENSION, INTERVAL, KEEP_ON, TRANSITION, TRANSITION_MS, KEN_BURNS)
     }
 }
