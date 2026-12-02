@@ -504,6 +504,8 @@ class Album(BaseModel):
     rotation_minutes: int = 15
     # How a remote display changes slides: one of albums.TRANSITIONS.
     transition: str = "fade"
+    # The album the gallery opens on when the page first loads (at most one).
+    is_default: bool = False
     tag_ids: list[str] = []
     individual_ids: list[str] = []
     # Photos added by hand, and the album's current total (computed now).
@@ -542,6 +544,8 @@ class UpdateAlbumRequest(BaseModel):
     individual_match: Optional[str] = None
     rotation_minutes: Optional[int] = None
     transition: Optional[str] = None
+    # True makes this the default album (clearing any other); false clears it.
+    is_default: Optional[bool] = None
     tag_ids: Optional[list[str]] = None
     individual_ids: Optional[list[str]] = None
 

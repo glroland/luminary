@@ -14,15 +14,16 @@ import { displayUrl } from "./DisplayPage.jsx";
 // that were added to it *by hand*, each with a "×" that removes it from the
 // album (never from the library). Photos that are in an album because of its
 // tags, individuals or dates aren't listed: change those rules in the
-// album's header ("Open album" -> "Edit album"). Albums are created from
-// the gallery's right-click menu ("Add to album…" -> a new name).
+// album's header ("Open album" -> "Edit album"). Albums are created here
+// (empty, by name) or from the gallery's right-click menu ("Add to album…"
+// -> a new name).
 //
 // Each expanded album also sets how long a remote display shows each image
 // ("slideshow interval", in minutes) and, for admins, lists the access tokens
 // that let a phone/tablet app fetch random images from it.
 //
-// `onRemovePhotos(albumId, photoIds)` and `onUpdateAlbum(albumId, patch)`
-// return promises; a rejection's message is shown at the top.
+// `onCreateAlbum(name)`, `onRemovePhotos(albumId, photoIds)` and
+// `onUpdateAlbum(albumId, patch)` return promises; a rejection's message is shown at the top.
 // `onOpenAlbum(albumId)` shows the album in the gallery.
 export default function AlbumsPage({
   albums,
@@ -30,6 +31,7 @@ export default function AlbumsPage({
   onBack,
   onOpenPhoto,
   onOpenAlbum,
+  onCreateAlbum,
   onRemovePhotos,
   onUpdateAlbum,
 }) {
@@ -39,10 +41,37 @@ export default function AlbumsPage({
   // distinct from an empty array.
   const [manualByAlbum, setManualByAlbum] = useState({});
   const [error, setError] = useState(null);
+  const [newName, setNewName] = useState("");
+  const [creating, setCreating] = useState(false);
+
+  async function handleCreate(event) {
+    event.preventDefault();
+    const name = newName.trim();
+    if (!name) return;
+    setCreating(true);
+    try {
+      await onCreateAlbum(name);
+      setNewName("");
+      setError(null);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCreating(false);
+    }
+  }
 
   async function handleRotationChange(albumId, minutes) {
     try {
       await onUpdateAlbum(albumId, { rotation_minutes: minutes });
+      setError(null);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleDefaultChange(albumId, isDefault) {
+    try {
+      await onUpdateAlbum(albumId, { is_default: isDefault });
       setError(null);
     } catch (err) {
       setError(err.message);
@@ -92,12 +121,19 @@ export default function AlbumsPage({
       </button>
 
       <h2>Albums</h2>
-      <p className="management-hint">
-        Remove photos that were added to an album by hand. Photos that are in an album because of its tags,
-        individuals or dates aren&apos;t listed here; change those under <em>Open album</em> &rarr;{" "}
-        <em>Edit album</em>. To create an album or add photos, right-click photos in the gallery and choose{" "}
-        <em>Add to album…</em>.
-      </p>
+
+      <form className="management-add-person" onSubmit={handleCreate}>
+        <input
+          type="text"
+          value={newName}
+          onChange={(event) => setNewName(event.target.value)}
+          placeholder="New album name…"
+          aria-label="New album name"
+        />
+        <button type="submit" disabled={!newName.trim() || creating}>
+          Create album
+        </button>
+      </form>
 
       {error && (
         <p role="alert" className="error">
@@ -106,86 +142,104 @@ export default function AlbumsPage({
       )}
 
       {albums.length === 0 ? (
-        <p className="empty-state">No albums created yet.</p>
+        <p className="empty-state">
+          No albums yet. Create one above, or right-click photos in the gallery and choose <em>Add to album…</em>.
+        </p>
       ) : (
-        <ul className="management-individuals">
-          {albums.map((album) => {
-            const expanded = expandedIds.has(album.id);
-            const ids = manualByAlbum[album.id];
-            return (
-              <li key={album.id} className="management-individual">
-                <div className="management-individual-header">
-                  <button
-                    type="button"
-                    className="management-individual-chevron"
-                    onClick={() => toggleExpanded(album.id)}
-                    aria-label={expanded ? `Collapse ${album.name}` : `Expand ${album.name}`}
-                    aria-expanded={expanded}
-                  >
-                    {expanded ? "▾" : "▸"}
-                  </button>
-                  <span className="management-individual-name">
-                    {album.name}{" "}
-                    <span className="management-hint">
-                      {album.photo_count.toLocaleString()} {album.photo_count === 1 ? "photo" : "photos"},{" "}
-                      {album.manual_photo_count.toLocaleString()} added by hand
-                    </span>
-                  </span>
-                  <span className="management-individual-actions">
-                    <button type="button" onClick={() => onOpenAlbum(album.id)}>
-                      Open album
+        <>
+          <p className="management-hint">
+            The default album, if you set one, is what the gallery shows when the page first loads. Expand an
+            album to set its slideshow options or remove photos you added by hand. To add photos, right-click them
+            in the gallery and choose <em>Add to album…</em>; to include photos by tag, person or date, use{" "}
+            <em>Open album</em> &rarr; <em>Edit album</em>.
+          </p>
+          <ul className="management-individuals">
+            {albums.map((album) => {
+              const expanded = expandedIds.has(album.id);
+              const ids = manualByAlbum[album.id];
+              return (
+                <li key={album.id} className="management-individual">
+                  <div className="management-individual-header">
+                    <button
+                      type="button"
+                      className="management-individual-chevron"
+                      onClick={() => toggleExpanded(album.id)}
+                      aria-label={expanded ? `Collapse ${album.name}` : `Expand ${album.name}`}
+                      aria-expanded={expanded}
+                    >
+                      {expanded ? "▾" : "▸"}
                     </button>
-                  </span>
-                </div>
-
-                {expanded && (
-                  <>
-                    <RotationControl album={album} onChange={(minutes) => handleRotationChange(album.id, minutes)} />
-                    <TransitionControl
-                      album={album}
-                      onChange={(transition) => handleTransitionChange(album.id, transition)}
-                    />
-                  </>
-                )}
-                {expanded && isAdmin && <TokenSection album={album} onError={setError} />}
-
-                {expanded && (
-                  <div className="management-individual-faces">
-                    {ids === undefined ? (
-                      <p>Loading…</p>
-                    ) : ids.length === 0 ? (
-                      <p className="empty-state">No photos added by hand.</p>
-                    ) : (
-                      ids.map((photoId) => {
-                        const photo = photoById.get(photoId);
-                        return (
-                          <div key={photoId} className="management-face">
-                            <button
-                              type="button"
-                              className="management-face-image"
-                              onClick={() => photo && onOpenPhoto(photo)}
-                              title={photo?.filename ?? photoId}
-                            >
-                              <img src={thumbnailUrl(photoId, photo?.rotation)} alt={photo?.filename ?? ""} />
-                            </button>
-                            <button
-                              type="button"
-                              className="management-face-remove"
-                              onClick={() => handleRemove(album.id, photoId)}
-                              aria-label={`Remove ${photo?.filename ?? "this photo"} from ${album.name}`}
-                            >
-                              ×
-                            </button>
-                          </div>
-                        );
-                      })
-                    )}
+                    <span className="management-individual-name">
+                      {album.name}{" "}
+                      {album.is_default && <span className="management-album-default-badge">default</span>}{" "}
+                      <span className="management-hint">
+                        {album.photo_count.toLocaleString()} {album.photo_count === 1 ? "photo" : "photos"},{" "}
+                        {album.manual_photo_count.toLocaleString()} added by hand
+                      </span>
+                    </span>
+                    <span className="management-individual-actions">
+                      <button type="button" onClick={() => onOpenAlbum(album.id)}>
+                        Open album
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDefaultChange(album.id, !album.is_default)}
+                        aria-label={album.is_default ? `Remove ${album.name} as default` : `Set ${album.name} as default`}
+                      >
+                        {album.is_default ? "Remove default" : "Set as default"}
+                      </button>
+                    </span>
                   </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+
+                  {expanded && (
+                    <>
+                      <RotationControl album={album} onChange={(minutes) => handleRotationChange(album.id, minutes)} />
+                      <TransitionControl
+                        album={album}
+                        onChange={(transition) => handleTransitionChange(album.id, transition)}
+                      />
+                    </>
+                  )}
+                  {expanded && isAdmin && <TokenSection album={album} onError={setError} />}
+
+                  {expanded && (
+                    <div className="management-individual-faces">
+                      {ids === undefined ? (
+                        <p>Loading…</p>
+                      ) : ids.length === 0 ? (
+                        <p className="empty-state">No photos added by hand.</p>
+                      ) : (
+                        ids.map((photoId) => {
+                          const photo = photoById.get(photoId);
+                          return (
+                            <div key={photoId} className="management-face">
+                              <button
+                                type="button"
+                                className="management-face-image"
+                                onClick={() => photo && onOpenPhoto(photo)}
+                                title={photo?.filename ?? photoId}
+                              >
+                                <img src={thumbnailUrl(photoId, photo?.rotation)} alt={photo?.filename ?? ""} />
+                              </button>
+                              <button
+                                type="button"
+                                className="management-face-remove"
+                                onClick={() => handleRemove(album.id, photoId)}
+                                aria-label={`Remove ${photo?.filename ?? "this photo"} from ${album.name}`}
+                              >
+                                ×
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
     </div>
   );
@@ -330,8 +384,8 @@ function TokenSection({ album, onError }) {
         A display presents a token as <code>Authorization: Bearer &lt;token&gt;</code> to{" "}
         <code>GET /api/remote/album/image</code> to get a random image from this album. A token opens nothing
         else. Tokens are 16–128 letters, digits, - or _. Every album has a default token, which can be
-        regenerated but not deleted. "Open display" shows the album full screen in a new tab; "Copy link"
-        gives you that page's address to share. <strong>Anyone with the link can view this album</strong> until
+        regenerated but not deleted. &ldquo;Open display&rdquo; shows the album full screen in a new tab;
+        &ldquo;Copy link&rdquo; gives you that page&apos;s address to share. <strong>Anyone with the link can view this album</strong> until
         you regenerate or delete its token.
       </p>
       {tokens === undefined ? (

@@ -162,6 +162,9 @@ auth is on and they're missing/weak.
   itself refuses a query param. The link is still a credential (anyone holding it sees the album
   until the token is regenerated/deleted). `AlbumsPage.jsx`'s token rows (admin-only) carry
   "Open display" (`target="_blank"`) and "Copy link" via `displayUrl()`.
+  **Default album**: `albums.is_default` (at most one, partial unique index; editor-writable via
+  PATCH, which moves the flag). `App.jsx`'s `loadAlbums` selects it on the page's *first* album
+  load only (`defaultAlbumAppliedRef`), so later reloads never pull the gallery back to it.
 
 ## API architecture (`api/src/app/`)
 

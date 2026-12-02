@@ -205,6 +205,43 @@ describe("App", () => {
     await waitFor(() => expect(addAlbumPhotos).toHaveBeenCalledWith("a1", ["1"]));
   });
 
+  it("opens on the default album when the page first loads, and only then", async () => {
+    vi.spyOn(client, "fetchPhotos").mockResolvedValue([
+      { id: "1", filename: "beach.jpg", width: 100, height: 100, created_at: new Date().toISOString() },
+      { id: "2", filename: "party.jpg", width: 100, height: 100, created_at: new Date().toISOString() },
+    ]);
+    const album = {
+      id: "a1",
+      name: "Summer",
+      date_from: null,
+      date_to: null,
+      tag_match: "any",
+      individual_match: "any",
+      tag_ids: [],
+      individual_ids: [],
+      manual_photo_count: 1,
+      photo_count: 1,
+      is_default: true,
+    };
+    const fetchAlbums = vi.spyOn(client, "fetchAlbums").mockResolvedValue([album]);
+    vi.spyOn(client, "fetchAlbumPhotoIds").mockResolvedValue(["2"]);
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByAltText("party.jpg")).toBeInTheDocument());
+    expect(screen.queryByAltText("beach.jpg")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Summer" })).toBeInTheDocument();
+
+    // Leaving it, a later album reload doesn't pull the gallery back.
+    fireEvent.click(screen.getByRole("button", { name: /toggle sidebar/i }));
+    fireEvent.click(screen.getByText("All Images"));
+    await waitFor(() => expect(screen.getByAltText("beach.jpg")).toBeInTheDocument());
+    const loads = fetchAlbums.mock.calls.length;
+    fireEvent.click(screen.getByAltText("beach.jpg"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(fetchAlbums.mock.calls.length).toBeGreaterThan(loads));
+    expect(screen.getByAltText("beach.jpg")).toBeInTheDocument();
+  });
+
   it("shows skeleton tiles while the photo list is loading", async () => {
     let resolvePhotos;
     vi.spyOn(client, "fetchPhotos").mockReturnValue(new Promise((resolve) => (resolvePhotos = resolve)));

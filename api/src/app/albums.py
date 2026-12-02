@@ -16,6 +16,9 @@ the range. An album with nothing at all is empty. `created_at` is stored as
 the photo's wall-clock ISO string (see storage.py), so the day is its first
 ten characters -- no time zone is applied, same as trips.
 
+At most one album is the default (`is_default`): the web UI opens the
+gallery on it when the page first loads. Set/cleared through update_album.
+
 Postgres only: albums never touch the photos backend.
 """
 
@@ -143,6 +146,7 @@ def _row_to_album(conn, row: dict) -> dict:
         "individual_match": row["individual_match"],
         "rotation_minutes": row["rotation_minutes"],
         "transition": row["transition"],
+        "is_default": row["is_default"],
         "tag_ids": tag_ids,
         "individual_ids": individual_ids,
         "manual_photo_count": manual,
@@ -257,6 +261,11 @@ def update_album(album_id: str, **fields) -> Optional[dict]:
                   ("name", "date_from", "date_to", "tag_match", "individual_match", "rotation_minutes", "transition")}
         _validate(merged["date_from"], merged["date_to"], merged["tag_match"], merged["individual_match"],
                   merged["rotation_minutes"], merged["transition"])
+        if "is_default" in fields:
+            # At most one default album (partial unique index): setting it
+            # moves the flag here; false clears it.
+            conn.execute("UPDATE albums SET is_default = FALSE WHERE is_default AND id <> %s", (album_id,))
+            conn.execute("UPDATE albums SET is_default = %s WHERE id = %s", (bool(fields["is_default"]), album_id))
         conn.execute(
             "UPDATE albums SET name = %s, date_from = %s, date_to = %s, tag_match = %s, "
             "individual_match = %s, rotation_minutes = %s, transition = %s WHERE id = %s",

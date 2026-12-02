@@ -128,6 +128,11 @@
             "title": "Individual Match",
             "type": "string"
           },
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
           "manual_photo_count": {
             "default": 0,
             "title": "Manual Photo Count",
@@ -2614,6 +2619,17 @@
               }
             ],
             "title": "Individual Match"
+          },
+          "is_default": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Default"
           },
           "name": {
             "anyOf": [

@@ -217,6 +217,7 @@ export default function App() {
   const [selectedAlbum, setSelectedAlbum] = useState(null);
   const [albumPhotoIds, setAlbumPhotoIds] = useState(null);
   const [albumsVersion, setAlbumsVersion] = useState(0);
+  const defaultAlbumAppliedRef = useRef(false);
   // The sidebar's "By Trip" section: detected trips (trips.py), the
   // selected trip id (null = no trip filter), its photo ids in the trip's own
   // chronological order, and what its map draws. `selectedStop` is the map
@@ -320,6 +321,13 @@ export default function App() {
         setAlbums(list);
         // A selected album deleted since can't filter anything any more.
         setSelectedAlbum((prev) => (prev !== null && !list.some((album) => album.id === prev) ? null : prev));
+        // The default album (if any) opens the gallery -- once, on the page's
+        // first album load, and only if nothing was picked in the meantime.
+        if (!defaultAlbumAppliedRef.current) {
+          defaultAlbumAppliedRef.current = true;
+          const defaultAlbum = list.find((album) => album.is_default);
+          if (defaultAlbum) setSelectedAlbum((prev) => prev ?? defaultAlbum.id);
+        }
         setAlbumsVersion((prev) => prev + 1);
       })
       .catch((err) => setError(err.message));
@@ -475,6 +483,12 @@ export default function App() {
   async function handleCreateAlbumWith(name, photoIds) {
     const album = await createAlbum({ name });
     if (photoIds.length > 0) await addAlbumPhotos(album.id, photoIds);
+    loadAlbums();
+  }
+
+  // The Albums page's "Create album": an empty album, filled from the gallery.
+  async function handleCreateEmptyAlbum(name) {
+    await createAlbum({ name });
     loadAlbums();
   }
 
@@ -1053,6 +1067,7 @@ export default function App() {
             albums={albums}
             photos={photos}
             onBack={() => setView("gallery")}
+            onCreateAlbum={handleCreateEmptyAlbum}
             onRemovePhotos={handleRemoveFromAlbumById}
             onUpdateAlbum={handleUpdateAlbumById}
             onOpenPhoto={(photo) => handleSelectPhoto(photo)}

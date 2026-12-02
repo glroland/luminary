@@ -68,7 +68,7 @@ def update_album(album_id: str, body: UpdateAlbumRequest) -> dict:
     fields = {key: getattr(body, key) for key in body.model_fields_set}
     if "name" in fields:
         fields["name"] = _name(fields["name"] or "")
-    for key in ("tag_match", "individual_match", "rotation_minutes", "transition"):
+    for key in ("tag_match", "individual_match", "rotation_minutes", "transition", "is_default"):
         if key in fields and fields[key] is None:
             del fields[key]
     try:

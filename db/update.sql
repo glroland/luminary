@@ -177,3 +177,7 @@ CREATE INDEX IF NOT EXISTS idx_album_tokens_album_id ON album_tokens (album_id);
 -- display link, and never deletable -- only regenerated. One per album.
 ALTER TABLE album_tokens ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_album_tokens_one_default ON album_tokens (album_id) WHERE is_default;
+-- The album the web UI opens the gallery on when the page first loads.
+-- At most one (albums.update_album moves the flag).
+ALTER TABLE albums ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_one_default ON albums ((TRUE)) WHERE is_default;

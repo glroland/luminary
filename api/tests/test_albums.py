@@ -202,6 +202,29 @@ def test_transition_defaults_to_fade_and_validates(client):
     assert client.post("/api/albums", json={"name": "Bad", "transition": "spin"}).status_code == 422
 
 
+def test_at_most_one_default_album(client):
+    first = make_album(client, name="First")
+    second = make_album(client, name="Second")
+    assert first["is_default"] is False
+
+    def defaults():
+        return [a["name"] for a in client.get("/api/albums").json()["albums"] if a["is_default"]]
+
+    assert client.patch(f"/api/albums/{first['id']}", json={"is_default": True}).json()["is_default"] is True
+    assert defaults() == ["First"]
+    # Choosing another moves the flag; an unrelated patch leaves it alone.
+    client.patch(f"/api/albums/{second['id']}", json={"is_default": True})
+    assert defaults() == ["Second"]
+    client.patch(f"/api/albums/{second['id']}", json={"name": "Renamed"})
+    assert defaults() == ["Renamed"]
+    client.patch(f"/api/albums/{second['id']}", json={"is_default": False})
+    assert defaults() == []
+    # Deleting the default leaves no default behind.
+    client.patch(f"/api/albums/{first['id']}", json={"is_default": True})
+    client.delete(f"/api/albums/{first['id']}")
+    assert defaults() == []
+
+
 def test_rotation_minutes_defaults_to_15_and_validates(client):
     album = make_album(client)
     assert album["rotation_minutes"] == 15

@@ -294,6 +294,7 @@ never touch the photos backend.
 | `tag_match`        | `TEXT` | no       | `any` (default) or `all`: how several `album_tags` combine. |
 | `individual_match` | `TEXT` | no       | `any` (default) or `all`: how several `album_individuals` combine. |
 | `rotation_minutes` | `INTEGER` | no    | How long a remote display shows each image from this album (default `15`, 1–1440). Returned as seconds in `X-Luminary-Display-Seconds` by `GET /api/remote/album/image`. |
+| `is_default` | `BOOLEAN` | no    | The album the web UI opens the gallery on when the page first loads (default `FALSE`). At most one row is `TRUE` (partial unique index `idx_albums_one_default`); `PATCH {"is_default": true}` moves it, `false` clears it. |
 | `transition` | `TEXT` | no (`fade`) | How a remote display changes slides: `fade`, `fade_through_black`, `slide`, `zoom` or `random`. Returned in `X-Luminary-Transition` by `GET /api/remote/album/image`. |
 | `created_at`       | `TEXT` | no       | ISO timestamp. |
 

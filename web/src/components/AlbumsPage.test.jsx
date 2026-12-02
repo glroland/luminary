@@ -21,6 +21,7 @@ function setup(props = {}) {
     onBack: vi.fn(),
     onOpenPhoto: vi.fn(),
     onOpenAlbum: vi.fn(),
+    onCreateAlbum: vi.fn().mockResolvedValue(),
     onRemovePhotos: vi.fn().mockResolvedValue(),
     onUpdateAlbum: vi.fn().mockResolvedValue(),
   };
@@ -50,7 +51,45 @@ describe("AlbumsPage", () => {
     expect(screen.getByText("Summer")).toBeInTheDocument();
     expect(screen.getByText(/5 photos, 2 added by hand/)).toBeInTheDocument();
     render(<AlbumsPage albums={[]} photos={[]} onBack={() => {}} onOpenPhoto={() => {}} onOpenAlbum={() => {}} />);
-    expect(screen.getByText("No albums created yet.")).toBeInTheDocument();
+    expect(screen.getByText(/No albums yet\. Create one above/)).toBeInTheDocument();
+  });
+
+  it("shows the help text only once there is an album", () => {
+    const { unmount } = render(
+      <AlbumsPage albums={[]} photos={[]} onBack={() => {}} onOpenPhoto={() => {}} onOpenAlbum={() => {}} />,
+    );
+    expect(screen.queryByText(/Expand an album to set its slideshow options/)).not.toBeInTheDocument();
+    unmount();
+    setup();
+    expect(screen.getByText(/Expand an album to set its slideshow options/)).toBeInTheDocument();
+  });
+
+  it("sets and clears the default album", async () => {
+    const albums = [{ ...ALBUMS[0], is_default: true }, ALBUMS[1]];
+    const handlers = setup({ albums });
+    expect(screen.getByText("default")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Set Winter as default" }));
+    await waitFor(() => expect(handlers.onUpdateAlbum).toHaveBeenCalledWith("a2", { is_default: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Summer as default" }));
+    await waitFor(() => expect(handlers.onUpdateAlbum).toHaveBeenCalledWith("a1", { is_default: false }));
+  });
+
+  it("creates an album by name", async () => {
+    const handlers = setup();
+    const button = screen.getByRole("button", { name: "Create album" });
+    expect(button).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("New album name"), { target: { value: "  Beach  " } });
+    fireEvent.click(button);
+    await waitFor(() => expect(handlers.onCreateAlbum).toHaveBeenCalledWith("Beach"));
+    await waitFor(() => expect(screen.getByLabelText("New album name")).toHaveValue(""));
+  });
+
+  it("shows why creating an album failed", async () => {
+    setup({ onCreateAlbum: vi.fn().mockRejectedValue(new Error("Album name already exists")) });
+    fireEvent.change(screen.getByLabelText("New album name"), { target: { value: "Summer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create album" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Album name already exists");
+    expect(screen.getByLabelText("New album name")).toHaveValue("Summer");
   });
 
   it("lazily loads an album's hand-added photos when expanded", async () => {

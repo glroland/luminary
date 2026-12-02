@@ -953,7 +953,8 @@ textarea {
   color: #00363d;
 }
 
-.management-pet-badge {
+.management-pet-badge,
+.management-album-default-badge {
   margin-left: 0.5rem;
   padding: 0 0.4rem;
   border: 1px solid var(--border);
