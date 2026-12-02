@@ -41,7 +41,39 @@ def test_create_generates_a_random_token_or_accepts_one(client):
     custom = add_token(client, album, token="my-own-token-123456")
     assert custom["token"] == "my-own-token-123456"
     listed = client.get(f"/api/albums/{album['id']}/tokens").json()["tokens"]
-    assert [t["token"] for t in listed] == [first["token"], second["token"], custom["token"]]
+    # the album's default token always comes first
+    assert listed[0]["is_default"] and not any(t["is_default"] for t in listed[1:])
+    assert [t["token"] for t in listed[1:]] == [first["token"], second["token"], custom["token"]]
+
+
+def test_every_album_has_one_default_token_that_cannot_be_deleted(client):
+    album = make_album(client)
+    url = f"/api/albums/{album['id']}/tokens"
+    first = client.get(url).json()["tokens"]
+    assert len(first) == 1 and first[0]["is_default"]
+    # listing again does not mint another
+    assert client.get(url).json()["tokens"] == first
+    default = first[0]["token"]
+    r = client.delete(f"{url}/{default}")
+    assert r.status_code == 409
+    assert [t["token"] for t in client.get(url).json()["tokens"]] == [default]
+    # ...but it works as a token, and can be regenerated in place (still the default)
+    assert client.get("/api/remote/album/image", headers=bearer(default)).status_code in (200, 204)
+    rotated = client.patch(f"{url}/{default}", json={"token": "rotated-default-token-1"})
+    assert rotated.status_code == 200 and rotated.json()["is_default"]
+    assert client.get("/api/remote/album/image", headers=bearer(default)).status_code == 401
+    assert client.get("/api/remote/album/image", headers=bearer("rotated-default-token-1")).status_code in (200, 204)
+
+
+def test_an_album_without_a_default_token_gets_one_when_its_tokens_are_listed(client):
+    from app import database
+
+    album = make_album(client)
+    with database.get_connection() as conn:  # as if created before the default existed
+        conn.execute("DELETE FROM album_tokens WHERE album_id = %s", (album["id"],))
+        conn.commit()
+    tokens = client.get(f"/api/albums/{album['id']}/tokens").json()["tokens"]
+    assert len(tokens) == 1 and tokens[0]["is_default"]
 
 
 def test_token_rules(client):
@@ -111,7 +143,7 @@ def test_returns_an_image_and_how_long_to_show_it(client, tmp_path):
     again = client.get("/api/remote/album/image", headers=bearer(token))
     assert again.headers["x-luminary-display-seconds"] == "60"
     listed = client.get(f"/api/albums/{album['id']}/tokens").json()["tokens"]
-    assert listed[0]["last_used_at"]
+    assert next(t for t in listed if t["token"] == token)["last_used_at"]
 
 
 def test_max_dimension_downscales(client, tmp_path):

@@ -308,6 +308,7 @@ Remote-access tokens: a phone/tablet display sends one as `Authorization: Bearer
 | `label`        | `TEXT` | yes      | Free text ("kitchen tablet"), up to 100 characters. |
 | `created_at`   | `TEXT` | no       | ISO timestamp. |
 | `last_used_at` | `TEXT` | yes      | ISO timestamp of the last successful request; `NULL` = never used. |
+| `is_default`   | `BOOLEAN` | no    | Exactly one row per album (partial unique index): created with the album, or on the first token listing for albums that predate it. Its text and label can be edited (that is how it is regenerated) but `DELETE` is `409`. The web display link (`/display#token=…`) uses it. |
 
 ### Membership
 

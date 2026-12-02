@@ -460,3 +460,9 @@ CREATE TABLE IF NOT EXISTS album_tokens (
     last_used_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_album_tokens_album_id ON album_tokens (album_id);
+
+-- Each album's default token: created with the album (existing albums get
+-- one the first time their tokens are listed), shown in the shareable
+-- display link, and never deletable -- only regenerated. One per album.
+ALTER TABLE album_tokens ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_album_tokens_one_default ON album_tokens (album_id) WHERE is_default;

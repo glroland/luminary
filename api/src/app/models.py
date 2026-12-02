@@ -551,6 +551,8 @@ class AlbumToken(BaseModel):
     label: Optional[str] = None
     created_at: str
     last_used_at: Optional[str] = None
+    # Every album has exactly one: it can be regenerated or relabelled, never deleted.
+    is_default: bool = False
 
 
 class AlbumTokenList(BaseModel):

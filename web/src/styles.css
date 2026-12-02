@@ -3219,3 +3219,58 @@ textarea {
   color: var(--danger);
   font-size: 0.85rem;
 }
+
+/* Full-screen album display (DisplayPage.jsx). Deliberately theme-independent:
+   it is a black stage with white text whichever theme the app uses. */
+.display-page {
+  position: fixed;
+  inset: 0;
+  background: #000;
+  color: #fff;
+  overflow: hidden;
+  cursor: pointer;
+}
+.display-page-idle {
+  cursor: none;
+}
+.display-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0;
+  transition: opacity 1s ease;
+}
+.display-image-visible {
+  opacity: 1;
+}
+.display-message,
+.display-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  margin: 0;
+  text-align: center;
+  font-size: 1rem;
+  color: rgba(255, 255, 255, 0.75);
+}
+.display-message {
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 1.25rem;
+}
+.display-hint {
+  bottom: 1.5rem;
+  animation: display-hint-fade 1s ease 3s forwards;
+}
+@keyframes display-hint-fade {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .display-image {
+    transition: none;
+  }
+}

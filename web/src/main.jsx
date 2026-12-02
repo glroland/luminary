@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App.jsx";
+import DisplayPage, { DISPLAY_PATH } from "./components/DisplayPage.jsx";
 import { AuthProvider } from "./auth.jsx";
 import "./styles.css";
 import { applyTheme, getStoredTheme } from "./theme.js";
@@ -18,10 +19,19 @@ try {
 // Before the first render, so a stored light preference doesn't flash dark.
 applyTheme(getStoredTheme());
 
+// `/display#token=...` is the shareable full-screen album page. It replaces
+// the whole app (no AuthProvider, so no sign-in): the album token in the link
+// is its only credential.
+const isDisplay = window.location.pathname.replace(/\/+$/, "") === DISPLAY_PATH;
+
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>
-    <AuthProvider>
-      <App />
-    </AuthProvider>
+    {isDisplay ? (
+      <DisplayPage />
+    ) : (
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    )}
   </React.StrictMode>
 );

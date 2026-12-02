@@ -223,6 +223,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
           "label": {
             "anyOf": [
               {

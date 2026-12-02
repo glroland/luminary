@@ -602,6 +602,15 @@ bytes, with `X-Luminary-Display-Seconds` (how long to show it before asking agai
 images answers `204` with the same interval header. `401` = bad token, `429` = too many
 bad tokens. Read-only: nothing is written to the photos backend.
 
+**Full-screen display page.** Each token row also has *Open display* (a new tab) and
+*Copy link*, which give `https://<your-host>/display#token=<token>`: the album as a
+full-screen slideshow in any browser (click or press `F` for full screen; Space/→ for the
+next image). Every album has a **default token**, created with the album, that can be
+*regenerated* but not deleted. The token sits in the URL *fragment* rather than the query
+string so that it is never sent to a server, and so never lands in access logs or
+`Referer` headers. The link is still a credential: anyone who has it can see that album
+until you regenerate or delete the token, so share it only where you would share the photos.
+
 ### Trips
 
 The sidebar's **By Trip** section groups photos into trips: runs of photos

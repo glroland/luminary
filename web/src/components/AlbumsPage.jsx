@@ -8,6 +8,7 @@ import {
   updateAlbumToken,
 } from "../api/client.js";
 import { useAuth } from "../auth.jsx";
+import { displayUrl } from "./DisplayPage.jsx";
 
 // Album management for editors and admins. Each album expands to the photos
 // that were added to it *by hand*, each with a "×" that removes it from the
@@ -263,6 +264,13 @@ function TokenSection({ album, onError }) {
       setEditing(null);
     });
 
+  // The default token can't be deleted, so a leaked link is revoked by swapping its text.
+  const regenerate = (entry) =>
+    run(async () => {
+      const updated = await updateAlbumToken(album.id, entry.token, { token: randomToken() });
+      setTokens((prev) => prev.map((t) => (t.token === entry.token ? updated : t)));
+    });
+
   const remove = (token) =>
     run(async () => {
       await deleteAlbumToken(album.id, token);
@@ -275,7 +283,10 @@ function TokenSection({ album, onError }) {
       <p className="management-hint">
         A display presents a token as <code>Authorization: Bearer &lt;token&gt;</code> to{" "}
         <code>GET /api/remote/album/image</code> to get a random image from this album. A token opens nothing
-        else. Tokens are 16–128 letters, digits, - or _.
+        else. Tokens are 16–128 letters, digits, - or _. Every album has a default token, which can be
+        regenerated but not deleted. "Open display" shows the album full screen in a new tab; "Copy link"
+        gives you that page's address to share. <strong>Anyone with the link can view this album</strong> until
+        you regenerate or delete its token.
       </p>
       {tokens === undefined ? (
         <p>Loading…</p>
@@ -299,12 +310,28 @@ function TokenSection({ album, onError }) {
                 <div className="management-individual-header">
                   <span className="management-individual-name">
                     <code>{entry.token}</code>
+                    {entry.is_default ? <span className="management-hint"> (default)</span> : null}
                     {entry.label ? ` — ${entry.label}` : ""}{" "}
                     <span className="management-hint">
                       {entry.last_used_at ? `last used ${new Date(entry.last_used_at).toLocaleString()}` : "never used"}
                     </span>
                   </span>
                   <span className="management-individual-actions">
+                    <a
+                      href={displayUrl(entry.token)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Open display for token ${entry.token}`}
+                    >
+                      Open display
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => navigator.clipboard?.writeText(displayUrl(entry.token))}
+                      aria-label={`Copy link for token ${entry.token}`}
+                    >
+                      Copy link
+                    </button>
                     <button
                       type="button"
                       onClick={() => navigator.clipboard?.writeText(entry.token)}
@@ -319,9 +346,19 @@ function TokenSection({ album, onError }) {
                     >
                       Edit
                     </button>
-                    <button type="button" onClick={() => remove(entry.token)} aria-label={`Delete token ${entry.token}`}>
-                      Delete
-                    </button>
+                    {entry.is_default ? (
+                      <button
+                        type="button"
+                        onClick={() => regenerate(entry)}
+                        aria-label={`Regenerate token ${entry.token}`}
+                      >
+                        Regenerate
+                      </button>
+                    ) : (
+                      <button type="button" onClick={() => remove(entry.token)} aria-label={`Delete token ${entry.token}`}>
+                        Delete
+                      </button>
+                    )}
                   </span>
                 </div>
               </li>

@@ -231,6 +231,7 @@ def create_album(
         )
         _replace_links(conn, "album_tags", "tag_id", album_id, tag_ids or [])
         _replace_links(conn, "album_individuals", "individual_id", album_id, individual_ids or [])
+        _ensure_default_token(conn, album_id)
         conn.commit()
     return get_album(album_id)
 
@@ -310,6 +311,10 @@ class TokenInvalid(ValueError):
     """Bad token text (mapped to 422 by the router)."""
 
 
+class TokenProtected(Exception):
+    """The album's default token can be renamed or regenerated, never deleted (mapped to 409)."""
+
+
 class TokenExists(Exception):
     """That token string is already in use, on any album (mapped to 409)."""
 
@@ -332,14 +337,30 @@ def _clean_label(label: Optional[str]) -> Optional[str]:
     return label[:100] or None
 
 
+_TOKEN_COLUMNS = "token, label, created_at, last_used_at, is_default"
+
+
+def _ensure_default_token(conn, album_id: str) -> None:
+    """Give the album its default token if it has none. Idempotent (the partial
+    unique index allows one default per album), which is also how albums that
+    predate the default get theirs, on their first token listing."""
+    conn.execute(
+        "INSERT INTO album_tokens (token, album_id, label, created_at, is_default) "
+        "VALUES (%s, %s, NULL, %s, TRUE) ON CONFLICT DO NOTHING",
+        (generate_token(), album_id, datetime.now(timezone.utc).isoformat()),
+    )
+
+
 def list_tokens(album_id: str) -> Optional[list[dict]]:
-    """The album's tokens, oldest first. None if no such album."""
+    """The album's tokens, default first and then oldest first. None if no such album."""
     with get_connection() as conn:
         if not conn.execute("SELECT 1 FROM albums WHERE id = %s", (album_id,)).fetchone():
             return None
+        _ensure_default_token(conn, album_id)
+        conn.commit()
         rows = conn.execute(
-            "SELECT token, label, created_at, last_used_at FROM album_tokens "
-            "WHERE album_id = %s ORDER BY created_at, token",
+            f"SELECT {_TOKEN_COLUMNS} FROM album_tokens "
+            "WHERE album_id = %s ORDER BY is_default DESC, created_at, token",
             (album_id,),
         ).fetchall()
         return [dict(r) for r in rows]
@@ -359,15 +380,14 @@ def create_token(album_id: str, token: Optional[str] = None, label: Optional[str
         if cursor.rowcount == 0:
             raise TokenExists(token)
         conn.commit()
-        row = conn.execute(
-            "SELECT token, label, created_at, last_used_at FROM album_tokens WHERE token = %s", (token,)
-        ).fetchone()
+        row = conn.execute(f"SELECT {_TOKEN_COLUMNS} FROM album_tokens WHERE token = %s", (token,)).fetchone()
         return dict(row)
 
 
 def update_token(album_id: str, current: str, **fields) -> Optional[dict]:
     """Partial update of the token `current` (new `token` text and/or `label`). None if
-    the album has no such token."""
+    the album has no such token. Changing the text of the default token is how it is
+    rotated: it stays the default."""
     with get_connection() as conn:
         row = conn.execute(
             "SELECT * FROM album_tokens WHERE token = %s AND album_id = %s", (current, album_id)
@@ -386,18 +406,24 @@ def update_token(album_id: str, current: str, **fields) -> Optional[dict]:
         )
         conn.commit()
         updated = conn.execute(
-            "SELECT token, label, created_at, last_used_at FROM album_tokens WHERE token = %s", (new_token,)
+            f"SELECT {_TOKEN_COLUMNS} FROM album_tokens WHERE token = %s", (new_token,)
         ).fetchone()
         return dict(updated)
 
 
 def delete_token(album_id: str, token: str) -> bool:
+    """False if the album has no such token. Raises TokenProtected for the default."""
     with get_connection() as conn:
-        cursor = conn.execute(
-            "DELETE FROM album_tokens WHERE token = %s AND album_id = %s", (token, album_id)
-        )
+        row = conn.execute(
+            "SELECT is_default FROM album_tokens WHERE token = %s AND album_id = %s", (token, album_id)
+        ).fetchone()
+        if not row:
+            return False
+        if row["is_default"]:
+            raise TokenProtected(token)
+        conn.execute("DELETE FROM album_tokens WHERE token = %s AND album_id = %s", (token, album_id))
         conn.commit()
-        return cursor.rowcount > 0
+        return True
 
 
 def album_for_token(token: str) -> Optional[dict]:

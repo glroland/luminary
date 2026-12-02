@@ -34,6 +34,13 @@ describe("AlbumsPage", () => {
     session = { isAdmin: true };
     vi.spyOn(client, "fetchAlbumManualPhotoIds").mockResolvedValue(["1", "2"]);
     vi.spyOn(client, "fetchAlbumTokens").mockResolvedValue([
+      {
+        token: "default-token-1234567",
+        label: null,
+        created_at: "2025-12-31T00:00:00Z",
+        last_used_at: null,
+        is_default: true,
+      },
       { token: "kitchen-token-123456", label: "kitchen", created_at: "2026-01-01T00:00:00Z", last_used_at: null },
     ]);
   });
@@ -133,6 +140,39 @@ describe("AlbumsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete token kitchen-token-123456" }));
     await waitFor(() => expect(screen.queryByText("kitchen-token-123456")).not.toBeInTheDocument());
     expect(client.deleteAlbumToken).toHaveBeenCalledWith("a1", "kitchen-token-123456");
+  });
+
+  it("links each token to the full-screen display in a new tab, via the URL fragment", async () => {
+    const writeText = vi.fn().mockResolvedValue();
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Expand Summer" }));
+    const link = await screen.findByRole("link", { name: "Open display for token default-token-1234567" });
+    expect(link).toHaveAttribute("href", `${window.location.origin}/display#token=default-token-1234567`);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(link.getAttribute("href")).not.toContain("?"); // fragment, never a query string
+    fireEvent.click(screen.getByRole("button", { name: "Copy link for token default-token-1234567" }));
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/display#token=default-token-1234567`);
+  });
+
+  it("can regenerate the default token but not delete it", async () => {
+    vi.spyOn(client, "updateAlbumToken").mockImplementation(async (_id, _token, patch) => ({
+      token: patch.token,
+      label: null,
+      created_at: "2025-12-31T00:00:00Z",
+      last_used_at: null,
+      is_default: true,
+    }));
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Expand Summer" }));
+    await screen.findByText("default-token-1234567");
+    expect(screen.queryByRole("button", { name: "Delete token default-token-1234567" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate token default-token-1234567" }));
+    await waitFor(() => expect(screen.queryByText("default-token-1234567")).not.toBeInTheDocument());
+    const [, , patch] = client.updateAlbumToken.mock.calls[0];
+    expect(patch.token).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(await screen.findByText(patch.token)).toBeInTheDocument();
   });
 
   it("hides the tokens from a non-admin", async () => {

@@ -130,6 +130,11 @@ def _token_errors(call):
         return call()
     except albums.TokenInvalid as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    except albums.TokenProtected:
+        raise HTTPException(
+            status_code=409,
+            detail="The default token can't be deleted; regenerate it instead",
+        )
     except albums.TokenExists:
         raise HTTPException(status_code=409, detail="That token is already in use")
 
@@ -161,5 +166,5 @@ def update_album_token(album_id: str, token: str, body: UpdateAlbumTokenRequest)
 
 @router.delete("/albums/{album_id}/tokens/{token}", status_code=204)
 def delete_album_token(album_id: str, token: str) -> None:
-    if not albums.delete_token(album_id, token):
+    if not _token_errors(lambda: albums.delete_token(album_id, token)):
         raise HTTPException(status_code=404, detail="Token not found")

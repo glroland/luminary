@@ -278,6 +278,13 @@ def init_db() -> None:
             "created_at TEXT NOT NULL, last_used_at TEXT)"
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_album_tokens_album_id ON album_tokens (album_id)")
+        # Each album's undeletable default token (albums._ensure_default_token creates
+        # it; existing albums get theirs on first listing).
+        conn.execute("ALTER TABLE album_tokens ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT FALSE")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_album_tokens_one_default "
+            "ON album_tokens (album_id) WHERE is_default"
+        )
         # Trips -- see db/create_tables.sql's matching tables and
         # trips.py / trip_detection.py. No FK constraints.
         conn.execute(

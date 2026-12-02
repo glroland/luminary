@@ -150,6 +150,18 @@ auth is on and they're missing/weak.
   (= `rotation_minutes * 60`, read fresh each call) and `X-Luminary-Photo-Id`; `?exclude=`
   avoids a repeat; an empty album is `204` plus the interval header. Server keeps no
   per-device state. Read-only against the photos backend.
+  **Default token**: every album has exactly one `album_tokens.is_default` row (partial unique
+  index), made in `create_album` and, for albums that predate it, by `list_tokens` (idempotent).
+  It can be relabelled or regenerated (PATCH its text) but `DELETE` is `409`
+  (`albums.TokenProtected`); listings put it first.
+  **Display page** (`web/src/components/DisplayPage.jsx`): `/display#token=<token>`, rendered by
+  `main.jsx` *instead of* the app (no `AuthProvider`/login). It polls the endpoint above with a
+  Bearer header, crossfades two `<img>` layers, honours the interval/`204`/`401`/`429`, and goes
+  full screen on click/`F`. **The token goes in the URL fragment, never `?token=`**: a fragment
+  isn't sent to any server, so it stays out of nginx/router logs and Referer, which is why the API
+  itself refuses a query param. The link is still a credential (anyone holding it sees the album
+  until the token is regenerated/deleted). `AlbumsPage.jsx`'s token rows (admin-only) carry
+  "Open display" (`target="_blank"`) and "Copy link" via `displayUrl()`.
 
 ## API architecture (`api/src/app/`)
 
