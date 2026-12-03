@@ -13,3 +13,6 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Server URL last entered by `make configure`
+/.device.properties

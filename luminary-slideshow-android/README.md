@@ -34,6 +34,18 @@ once every field is valid.
 | Test connection | One real request (at the same size the slideshow asks for), reported in plain words, with the underlying reason for a failure (DNS, refused, timeout, certificate, the server's own message) just below it. Sits under the display token. Doesn't touch the running slideshow. |
 | Save / Cancel | Save applies the settings and restarts the loop with a fresh fetch. Cancel and Back discard edits. |
 
+### Setting the URL and token from a computer
+
+`make install` (and so `make run` and `make kiosk`) asks for the server URL and display token after
+installing, and `make configure` asks without building. Press Enter to keep what's shown: the device's
+current URL (or, on a device that has none, the URL you last entered, kept in the gitignored
+`.device.properties`) and its current token (shown as its last 4 characters; the token is never stored on
+the computer). Typing is hidden for the token. A new value is checked by the app itself and asked again if
+it's refused; once saved, the app is restarted so the slideshow uses it straight away. Without a terminal
+(or with `LUMINARY_URL=...` / `LUMINARY_TOKEN=...` given to make) there's no prompt. This goes through a
+broadcast receiver that only the adb shell can reach (it requires the `DUMP` permission, which no
+installed app can hold) and changes nothing but those two settings.
+
 ## Running unattended (home screen)
 
 To have the tablet come back by itself after a reboot, a power cut or a crash, make the slideshow

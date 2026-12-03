@@ -42,6 +42,20 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!--
+          `make configure` (and install/run/kiosk) reads and sets the server URL and token through this.
+          DUMP is held by the adb shell and can't be granted to installed apps, so only adb can reach it.
+        -->
+        <receiver
+            android:name=".ProvisioningReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.glroland.luminary.slideshow.action.GET_CONNECTION" />
+                <action android:name="com.glroland.luminary.slideshow.action.SET_CONNECTION" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

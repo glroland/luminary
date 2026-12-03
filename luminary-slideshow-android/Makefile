@@ -13,7 +13,7 @@ GRADLE   := ./gradlew
 AVD      ?= Luminary_Tablet_10in
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint install run uninstall devices emulator emulator-delete logs clean stop release kiosk unkiosk
+.PHONY: help build test lint install configure run uninstall devices emulator emulator-delete logs clean stop release kiosk unkiosk
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-16s %s\n", $$1, $$2}'
@@ -27,8 +27,12 @@ test: ## Run the unit tests
 lint: ## Run Android lint checks
 	$(GRADLE) lint
 
-install: ## Build and install on the connected tablet/emulator
+install: ## Build and install on the connected tablet/emulator, then ask for its server URL and token (Enter keeps)
 	$(GRADLE) installDebug
+	@scripts/configure-device.sh "$(ADB)" "$(APP_ID)"
+
+configure: ## Ask for the server URL and token and set them on the device (LUMINARY_URL=/LUMINARY_TOKEN= skip the prompts)
+	@scripts/configure-device.sh "$(ADB)" "$(APP_ID)"
 
 run: install ## Install, then launch the app
 	$(ADB) shell monkey -p $(APP_ID) -c android.intent.category.LAUNCHER 1 >/dev/null
