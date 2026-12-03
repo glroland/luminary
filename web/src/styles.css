@@ -3077,6 +3077,7 @@ textarea {
 
 .faces-button svg {
   display: block;
+  margin: 0 auto;
 }
 
 .faces-page-add {
