@@ -9,12 +9,14 @@ EMULATOR := $(SDK)/emulator/emulator
 APK      := app/build/outputs/apk/debug/app-debug.apk
 APP_ID   := com.glroland.luminary.slideshow
 GRADLE   := ./gradlew
+# The emulator is a 10.1" tablet held horizontally: 1280x800 (16:10), mdpi. Created on first use.
+AVD      ?= Luminary_Tablet_10in
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint install run uninstall devices emulator logs clean stop release
+.PHONY: help build test lint install run uninstall devices emulator emulator-delete logs clean stop release
 
 help: ## Show this list
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-16s %s\n", $$1, $$2}'
 
 build: ## Build the debug APK (app/build/outputs/apk/debug/app-debug.apk)
 	$(GRADLE) assembleDebug
@@ -41,10 +43,17 @@ uninstall: ## Remove the app (and its saved settings) from the device
 devices: ## List connected devices/emulators
 	$(ADB) devices
 
-emulator: ## Start the first virtual device (Ctrl-C to quit; use a 2nd terminal for `make run`)
-	@avd=$$($(EMULATOR) -list-avds | head -1); \
-	if [ -z "$$avd" ]; then echo "No virtual device found. Create one in Android Studio (Device Manager)."; exit 1; fi; \
-	echo "Starting $$avd"; $(EMULATOR) -avd $$avd
+emulator: ## Start a 10.1in landscape tablet emulator, creating it first if needed (Ctrl-C to quit; `make run` in a 2nd terminal)
+	@scripts/create-tablet-avd.sh "$(SDK)" "$(AVD)"
+	@echo "Starting $(AVD)"
+	$(EMULATOR) -avd $(AVD)
+
+emulator-delete: ## Delete the tablet emulator and its data (the next `make emulator` creates it fresh)
+	@if pgrep -f -- "-avd $(AVD)( |$$)" >/dev/null; then echo "$(AVD) is running: close it first."; exit 1; fi
+	@avd_home="$${ANDROID_AVD_HOME:-$$HOME/.android/avd}"; \
+	if [ ! -e "$$avd_home/$(AVD).ini" ] && [ ! -d "$$avd_home/$(AVD).avd" ]; then echo "No emulator named $(AVD)."; exit 0; fi; \
+	rm -rf "$$avd_home/$(AVD).avd" "$$avd_home/$(AVD).ini"; \
+	echo "Deleted $(AVD)"
 
 logs: ## Follow the app's log output (Ctrl-C to quit)
 	$(ADB) logcat --pid=$$($(ADB) shell pidof $(APP_ID))
