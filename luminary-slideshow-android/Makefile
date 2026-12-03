@@ -13,7 +13,7 @@ GRADLE   := ./gradlew
 AVD      ?= Luminary_Tablet_10in
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint install run uninstall devices emulator emulator-delete logs clean stop release
+.PHONY: help build test lint install run uninstall devices emulator emulator-delete logs clean stop release kiosk unkiosk
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-16s %s\n", $$1, $$2}'
@@ -33,6 +33,30 @@ install: ## Build and install on the connected tablet/emulator
 run: install ## Install, then launch the app
 	$(ADB) shell monkey -p $(APP_ID) -c android.intent.category.LAUNCHER 1 >/dev/null
 	@echo "Launched $(APP_ID)"
+
+# The HOME role (Android's "Default home app") is set with `cmd role`, which needs Android 10 (API 29)+.
+# On older devices, choose the home app on the tablet instead: Settings > Home screen > Change.
+define require_role_cmd
+	@sdk=$$($(ADB) shell getprop ro.build.version.sdk | tr -d '\r'); \
+	if [ -z "$$sdk" ]; then echo "No device connected (see make devices)."; exit 1; fi; \
+	if [ "$$sdk" -lt 29 ]; then echo "Android API $$sdk: set the home app on the tablet (Settings > Home screen > Change)."; exit 1; fi
+endef
+
+kiosk: install ## Install, make the slideshow the home screen (starts at boot, relaunches after a crash), and show it
+	$(require_role_cmd)
+	$(ADB) shell cmd role add-role-holder android.app.role.HOME $(APP_ID)
+	$(ADB) shell am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null
+	@echo "$(APP_ID) is now the home screen. Undo with: make unkiosk"
+
+unkiosk: ## Give the home screen back to the stock launcher (or LAUNCHER=<package>); the app stays installed
+	$(require_role_cmd)
+	@if [ -n "$(LAUNCHER)" ]; then \
+		$(ADB) shell cmd role add-role-holder android.app.role.HOME $(LAUNCHER); \
+	else \
+		$(ADB) shell cmd role remove-role-holder android.app.role.HOME $(APP_ID); \
+	fi
+	$(ADB) shell am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null
+	@echo "Home screen is now: $$($(ADB) shell cmd role get-role-holders android.app.role.HOME | tr -d '\r')"
 
 stop: ## Force-stop the app on the device
 	$(ADB) shell am force-stop $(APP_ID)

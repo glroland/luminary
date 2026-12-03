@@ -41,8 +41,9 @@ its home screen: in the app's Settings, **Home screen > Change**, then pick *Lum
 (it's Android's own "Default home app" setting). Android then starts the slideshow at boot and
 relaunches it if it ever dies, and the Home button returns to it. To use the tablet normally again,
 choose the original launcher (e.g. *Pixel Launcher*) the same way. Installing the app changes nothing
-until you choose it. From a computer: `adb shell cmd role add-role-holder android.app.role.HOME
-com.glroland.luminary.slideshow`.
+until you choose it. From a computer (Android 10+, tablet connected over adb): `make kiosk` installs
+the app, makes it the home screen and shows it; `make unkiosk` hands the home screen back to the
+stock launcher (or to a specific one with `make unkiosk LAUNCHER=<package>`), leaving the app installed.
 
 ## Behaviour
 
