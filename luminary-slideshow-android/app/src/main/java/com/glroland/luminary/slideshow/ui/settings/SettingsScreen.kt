@@ -6,6 +6,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -68,7 +74,34 @@ fun SettingsScreen(
     var tokenVisible by remember { mutableStateOf(false) }
     BackHandler(enabled = viewModel.setupRequired) { /* stay until saved */ }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Settings") }) }) { padding ->
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("Settings") }) },
+        // Save stays on screen (above the keyboard too) while the fields scroll behind it.
+        bottomBar = {
+            Surface(tonalElevation = 3.dp, shadowElevation = 3.dp) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                        .padding(horizontal = 24.dp, vertical = 12.dp)
+                        .widthIn(max = 640.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = viewModel::save, enabled = viewModel.canSave) { Text("Save") }
+                        if (!viewModel.setupRequired) TextButton(onClick = onDone) { Text("Cancel") }
+                        if (viewModel.loaded && errors.any) {
+                            Text(
+                                "Fill in every field correctly to save.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                    viewModel.saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        },
+    ) { padding ->
         Column(
             Modifier
                 .padding(padding)
@@ -125,6 +158,27 @@ fun SettingsScreen(
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = viewModel::testConnection, enabled = viewModel.loaded && !viewModel.testing) {
+                    Text("Test connection")
+                }
+                if (viewModel.testing) CircularProgressIndicator(Modifier.padding(4.dp))
+                viewModel.testOutcome?.let {
+                    Text(
+                        it.text,
+                        color = if (it.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+            // The underlying reason for a failed test (DNS, refused, certificate, server's message...).
+            viewModel.testOutcome?.detail?.let {
+                Text(
+                    "Reason: $it",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
 
             SwitchRow("Max image size: auto (screen size)", form.autoDimension) { on ->
                 viewModel.update { it.copy(autoDimension = on) }
@@ -186,40 +240,6 @@ fun SettingsScreen(
             }
             SwitchRow("Ken Burns (slow pan and zoom)", form.kenBurns) { on ->
                 viewModel.update { it.copy(kenBurns = on) }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = viewModel::testConnection, enabled = viewModel.loaded && !viewModel.testing) {
-                    Text("Test connection")
-                }
-                if (viewModel.testing) CircularProgressIndicator(Modifier.padding(4.dp))
-                viewModel.testOutcome?.let {
-                    Text(
-                        it.text,
-                        color = if (it.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = viewModel::save, enabled = viewModel.canSave) { Text("Save") }
-                if (!viewModel.setupRequired) TextButton(onClick = onDone) { Text("Cancel") }
-                if (viewModel.loaded && errors.any) {
-                    Text(
-                        "Fill in every field correctly to save.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-            viewModel.saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-
-            // The underlying reason for a failed test (DNS, refused, certificate, server's message...).
-            viewModel.testOutcome?.detail?.let {
-                Text(
-                    "Reason: $it",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
             }
         }
     }
