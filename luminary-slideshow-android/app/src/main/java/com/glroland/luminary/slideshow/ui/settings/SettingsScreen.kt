@@ -39,10 +39,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.glroland.luminary.slideshow.data.ScreenOrientation
 import com.glroland.luminary.slideshow.ui.HomeApp
 
 /**
@@ -168,6 +172,8 @@ fun SettingsScreen(
                 viewModel.update { it.copy(keepScreenOn = on) }
             }
 
+            OrientationRow(form.orientation) { o -> viewModel.update { it.copy(orientation = o) } }
+
             HomeScreenRow()
 
             Column {
@@ -216,6 +222,32 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OrientationRow(selected: ScreenOrientation, onChange: (ScreenOrientation) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Orientation")
+        val options = ScreenOrientation.entries
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            options.forEachIndexed { i, o ->
+                SegmentedButton(
+                    selected = o == selected,
+                    onClick = { onChange(o) },
+                    shape = SegmentedButtonDefaults.itemShape(index = i, count = options.size),
+                ) { Text(o.label) }
+            }
+        }
+        Text(
+            when (selected) {
+                ScreenOrientation.Landscape -> "Always landscape, either way up."
+                ScreenOrientation.Portrait -> "Always portrait, either way up."
+                ScreenOrientation.Auto -> "Follows how the device is held (needs Android's auto-rotate on)."
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 

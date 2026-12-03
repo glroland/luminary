@@ -29,6 +29,7 @@ data class Settings(
     val retrySeconds: Int = DEFAULT_RETRY_SECONDS,
     val transitionMillis: Int = DEFAULT_TRANSITION_MS,
     val kenBurns: Boolean = false,
+    val orientation: ScreenOrientation = ScreenOrientation.DEFAULT,
 ) {
     companion object {
         const val DEFAULT_INTERVAL_SECONDS = 900
@@ -103,6 +104,7 @@ class SettingsRepository(
             p[RETRY] = s.retrySeconds
             p[TRANSITION_MS] = clampTransitionMs(s.transitionMillis)
             p[KEN_BURNS] = s.kenBurns
+            p[ORIENTATION] = s.orientation.name
             // Drop keys left behind by removed/renamed settings (and the "was corrupt" marker).
             p.asMap().keys.filter { it !in KNOWN_KEYS }.forEach { p.remove(it) }
         }
@@ -119,6 +121,7 @@ class SettingsRepository(
             retrySeconds = (p.read(RETRY) ?: Settings.DEFAULT_RETRY_SECONDS).coerceIn(MIN_RETRY_SECONDS, MAX_RETRY_SECONDS),
             transitionMillis = clampTransitionMs(p.read(TRANSITION_MS) ?: DEFAULT_TRANSITION_MS),
             kenBurns = p.read(KEN_BURNS) ?: false,
+            orientation = ScreenOrientation.fromName(p.read(ORIENTATION)),
         )
 
         if (p.read(CORRUPTED) == true) {
@@ -156,13 +159,14 @@ class SettingsRepository(
         private val RETRY = intPreferencesKey("retry_seconds")
         private val TRANSITION_MS = intPreferencesKey("transition_ms")
         private val KEN_BURNS = booleanPreferencesKey("ken_burns")
+        private val ORIENTATION = stringPreferencesKey("orientation")
 
         /** Set only in the replacement for a damaged file; not in [KNOWN_KEYS], so the next save removes it. */
         private val CORRUPTED = booleanPreferencesKey("settings_were_corrupt")
 
         /** Every key this class reads or writes. Add new keys here, or save() will delete them. */
         private val KNOWN_KEYS: Set<Preferences.Key<*>> =
-            setOf(URL, TOKEN, MAX_DIMENSION, INTERVAL, KEEP_ON, RETRY, TRANSITION_MS, KEN_BURNS)
+            setOf(URL, TOKEN, MAX_DIMENSION, INTERVAL, KEEP_ON, RETRY, TRANSITION_MS, KEN_BURNS, ORIENTATION)
 
         /**
          * A settings file that can't be parsed is replaced with an empty one marked as damaged, so the app

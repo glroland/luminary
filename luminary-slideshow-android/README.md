@@ -30,6 +30,7 @@ once every field is valid.
 | Default interval | Seconds to show a photo **only if** the server sends no usable `X-Luminary-Display-Seconds`. Always at least 5. |
 | Retry when offline | Seconds to wait before trying the server again after a failure. Default 300 (5 min), 5-86400. |
 | Keep screen on | On by default; applies to the slideshow screen. |
+| Orientation | *Landscape* (the default) or *Portrait*: fixed, but either way up, by the sensor, so a stand works in both directions. *Auto* follows how the device is held, as long as Android's auto-rotate is on. Applies to the whole app, Settings included, as soon as it's saved. |
 | Test connection | One real request (at the same size the slideshow asks for), reported in plain words, with the underlying reason for a failure (DNS, refused, timeout, certificate, the server's own message) at the bottom. Doesn't touch the running slideshow. |
 | Save / Cancel | Save applies the settings and restarts the loop with a fresh fetch. Cancel and Back discard edits. |
 

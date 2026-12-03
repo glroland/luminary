@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.glroland.luminary.slideshow.LuminarySlideshowApp
 import com.glroland.luminary.slideshow.data.LuminaryApi
+import com.glroland.luminary.slideshow.data.ScreenOrientation
 import com.glroland.luminary.slideshow.data.Settings
 import com.glroland.luminary.slideshow.data.SettingsRepository
 import com.glroland.luminary.slideshow.data.SettingsState
@@ -40,6 +41,7 @@ data class SettingsForm(
     val retry: String = Settings.DEFAULT_RETRY_SECONDS.toString(),
     val transitionMillis: Int = DEFAULT_TRANSITION_MS,
     val kenBurns: Boolean = false,
+    val orientation: ScreenOrientation = ScreenOrientation.DEFAULT,
 )
 
 data class FormErrors(
@@ -119,6 +121,7 @@ class SettingsViewModel(
                 retry = s.retrySeconds.toString(),
                 transitionMillis = s.transitionMillis,
                 kenBurns = s.kenBurns,
+                orientation = s.orientation,
             )
 
     fun update(change: (SettingsForm) -> SettingsForm) {
@@ -155,6 +158,7 @@ class SettingsViewModel(
             retrySeconds = form.retry.trim().toInt(),
             transitionMillis = form.transitionMillis,
             kenBurns = form.kenBurns,
+            orientation = form.orientation,
         )
     }
 

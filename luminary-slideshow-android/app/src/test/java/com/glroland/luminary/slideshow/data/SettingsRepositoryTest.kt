@@ -160,6 +160,30 @@ class SettingsRepositoryTest {
         assertTrue(states[2] is SettingsState.Ready)
     }
 
+    @Test
+    fun `orientation defaults to landscape`() = runBlocking {
+        assertEquals(ScreenOrientation.Landscape, repo(MemoryStore()).state.first().settings.orientation)
+        assertEquals(ScreenOrientation.Landscape, repo(saved()).state.first().settings.orientation)
+    }
+
+    @Test
+    fun `orientation round trips`() = runBlocking {
+        for (o in ScreenOrientation.entries) {
+            val store = MemoryStore()
+            repo(store).save(Settings(serverUrl = "https://x.example.com", token = GOOD_TOKEN, orientation = o))
+            assertEquals(o, repo(store).state.first().settings.orientation)
+        }
+    }
+
+    @Test
+    fun `an unknown stored orientation reads as landscape`() = runBlocking {
+        val store = saved()
+        store.flow.value = store.flow.value.toMutablePreferences().apply {
+            set(stringPreferencesKey("orientation"), "Sideways")
+        }
+        assertEquals(ScreenOrientation.Landscape, repo(store).state.first().settings.orientation)
+    }
+
     private fun repo2(store: androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>) =
         SettingsRepository(store, cipher, Dispatchers.Unconfined, retryMs = 10)
 }
