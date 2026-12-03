@@ -318,15 +318,21 @@ The union of three independent sources:
 
 1. `album_photos(album_id, photo_id)` — photos added by hand (the gallery's
    right-click "Add to album…"). Only these can be removed from the gallery.
-2. `album_tags(album_id, tag_id)` — photos with *any* (or, `tag_match = 'all'`,
-   *every*) of those tags in `photo_tags`.
+2. `album_tags(album_id, tag_id, mode)` with `mode = 'include'` (the default)
+   — photos with *any* (or, `tag_match = 'all'`, *every*) of those tags in
+   `photo_tags`. A tag is either included or excluded (the primary key is
+   still `(album_id, tag_id)`); the API exposes the two as `tag_ids` and
+   `excluded_tag_ids`.
 3. `album_individuals(album_id, individual_id)` — photos with a face tagged
    to any (or every) of those individuals in `faces.person_id`.
 
 If a date range is set it then filters the **whole** union, manual picks
-included, and a photo with no date never satisfies it. An album with a date
-range and none of the three sources is every photo in the range. An album
-with nothing is empty.
+included, and a photo with no date never satisfies it. Then every photo
+carrying any `album_tags` row with `mode = 'exclude'` is removed, manual picks
+included. With none of the three sources, an album with a date range and/or
+excluded tags starts from every photo: only a range is every photo in it,
+only an excluded tag is the whole library minus that tag. An album with
+nothing is empty.
 
 No foreign keys, same explicit-cleanup rationale as `photo_tags`:
 `storage.delete_photo`/`purge_all` and `sync._delete_missing` delete a removed

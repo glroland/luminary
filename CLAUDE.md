@@ -125,8 +125,12 @@ auth is on and they're missing/weak.
   (don't cache it or write a membership table). It is the union of manual picks
   (`album_photos`), tags (`album_tags`, any/all via `tag_match`) and individuals
   (`album_individuals`, any/all via `individual_match`); a date range then filters the
-  whole union (manual included, undated photos never match, a range alone = every
-  photo in it, nothing at all = empty). **Writes are `EDITOR_UP`** and are in
+  whole union (manual included, undated photos never match), and *excluded* tags
+  (`album_tags.mode = 'exclude'`, API `excluded_tag_ids`) remove their photos from it
+  (manual included). With no source, a range and/or exclusions start from every photo
+  (a range alone = every photo in it, an exclusion alone = the library minus that tag);
+  nothing at all = empty. Tag rules are edited both in `AlbumHeader`'s edit panel and on
+  `AlbumsPage.jsx` (`TagRules`: chips + include/exclude picker). **Writes are `EDITOR_UP`** and are in
   `auth.NON_ADMIN_MUTATIONS`; reads are `USER`. Anything that deletes a photo, tag or
   individual must clean the matching `album_*` rows (no FKs). Web: `App.jsx`'s
   `selectedAlbum` clears/is cleared by every other filter; `albumsVersion` re-fetches

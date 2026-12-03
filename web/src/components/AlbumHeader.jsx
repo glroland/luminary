@@ -2,8 +2,9 @@ import { useState } from "react";
 
 // Banner above a selected album's gallery: its name and a one-line summary
 // of what it contains. Editors and admins also get an "Edit album" panel:
-// name, tags, individuals (each with an any/all choice for how several
-// combine) and an inclusive date range. Manually added photos are not
+// name, tags (each off, included or excluded; included ones with an any/all
+// choice), individuals (any/all) and an inclusive date range. An excluded tag
+// keeps its photos out of the album whatever else put them there. Manually added photos are not
 // edited here -- they are added and removed from the gallery's right-click
 // menu.
 //
@@ -19,6 +20,10 @@ function describe(album, tags, individuals) {
   if (tagNames.length > 0) {
     parts.push(`${album.tag_match === "all" ? "all tags" : "any tag"}: ${tagNames.join(", ")}`);
   }
+  const excludedNames = names(album.excluded_tag_ids ?? [], tags);
+  if (excludedNames.length > 0) {
+    parts.push(`excluding: ${excludedNames.join(", ")}`);
+  }
   const personNames = names(album.individual_ids, individuals);
   if (personNames.length > 0) {
     parts.push(`${album.individual_match === "all" ? "all of" : "any of"}: ${personNames.join(", ")}`);
@@ -27,6 +32,12 @@ function describe(album, tags, individuals) {
     parts.push(`dates ${album.date_from ?? "…"} to ${album.date_to ?? "…"}`);
   }
   return parts.length > 0 ? parts.join(" · ") : "Empty — add photos, tags, individuals or dates.";
+}
+
+function tagMode(id, included, excluded) {
+  if (included.includes(id)) return "include";
+  if (excluded.includes(id)) return "exclude";
+  return "off";
 }
 
 function toggled(list, id) {
@@ -39,6 +50,7 @@ export default function AlbumHeader({ album, tags = [], individuals = [], onSave
   const [dateFrom, setDateFrom] = useState(album.date_from ?? "");
   const [dateTo, setDateTo] = useState(album.date_to ?? "");
   const [tagIds, setTagIds] = useState(album.tag_ids);
+  const [excludedTagIds, setExcludedTagIds] = useState(album.excluded_tag_ids ?? []);
   const [tagMatch, setTagMatch] = useState(album.tag_match);
   const [individualIds, setIndividualIds] = useState(album.individual_ids);
   const [individualMatch, setIndividualMatch] = useState(album.individual_match);
@@ -52,6 +64,7 @@ export default function AlbumHeader({ album, tags = [], individuals = [], onSave
     setDateFrom(album.date_from ?? "");
     setDateTo(album.date_to ?? "");
     setTagIds(album.tag_ids);
+    setExcludedTagIds(album.excluded_tag_ids ?? []);
     setTagMatch(album.tag_match);
     setIndividualIds(album.individual_ids);
     setIndividualMatch(album.individual_match);
@@ -87,6 +100,7 @@ export default function AlbumHeader({ album, tags = [], individuals = [], onSave
           date_from: dateFrom || null,
           date_to: dateTo || null,
           tag_ids: tagIds,
+          excluded_tag_ids: excludedTagIds,
           tag_match: tagMatch,
           individual_ids: individualIds,
           individual_match: individualMatch,
@@ -134,20 +148,29 @@ export default function AlbumHeader({ album, tags = [], individuals = [], onSave
             <label>
               Match{" "}
               <select value={tagMatch} onChange={(event) => setTagMatch(event.target.value)}>
-                <option value="any">any selected tag</option>
-                <option value="all">all selected tags</option>
+                <option value="any">any included tag</option>
+                <option value="all">all included tags</option>
               </select>
             </label>
             <div className="album-form-choices">
               {tags.length === 0 && <span>No tags created yet.</span>}
               {tags.map((tag) => (
                 <label key={tag.id}>
-                  <input
-                    type="checkbox"
-                    checked={tagIds.includes(tag.id)}
-                    onChange={() => setTagIds((prev) => toggled(prev, tag.id))}
-                  />{" "}
-                  {tag.name}
+                  {tag.name}{" "}
+                  <select
+                    value={tagMode(tag.id, tagIds, excludedTagIds)}
+                    onChange={(event) => {
+                      const mode = event.target.value;
+                      setTagIds((prev) => (mode === "include" ? [...prev.filter((id) => id !== tag.id), tag.id] : prev.filter((id) => id !== tag.id)));
+                      setExcludedTagIds((prev) =>
+                        mode === "exclude" ? [...prev.filter((id) => id !== tag.id), tag.id] : prev.filter((id) => id !== tag.id)
+                      );
+                    }}
+                  >
+                    <option value="off">—</option>
+                    <option value="include">include</option>
+                    <option value="exclude">exclude</option>
+                  </select>
                 </label>
               ))}
             </div>

@@ -275,6 +275,8 @@ def init_db() -> None:
         conn.execute("ALTER TABLE albums ADD COLUMN IF NOT EXISTS transition TEXT NOT NULL DEFAULT 'fade'")
         conn.execute("ALTER TABLE albums ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT FALSE")
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_one_default ON albums ((TRUE)) WHERE is_default")
+        # 'include' | 'exclude' (albums.member_ids).
+        conn.execute("ALTER TABLE album_tags ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'include'")
         conn.execute(
             "CREATE TABLE IF NOT EXISTS album_tokens ("
             "token TEXT PRIMARY KEY, album_id TEXT NOT NULL, label TEXT, "

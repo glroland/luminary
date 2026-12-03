@@ -20,7 +20,10 @@ import { displayUrl } from "./DisplayPage.jsx";
 //
 // Each expanded album also sets how long a remote display shows each image
 // ("slideshow interval", in minutes) and, for admins, lists the access tokens
-// that let a phone/tablet app fetch random images from it.
+// that let a phone/tablet app fetch random images from it, and its tag rules:
+// tags to include (photos with them join the album) and tags to exclude
+// (photos with them are kept out, whatever else put them there -- an album
+// with only exclusions is the whole library minus those tags).
 //
 // `onCreateAlbum(name)`, `onRemovePhotos(albumId, photoIds)` and
 // `onUpdateAlbum(albumId, patch)` return promises; a rejection's message is shown at the top.
@@ -28,6 +31,7 @@ import { displayUrl } from "./DisplayPage.jsx";
 export default function AlbumsPage({
   albums,
   photos,
+  tags = [],
   onBack,
   onOpenPhoto,
   onOpenAlbum,
@@ -72,6 +76,15 @@ export default function AlbumsPage({
   async function handleDefaultChange(albumId, isDefault) {
     try {
       await onUpdateAlbum(albumId, { is_default: isDefault });
+      setError(null);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleTagsChange(albumId, patch) {
+    try {
+      await onUpdateAlbum(albumId, patch);
       setError(null);
     } catch (err) {
       setError(err.message);
@@ -149,9 +162,9 @@ export default function AlbumsPage({
         <>
           <p className="management-hint">
             The default album, if you set one, is what the gallery shows when the page first loads. Expand an
-            album to set its slideshow options or remove photos you added by hand. To add photos, right-click them
-            in the gallery and choose <em>Add to album…</em>; to include photos by tag, person or date, use{" "}
-            <em>Open album</em> &rarr; <em>Edit album</em>.
+            album to set its slideshow options, include or exclude tags, or remove photos you added by hand. To add
+            photos, right-click them in the gallery and choose <em>Add to album…</em>; to include photos by person
+            or date, use <em>Open album</em> &rarr; <em>Edit album</em>.
           </p>
           <ul className="management-individuals">
             {albums.map((album) => {
@@ -193,6 +206,7 @@ export default function AlbumsPage({
 
                   {expanded && (
                     <>
+                      <TagRules album={album} tags={tags} onChange={(patch) => handleTagsChange(album.id, patch)} />
                       <RotationControl album={album} onChange={(minutes) => handleRotationChange(album.id, minutes)} />
                       <TransitionControl
                         album={album}
@@ -283,6 +297,92 @@ function RotationControl({ album, onChange }) {
         minutes
       </label>{" "}
       <span className="management-hint">Used by remote displays (the phone and tablet apps).</span>
+    </div>
+  );
+}
+
+// The album's tag rules: included and excluded tags as removable chips, and
+// a picker to add a tag as either. Every change saves at once as a patch of
+// both lists (a tag is in at most one of them).
+function TagRules({ album, tags, onChange }) {
+  const [tagId, setTagId] = useState("");
+  const [mode, setMode] = useState("include");
+  const included = album.tag_ids ?? [];
+  const excluded = album.excluded_tag_ids ?? [];
+  const nameOf = (id) => tags.find((tag) => tag.id === id)?.name ?? id;
+  const available = tags.filter((tag) => !included.includes(tag.id) && !excluded.includes(tag.id));
+
+  function save(nextIncluded, nextExcluded) {
+    onChange({ tag_ids: nextIncluded, excluded_tag_ids: nextExcluded });
+  }
+
+  function handleAdd(event) {
+    event.preventDefault();
+    if (!tagId) return;
+    if (mode === "exclude") save(included, [...excluded, tagId]);
+    else save([...included, tagId], excluded);
+    setTagId("");
+  }
+
+  function chips(ids, kind) {
+    return ids.map((id) => (
+      <span key={id} className={`album-tag-chip album-tag-chip-${kind}`}>
+        {kind === "exclude" ? "not " : ""}
+        {nameOf(id)}
+        <button
+          type="button"
+          onClick={() =>
+            kind === "exclude"
+              ? save(included, excluded.filter((other) => other !== id))
+              : save(included.filter((other) => other !== id), excluded)
+          }
+          aria-label={`Remove ${kind === "exclude" ? "exclusion" : "tag"} ${nameOf(id)} from ${album.name}`}
+        >
+          ×
+        </button>
+      </span>
+    ));
+  }
+
+  return (
+    <div className="management-individual-faces">
+      <h3>Tags</h3>
+      <div className="album-tag-chips">
+        {included.length === 0 && excluded.length === 0 ? (
+          <span className="management-hint">No tag rules.</span>
+        ) : (
+          <>
+            {chips(included, "include")}
+            {chips(excluded, "exclude")}
+          </>
+        )}
+      </div>
+      {included.length > 1 && (
+        <p className="management-hint">
+          Included tags match {album.tag_match === "all" ? "all" : "any"} of them (change in <em>Edit album</em>).
+        </p>
+      )}
+      {tags.length === 0 ? (
+        <p className="management-hint">No tags created yet.</p>
+      ) : (
+        <form className="album-tag-add" onSubmit={handleAdd}>
+          <select value={tagId} onChange={(event) => setTagId(event.target.value)} aria-label={`Tag to add to ${album.name}`}>
+            <option value="">Choose a tag…</option>
+            {available.map((tag) => (
+              <option key={tag.id} value={tag.id}>
+                {tag.name}
+              </option>
+            ))}
+          </select>{" "}
+          <select value={mode} onChange={(event) => setMode(event.target.value)} aria-label={`Include or exclude for ${album.name}`}>
+            <option value="include">Include</option>
+            <option value="exclude">Exclude</option>
+          </select>{" "}
+          <button type="submit" disabled={!tagId}>
+            Add
+          </button>
+        </form>
+      )}
     </div>
   );
 }

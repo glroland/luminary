@@ -54,6 +54,38 @@ describe("AlbumsPage", () => {
     expect(screen.getByText(/No albums yet\. Create one above/)).toBeInTheDocument();
   });
 
+  it("adds an included or excluded tag, and removes one", async () => {
+    const tags = [
+      { id: "t1", name: "Beach" },
+      { id: "t2", name: "Blurry" },
+      { id: "t3", name: "Pets" },
+    ];
+    const albums = [{ ...ALBUMS[0], tag_ids: ["t1"], excluded_tag_ids: [] }];
+    const { onUpdateAlbum } = setup({ albums, tags });
+    fireEvent.click(screen.getByRole("button", { name: "Expand Summer" }));
+    // Only tags not already used are offered.
+    const picker = screen.getByLabelText("Tag to add to Summer");
+    expect([...picker.options].map((o) => o.textContent)).toEqual(["Choose a tag…", "Blurry", "Pets"]);
+    fireEvent.change(picker, { target: { value: "t2" } });
+    fireEvent.change(screen.getByLabelText("Include or exclude for Summer"), { target: { value: "exclude" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() =>
+      expect(onUpdateAlbum).toHaveBeenCalledWith("a1", { tag_ids: ["t1"], excluded_tag_ids: ["t2"] })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove tag Beach from Summer" }));
+    await waitFor(() => expect(onUpdateAlbum).toHaveBeenLastCalledWith("a1", { tag_ids: [], excluded_tag_ids: [] }));
+  });
+
+  it("shows exclusions as removable chips", async () => {
+    const tags = [{ id: "t2", name: "Blurry" }];
+    const albums = [{ ...ALBUMS[0], tag_ids: [], excluded_tag_ids: ["t2"] }];
+    const { onUpdateAlbum } = setup({ albums, tags });
+    fireEvent.click(screen.getByRole("button", { name: "Expand Summer" }));
+    expect(screen.getByText(/not Blurry/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove exclusion Blurry from Summer" }));
+    await waitFor(() => expect(onUpdateAlbum).toHaveBeenCalledWith("a1", { tag_ids: [], excluded_tag_ids: [] }));
+  });
+
   it("shows the help text only once there is an album", () => {
     const { unmount } = render(
       <AlbumsPage albums={[]} photos={[]} onBack={() => {}} onOpenPhoto={() => {}} onOpenAlbum={() => {}} />,

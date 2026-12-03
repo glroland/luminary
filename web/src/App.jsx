@@ -1066,6 +1066,7 @@ export default function App() {
           <AlbumsPage
             albums={albums}
             photos={photos}
+            tags={tags}
             onBack={() => setView("gallery")}
             onCreateAlbum={handleCreateEmptyAlbum}
             onRemovePhotos={handleRemoveFromAlbumById}

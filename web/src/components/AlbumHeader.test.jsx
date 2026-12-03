@@ -41,6 +41,11 @@ describe("AlbumHeader", () => {
     expect(summary).toHaveTextContent("dates 2024-06-01 to 2024-08-31");
   });
 
+  it("summarises excluded tags", () => {
+    render(<AlbumHeader album={{ ...ALBUM, tag_ids: [], excluded_tag_ids: ["t2"] }} tags={TAGS} individuals={PEOPLE} />);
+    expect(screen.getByText(/42 photos/)).toHaveTextContent("excluding: Pets");
+  });
+
   it("is read-only without handlers", () => {
     render(<AlbumHeader album={ALBUM} tags={TAGS} individuals={PEOPLE} />);
     expect(screen.queryByRole("button", { name: "Edit album" })).not.toBeInTheDocument();
@@ -50,7 +55,7 @@ describe("AlbumHeader", () => {
     const { onSave } = setup();
     fireEvent.click(screen.getByRole("button", { name: "Edit album" }));
     fireEvent.change(screen.getByLabelText("To"), { target: { value: "" } });
-    fireEvent.click(screen.getByLabelText("Pets"));
+    fireEvent.change(screen.getByLabelText("Pets"), { target: { value: "exclude" } });
     fireEvent.change(screen.getAllByLabelText(/Match/)[0], { target: { value: "all" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
@@ -58,7 +63,8 @@ describe("AlbumHeader", () => {
         name: "Summer 2024",
         date_from: "2024-06-01",
         date_to: null,
-        tag_ids: ["t1", "t2"],
+        tag_ids: ["t1"],
+        excluded_tag_ids: ["t2"],
         tag_match: "all",
         individual_ids: ["p1", "p2"],
         individual_match: "all",

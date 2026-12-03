@@ -121,6 +121,60 @@ def test_tag_match_any_vs_all(client):
     assert ids(client, all_album) == [both]
 
 
+def test_album_with_only_an_excluded_tag_is_everything_else(client):
+    kept, dropped, undated = add_photo(datetime(2024, 1, 1)), add_photo(datetime(2024, 1, 2)), add_photo()
+    tag = tags.create_tag("private")
+    tags.tag_photo(dropped, tag["id"])
+    album = make_album(client, excluded_tag_ids=[tag["id"]])
+    assert album["excluded_tag_ids"] == [tag["id"]] and album["tag_ids"] == []
+    assert ids(client, album) == [kept, undated]
+    assert album["photo_count"] == 2
+
+
+def test_excluded_tag_filters_every_source(client):
+    by_tag, by_tag_excluded, by_hand_excluded = add_photo(), add_photo(), add_photo()
+    include, exclude = tags.create_tag("beach"), tags.create_tag("blurry")
+    for photo in (by_tag, by_tag_excluded):
+        tags.tag_photo(photo, include["id"])
+    for photo in (by_tag_excluded, by_hand_excluded):
+        tags.tag_photo(photo, exclude["id"])
+    album = make_album(client, tag_ids=[include["id"]], excluded_tag_ids=[exclude["id"]])
+    client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [by_hand_excluded]})
+    assert ids(client, album) == [by_tag]
+
+
+def test_excluded_tag_with_a_date_range(client):
+    inside, inside_excluded = add_photo(datetime(2024, 6, 1)), add_photo(datetime(2024, 6, 2))
+    add_photo(datetime(2023, 6, 1))
+    tag = tags.create_tag("x")
+    tags.tag_photo(inside_excluded, tag["id"])
+    album = make_album(client, excluded_tag_ids=[tag["id"]], date_from="2024-01-01")
+    assert ids(client, album) == [inside]
+
+
+def test_tag_mode_patch_and_validation(client):
+    t1, t2 = tags.create_tag("a"), tags.create_tag("b")
+    album = make_album(client, tag_ids=[t1["id"]])
+    # Patching only the exclusions keeps the inclusions, and vice versa.
+    patched = client.patch(f"/api/albums/{album['id']}", json={"excluded_tag_ids": [t2["id"]]}).json()
+    assert patched["tag_ids"] == [t1["id"]] and patched["excluded_tag_ids"] == [t2["id"]]
+    patched = client.patch(f"/api/albums/{album['id']}", json={"tag_ids": []}).json()
+    assert patched["tag_ids"] == [] and patched["excluded_tag_ids"] == [t2["id"]]
+    # Moving a tag from exclude to include in one patch is fine; both at once isn't.
+    patched = client.patch(
+        f"/api/albums/{album['id']}", json={"tag_ids": [t2["id"]], "excluded_tag_ids": []}
+    ).json()
+    assert patched["tag_ids"] == [t2["id"]] and patched["excluded_tag_ids"] == []
+    assert client.patch(f"/api/albums/{album['id']}", json={"excluded_tag_ids": [t2["id"]]}).status_code == 422
+    assert client.post(
+        "/api/albums", json={"name": "y", "tag_ids": [t1["id"]], "excluded_tag_ids": [t1["id"]]}
+    ).status_code == 422
+    # Deleting a tag removes its exclusion too.
+    client.patch(f"/api/albums/{album['id']}", json={"tag_ids": [], "excluded_tag_ids": [t1["id"]]})
+    client.delete(f"/api/tags/{t1['id']}")
+    assert client.get(f"/api/albums/{album['id']}").json()["excluded_tag_ids"] == []
+
+
 def test_individual_match_all(client):
     both, only_one = add_photo(), add_photo()
     p1 = client.post("/api/individuals", json={"name": "A"}).json()["id"]

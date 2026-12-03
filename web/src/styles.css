@@ -3256,3 +3256,38 @@ textarea {
     transition: none;
   }
 }
+
+/* Album tag rules (AlbumsPage.jsx's TagRules). */
+.album-tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.4rem 0;
+}
+
+.album-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.25rem 0.1rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.85rem;
+}
+
+.album-tag-chip-exclude {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.album-tag-chip button {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 0.2rem;
+}
+
+.album-tag-add {
+  margin-top: 0.25rem;
+}

@@ -111,6 +111,14 @@
             ],
             "title": "Date To"
           },
+          "excluded_tag_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Tag Ids",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -451,6 +459,14 @@
               }
             ],
             "title": "Date To"
+          },
+          "excluded_tag_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Tag Ids",
+            "type": "array"
           },
           "individual_ids": {
             "default": [],
@@ -2594,6 +2610,20 @@
               }
             ],
             "title": "Date To"
+          },
+          "excluded_tag_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded Tag Ids"
           },
           "individual_ids": {
             "anyOf": [

@@ -507,6 +507,9 @@ class Album(BaseModel):
     # The album the gallery opens on when the page first loads (at most one).
     is_default: bool = False
     tag_ids: list[str] = []
+    # Tags whose photos are removed from the album (applied after everything
+    # else; with no other source, the album starts from the whole library).
+    excluded_tag_ids: list[str] = []
     individual_ids: list[str] = []
     # Photos added by hand, and the album's current total (computed now).
     manual_photo_count: int = 0
@@ -531,6 +534,7 @@ class CreateAlbumRequest(BaseModel):
     rotation_minutes: int = 15
     transition: str = "fade"
     tag_ids: list[str] = []
+    excluded_tag_ids: list[str] = []
     individual_ids: list[str] = []
 
 
@@ -547,6 +551,7 @@ class UpdateAlbumRequest(BaseModel):
     # True makes this the default album (clearing any other); false clears it.
     is_default: Optional[bool] = None
     tag_ids: Optional[list[str]] = None
+    excluded_tag_ids: Optional[list[str]] = None
     individual_ids: Optional[list[str]] = None
 
 

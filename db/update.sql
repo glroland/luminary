@@ -181,3 +181,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_album_tokens_one_default ON album_tokens (
 -- At most one (albums.update_album moves the flag).
 ALTER TABLE albums ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_one_default ON albums ((TRUE)) WHERE is_default;
+-- Album tags are include (the default: photos with the tag join the album)
+-- or exclude (photos with the tag are removed from it, whatever else put
+-- them there; an album with no other source starts from every photo).
+ALTER TABLE album_tags ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'include';
