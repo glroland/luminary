@@ -145,6 +145,7 @@ def test_photo_facts_gathers_distinct_sorted_individual_names(client):
         "filename": "party.jpg",
         "vlm_description": "a party",
         "location_name": "Boone, NC",
+        "media_kind": "image",
         "individuals": ["Alice", "Bob"],
         "pets": [],
     }
