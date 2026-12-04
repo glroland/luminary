@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale as scaleDraw
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -46,6 +48,18 @@ private val DancingScript = FontFamily(Font(R.font.dancing_script_bold, FontWeig
 private val Ember = Color(0xFFFF8A1F)
 private val Cream = Color(0xFFFFF3AE)
 
+/** Size of the title (lantern + wordmark) at scale 1, and how much of the screen it may grow to fill. */
+private const val TITLE_BASE_WIDTH_DP = 310f
+private const val TITLE_BASE_HEIGHT_DP = 112f
+private const val TITLE_WIDTH_FRACTION = 0.75f
+private const val TITLE_HEIGHT_FRACTION = 0.55f
+
+/** How much to enlarge the title for a screen of the given size; never below its base size. */
+fun titleScale(screenWidthDp: Float, screenHeightDp: Float): Float = minOf(
+    screenWidthDp * TITLE_WIDTH_FRACTION / TITLE_BASE_WIDTH_DP,
+    screenHeightDp * TITLE_HEIGHT_FRACTION / TITLE_BASE_HEIGHT_DP,
+).coerceAtLeast(1f)
+
 /** One line describing what the first load is doing, for the bottom of the splash. */
 fun splashStatus(state: SlideshowUiState): String = when (state) {
     SlideshowUiState.Loading -> "Loading first image…"
@@ -59,23 +73,26 @@ fun splashStatus(state: SlideshowUiState): String = when (state) {
 @Composable
 fun SplashScreen(status: String, modifier: Modifier = Modifier) {
     val year = remember { Calendar.getInstance().get(Calendar.YEAR) }
-    Box(modifier.fillMaxSize().background(Color.Black)) {
+    BoxWithConstraints(modifier.fillMaxSize().background(Color.Black)) {
+        val scale = titleScale(maxWidth.value, maxHeight.value)
+        // Sized in dp so a large system font setting can't push the wordmark off screen.
+        val titleSize = with(LocalDensity.current) { (56f * scale).dp.toSp() }
         Column(
             Modifier.align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Lantern(Modifier.width(96.dp))
+                Lantern(Modifier.width((96f * scale).dp))
                 Text(
                     "Luminary",
                     style = TextStyle(
                         fontFamily = DancingScript,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 56.sp,
+                        fontSize = titleSize,
                         brush = Brush.verticalGradient(listOf(Cream, Ember)),
-                        shadow = Shadow(Color(0x99FF7814), Offset.Zero, 18f),
+                        shadow = Shadow(Color(0x99FF7814), Offset.Zero, 18f * scale),
                     ),
-                    modifier = Modifier.padding(start = 4.dp),
+                    modifier = Modifier.padding(start = (4f * scale).dp),
                 )
             }
             Text(
