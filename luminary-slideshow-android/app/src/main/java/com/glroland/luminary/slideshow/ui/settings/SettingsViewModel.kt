@@ -25,6 +25,7 @@ import com.glroland.luminary.slideshow.data.checkServerUrl
 import com.glroland.luminary.slideshow.data.checkToken
 import com.glroland.luminary.slideshow.data.describeTestResult
 import com.glroland.luminary.slideshow.data.isTestSuccess
+import com.glroland.luminary.slideshow.data.parseDisplayLink
 import android.util.Log
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Job
@@ -43,6 +44,17 @@ data class SettingsForm(
     val kenBurns: Boolean = false,
     val orientation: ScreenOrientation = ScreenOrientation.DEFAULT,
 )
+
+/**
+ * A display link pasted into the URL or token field fills in both. Only when the link arrives in one
+ * edit: one being typed out already had its `#token=` before, and isn't cut off mid-token.
+ */
+internal fun fillFromDisplayLink(before: SettingsForm, after: SettingsForm): SettingsForm {
+    fun pasted(old: String, new: String) =
+        if (new != old && "#token=" !in old) parseDisplayLink(new) else null
+    val link = pasted(before.url, after.url) ?: pasted(before.token, after.token) ?: return after
+    return after.copy(url = link.serverUrl, token = link.token)
+}
 
 data class FormErrors(
     val url: String? = null,
@@ -126,7 +138,7 @@ class SettingsViewModel(
 
     fun update(change: (SettingsForm) -> SettingsForm) {
         edited = true
-        form = change(form)
+        form = fillFromDisplayLink(form, change(form))
         testOutcome = null
         saveError = null
     }

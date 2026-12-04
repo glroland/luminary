@@ -8,12 +8,15 @@ interval elapses. It only reads: it uses `GET /api/remote/album/image` and nothi
 
 In the Luminary web UI open **Albums**, expand the album, and look at its token
 list. Every album has a default token. Either copy the token itself, or use
-**Copy link** and take what follows `#token=` in the link. Anyone holding the token
+**Copy link** and paste the whole link into the app (see below). Anyone holding the token
 can see the album, so treat it like a password; regenerating or deleting it in the
 web UI cuts the tablet off (the app then shows "Token rejected. Open Settings", and keeps re-checking
 about once a minute in case the rejection was temporary).
 
 ## Settings
+
+Pasting the whole copied display link (`https://.../display#token=...`) into **Server URL** or
+**Display token** fills in both; the same works at the URL prompt of `make configure`, `install`, `run` and `kiosk`, or as `LUMINARY_URL`.
 
 Open them with a **2 second long-press** anywhere on the slideshow, or tap once to
 show a gear for a few seconds. On first launch (nothing configured) Settings opens by itself, and it
@@ -86,6 +89,9 @@ stock launcher (or to a specific one with `make unkiosk LAUNCHER=<package>`), le
 ./gradlew assembleDebug
 ./gradlew test
 ```
+
+`make clean` purges everything a build leaves in this directory: outputs, the project's Gradle and
+Kotlin caches, and any APK not yet published with `make release`. The next build starts from scratch.
 
 Note: the network security config permits cleartext traffic, because the server
 address is user-entered (typically a LAN host) and can't be listed in advance.

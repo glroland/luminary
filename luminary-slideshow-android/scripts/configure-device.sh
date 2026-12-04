@@ -46,6 +46,19 @@ device_url=$2
 last_url=$(sed -n 's/^url=//p' "$remembered" 2>/dev/null || true)
 default_url=${device_url:-$last_url}
 
+# A display link (the web UI's "Copy link", <server url>/display#token=<token>) pasted as the URL sets
+# both: splits $url, and fills $token unless one was given. The token is never remembered with the URL.
+split_display_link() {
+    case $url in
+        */display'#token='* | */display/'#token='*)
+            [ -n "$token" ] || token=${url##*'#token='}
+            url=${url%'#token='*}
+            url=${url%/}
+            url=${url%/display}
+            ;;
+    esac
+}
+
 interactive=false
 if [ -t 0 ] && [ -z "${LUMINARY_URL:-}${LUMINARY_TOKEN:-}" ]; then interactive=true; fi
 
@@ -62,11 +75,14 @@ while :; do
     url=${LUMINARY_URL:-}
     token=${LUMINARY_TOKEN:-}
     if $interactive; then
-        printf 'Server URL [%s]: ' "${default_url:-none}"
+        printf 'Server URL or display link [%s]: ' "${default_url:-none}"
         read -r url || true
         url=${url:-$default_url}
         url=$(printf '%s' "$url" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+        split_display_link
         [ -n "$url" ] && default_url=$url # offered again if this attempt is refused
+    fi
+    if $interactive && [ -z "$token" ]; then
         stty -echo 2>/dev/null || true # before the prompt, so even a quick paste isn't shown
         if [ -n "$device_hint" ]; then
             printf 'Display token [keep ...%s]: ' "$device_hint"
@@ -79,6 +95,7 @@ while :; do
     fi
 
     url=$(printf '%s' "$url" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    split_display_link
     token=$(printf '%s' "$token" | tr -d '[:space:]')
     case $url in *"'"*) echo "The URL can't contain a quote." >&2; $interactive && continue; exit 1 ;; esac
     case $token in *[!A-Za-z0-9_-]*) echo "The token can only contain letters, digits, _ and -." >&2; $interactive && continue; exit 1 ;; esac

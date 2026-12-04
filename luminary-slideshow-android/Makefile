@@ -94,10 +94,18 @@ release: test build ## Publish a GitHub release android-<timestamp> with the APK
 	@command -v gh >/dev/null || { echo "Install the GitHub CLI first: brew install gh && gh auth login"; exit 1; }
 	@[ -z "$$(git status --porcelain)" ] || { echo "Uncommitted changes: commit them first."; exit 1; }
 	git push origin HEAD
+	mkdir -p build
 	cp $(APK) build/luminary-slideshow-$(STAMP).apk
 	gh release create android-$(STAMP) build/luminary-slideshow-$(STAMP).apk \
 		--target $$(git rev-parse HEAD) --title "Luminary Slideshow $(STAMP)" --generate-notes
 	@echo "Released android-$(STAMP)"
 
-clean: ## Delete build outputs
-	$(GRADLE) clean
+# Everything a build writes inside this directory; all of it is gitignored or regenerated. APKs not yet
+# published by `make release` go too. Settings (local.properties, .device.properties, .idea), the shared
+# ~/.gradle cache, the emulator and installed apps are left alone. Plain rm, so it works even when
+# Gradle itself can't run.
+CLEAN_DIRS := build app/build app/release app/debug .gradle .kotlin .externalNativeBuild app/.externalNativeBuild \
+	.cxx app/.cxx captures
+
+clean: ## Purge all build outputs, project build caches and unpublished APKs
+	rm -rf $(CLEAN_DIRS)

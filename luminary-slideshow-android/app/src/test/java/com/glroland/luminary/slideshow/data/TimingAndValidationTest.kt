@@ -46,6 +46,23 @@ class TimingAndValidationTest {
     }
 
     @Test
+    fun `display link splits into server url and token`() {
+        val token = "abcDEF123_-abcDEF"
+        assertEquals(
+            DisplayLink("https://a.example.com", token),
+            parseDisplayLink(" https://a.example.com/display#token=$token\n"),
+        )
+        assertEquals(
+            DisplayLink("http://192.168.1.5:8080/photos", token),
+            parseDisplayLink("http://192.168.1.5:8080/photos/display/#token=$token"),
+        )
+        assertNull(parseDisplayLink("https://a.example.com"))
+        assertNull(parseDisplayLink("https://a.example.com/display#token=short"))
+        assertNull(parseDisplayLink("a.example.com/display#token=$token"))
+        assertNull(parseDisplayLink("https://a.example.com/other#token=$token"))
+    }
+
+    @Test
     fun `token validation`() {
         assertNull(checkToken("abcDEF123_-abcDEF"))
         assertNull(checkToken("  abcDEF123_-abcDEF  "))

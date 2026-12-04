@@ -132,7 +132,7 @@ fun SettingsScreen(
                             "Plain http: the token is sent unencrypted. Use https if you can."
                         else -> null
                     }
-                    if (text != null) Text(text)
+                    Text(text ?: "A copied display link fills in the token too.")
                 },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 modifier = Modifier.fillMaxWidth(),

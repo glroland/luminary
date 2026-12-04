@@ -21,6 +21,18 @@ fun checkServerUrl(raw: String): UrlCheck {
 
 private val TOKEN_REGEX = Regex("^[A-Za-z0-9_-]{16,128}$")
 
+/** A display link as the web UI's "Copy link" gives it: `<server url>/display#token=<token>`. */
+data class DisplayLink(val serverUrl: String, val token: String)
+
+private val DISPLAY_LINK_REGEX = Regex("^(.+?)/display/?#token=([^#&]+)$")
+
+/** [raw] split into its server URL and token, or null unless it's a display link with both valid. */
+fun parseDisplayLink(raw: String): DisplayLink? {
+    val (base, token) = DISPLAY_LINK_REGEX.matchEntire(raw.trim())?.destructured ?: return null
+    val url = checkServerUrl(base) as? UrlCheck.Ok ?: return null
+    return if (checkToken(token) == null) DisplayLink(url.url, token) else null
+}
+
 fun checkToken(raw: String): String? = when {
     raw.isBlank() -> "Enter the display token"
     !TOKEN_REGEX.matches(raw.trim()) -> "16-128 characters: letters, digits, _ and -"
