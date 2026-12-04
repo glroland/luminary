@@ -21,7 +21,7 @@ describe("DisplayPage", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     window.history.replaceState(null, "", `/display#token=${TOKEN}`);
-    URL.createObjectURL = vi.fn((blob) => `blob:fake-${Math.random()}`);
+    URL.createObjectURL = vi.fn(() => `blob:fake-${Math.random()}`);
     URL.revokeObjectURL = vi.fn();
   });
   afterEach(() => {

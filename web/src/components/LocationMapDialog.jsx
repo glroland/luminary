@@ -43,7 +43,6 @@ export default function LocationMapDialog({ photos, initialSelection = null, onA
       map.remove();
       mapRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {

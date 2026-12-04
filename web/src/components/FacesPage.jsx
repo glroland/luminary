@@ -45,7 +45,6 @@ export default function FacesPage({ individuals, photos, onBack, onOpenPhoto, re
     if (reloadKey === 0) return;
     fetchedRef.current.forEach(loadFaces);
     if (addingFor) loadUnmatched();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reloadKey]);
 
   function toggleExpanded(personId) {
