@@ -29,8 +29,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
@@ -99,6 +101,14 @@ class SlideshowViewModel(
     /** Emits when Settings must be completed before anything can be shown (first launch, damaged settings...). */
     val setupRequests: Flow<Unit> = _setupRequests.receiveAsFlow()
 
+    /** Counts [requestNext] calls; the loop compares it with what it has already answered. */
+    private val nextRequests = MutableStateFlow(0L)
+
+    /** The user wants another photo now: cuts the current wait short (but never a server's throttle). */
+    fun requestNext() {
+        nextRequests.value++
+    }
+
     private var loadedFor: String? = null
     private var currentPhotoId: String? = null
 
@@ -150,11 +160,18 @@ class SlideshowViewModel(
         var wakeOnNetwork = false
         var failures = 0 // in a row; drives the quick retries while there's no photo yet
         var networkSeen = networkChanges.value
+        var nextSeen = nextRequests.value // requests made before this start are moot: it fetches anyway
+        var throttled = false
 
         while (true) {
             if (pending == null) {
-                waitToFetch(fetchAt, wakeOnNetwork, networkSeen)
+                // A throttled wait is the server's to decide, so the user can't cut it short.
+                if (throttled) delayUntil(fetchAt) else waitToFetch(fetchAt, wakeOnNetwork, networkSeen, nextSeen)
+                if (throttled) nextSeen = nextRequests.value
+                throttled = false
                 wakeOnNetwork = false
+                // Asked for another photo: the current one's time is up.
+                if (nextRequests.value != nextSeen) deadline = minOf(deadline, clock())
 
                 // Read afresh every time, so a settings change applies to the very next load.
                 val settings = when (val s = settingsRepository.state.first()) {
@@ -197,6 +214,7 @@ class SlideshowViewModel(
                         if (bitmap == null) {
                             val detail = "Content-Type: ${r.contentType ?: "none"}, ${r.bytes.size} bytes"
                             reportProblem("Couldn't decode the image, retrying", detail)
+                            nextSeen = nextRequests.value // this attempt was the answer to any request
                             val wait = nextRetry(++failures, retryMs)
                             Log.w(TAG, "Couldn't decode the image ($detail); next try in ${wait / 1000} s")
                             fetchAt = clock() + wait
@@ -213,7 +231,8 @@ class SlideshowViewModel(
                     is FetchResult.Empty -> {
                         failures = 0
                         _offlineReason.value = null
-                        delayUntil(deadline)
+                        delayUntilOrNext(deadline, nextSeen)
+                        nextSeen = nextRequests.value
                         currentPhotoId = null
                         _state.value = SlideshowUiState.Empty
                         deadline = clock()
@@ -222,6 +241,7 @@ class SlideshowViewModel(
                     FetchResult.Unauthorized -> {
                         // Keep checking: a 401 can be temporary (a proxy in front of the server, a restore).
                         failures = 0
+                        nextSeen = nextRequests.value
                         _offlineReason.value = null
                         currentPhotoId = null
                         _state.value = SlideshowUiState.Unauthorized
@@ -233,8 +253,11 @@ class SlideshowViewModel(
                         val wait = r.retryAfterSeconds?.coerceAtMost(MAX_RETRY_AFTER_SECONDS)?.times(1000L)
                             ?: retryMs
                         fetchAt = clock() + wait
+                        nextSeen = nextRequests.value
+                        throttled = true
                     }
                     is FetchResult.Failure -> {
+                        nextSeen = nextRequests.value
                         reportProblem(
                             if (r.kind == FailureKind.Network) "Can't reach the server, retrying" else r.message,
                             r.detail,
@@ -248,8 +271,9 @@ class SlideshowViewModel(
                 continue
             }
 
-            // A next image is ready: hold it until the current one's time is up, then swap.
-            delayUntil(deadline)
+            // A next image is ready: hold it until the current one's time is up (or it's asked for), then swap.
+            delayUntilOrNext(deadline, nextSeen)
+            nextSeen = nextRequests.value
             val next: Pending = pending
             pending = null
             currentPhotoId = next.slide.photoId
@@ -271,22 +295,34 @@ class SlideshowViewModel(
         }
     }
 
+    /** Waits until [timeMs], or until [requestNext] is called after [nextSeen]. */
+    private suspend fun delayUntilOrNext(timeMs: Long, nextSeen: Long) {
+        val wait = timeMs - clock()
+        if (wait > 0) withTimeoutOrNull(wait) { nextRequests.first { it != nextSeen } }
+    }
+
     /**
-     * Waits until [fetchAt], or, after a network/server failure, until a network has (re)appeared since
+     * Waits until [fetchAt] (or a [requestNext] after [nextSeen]), or, after a network/server failure, until a network has (re)appeared since
      * [networkSeen], then a short settle so DNS/DHCP are ready, never sooner than [MIN_NETWORK_RETRY_MS]
      * after the failed attempt.
      */
-    private suspend fun waitToFetch(fetchAt: Long, wakeOnNetwork: Boolean, networkSeen: Long) {
+    private suspend fun waitToFetch(fetchAt: Long, wakeOnNetwork: Boolean, networkSeen: Long, nextSeen: Long) {
         if (!wakeOnNetwork) {
-            delayUntil(fetchAt)
+            delayUntilOrNext(fetchAt, nextSeen)
             return
         }
         val failedAt = clock()
         val woke = withTimeoutOrNull((fetchAt - clock()).coerceAtLeast(0)) {
-            networkChanges.first { it != networkSeen }
+            merge(networkChanges.filter { it != networkSeen }, nextRequests.filter { it != nextSeen }).first()
         } != null
-        if (woke) delayUntil(minOf(fetchAt, maxOf(clock() + NETWORK_SETTLE_MS, failedAt + MIN_NETWORK_RETRY_MS)))
-        else delayUntil(fetchAt)
+        if (woke && nextRequests.value == nextSeen) {
+            delayUntilOrNext(
+                minOf(fetchAt, maxOf(clock() + NETWORK_SETTLE_MS, failedAt + MIN_NETWORK_RETRY_MS)),
+                nextSeen,
+            )
+        } else if (!woke) {
+            delayUntilOrNext(fetchAt, nextSeen)
+        }
     }
 
     private suspend fun delayUntil(timeMs: Long) {

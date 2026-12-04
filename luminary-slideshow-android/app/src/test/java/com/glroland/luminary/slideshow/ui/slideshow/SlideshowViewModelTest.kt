@@ -179,6 +179,51 @@ class SlideshowViewModelTest {
     }
 
     @Test
+    fun `asking for the next image cuts a wait short, once`() = runTest(dispatcher) {
+        save()
+        script += FetchResult.Empty(600)
+        val vm = vm()
+        start(vm)
+        testScheduler.runCurrent()
+        vm.requestNext()
+        testScheduler.runCurrent()
+        assertEquals(2, calls.size)
+        testScheduler.advanceTimeBy(599_000)
+        assertEquals(2, calls.size)
+    }
+
+    @Test
+    fun `asking for the next image retries a network failure at once`() = runTest(dispatcher) {
+        save(retrySeconds = 300)
+        script += FetchResult.Failure(FailureKind.Network, "x")
+        val vm = vm()
+        start(vm)
+        testScheduler.runCurrent()
+        vm.requestNext()
+        testScheduler.runCurrent()
+        assertEquals(2, calls.size)
+        testScheduler.advanceTimeBy(4_000) // the failed answer doesn't trigger yet another try
+        assertEquals(2, calls.size)
+    }
+
+    @Test
+    fun `asking for the next image doesn't override a throttle`() = runTest(dispatcher) {
+        save()
+        script += FetchResult.Throttled(120)
+        script += FetchResult.Empty(600)
+        val vm = vm()
+        start(vm)
+        testScheduler.runCurrent()
+        vm.requestNext()
+        testScheduler.advanceTimeBy(119_000)
+        assertEquals(1, calls.size)
+        testScheduler.advanceTimeBy(1_001)
+        assertEquals(2, calls.size)
+        testScheduler.advanceTimeBy(500_000)
+        assertEquals(2, calls.size)
+    }
+
+    @Test
     fun `an undecodable image is retried`() = runTest(dispatcher) {
         save()
         script += FetchResult.Image(byteArrayOf(1, 2, 3), "text/html", "p1", 60)

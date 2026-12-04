@@ -19,7 +19,10 @@ Pasting the whole copied display link (`https://.../display#token=...`) into **S
 **Display token** fills in both; the same works at the URL prompt of `make configure`, `install`, `run` and `kiosk`, or as `LUMINARY_URL`.
 
 Open them with a **2 second long-press** anywhere on the slideshow, or tap once to
-show a gear for a few seconds. On first launch (nothing configured) Settings opens by itself, and it
+show the overlay for a few seconds and press the gear (top right). The overlay also has an
+**exit** button (top left) and a **next image** button (centre, while a photo is up); while it's
+open, a tap anywhere other than the gear and exit asks for another photo and keeps the overlay up.
+If the slideshow is the tablet's home screen, Android starts it again right after exit. On first launch (nothing configured) Settings opens by itself, and it
 also does when the saved settings are damaged or can no longer be used (e.g. the device's key store
 was reset, so the token can't be decrypted): whatever could be read is filled in, a note says what
 happened, and there is no Cancel and Back does nothing until a valid Save. Save is only enabled

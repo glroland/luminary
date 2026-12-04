@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -53,10 +55,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -68,7 +72,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val LONG_PRESS_MS = 2_000L
-private const val GEAR_VISIBLE_MS = 4_000L
+private const val OVERLAY_VISIBLE_MS = 4_000L
 private const val CROSSFADE_MS = 1_000
 
 @Composable
@@ -105,12 +109,12 @@ fun SlideshowScreen(
     }
 
     var tapCount by remember { mutableIntStateOf(0) }
-    var gearVisible by remember { mutableStateOf(false) }
+    var overlayVisible by remember { mutableStateOf(false) }
     LaunchedEffect(tapCount) {
         if (tapCount > 0) {
-            gearVisible = true
-            delay(GEAR_VISIBLE_MS)
-            gearVisible = false
+            overlayVisible = true
+            delay(OVERLAY_VISIBLE_MS)
+            overlayVisible = false
         }
     }
 
@@ -129,6 +133,9 @@ fun SlideshowScreen(
                         onOpenSettings()
                         waitForUpOrCancellation()
                     } else if (up != null) {
+                        // The first tap opens the overlay; while it's open a tap asks for another photo.
+                        // (Its buttons consume their own taps, so those never get here.)
+                        if (overlayVisible && splashDone) viewModel.requestNext()
                         tapCount++
                     }
                 }
@@ -196,9 +203,9 @@ fun SlideshowScreen(
             OfflineIcon()
         }
 
-        // A tap (which shows the gear) also says why the red icon is up.
+        // A tap (which shows the overlay) also says why the red icon is up.
         AnimatedVisibility(
-            visible = offline && gearVisible && splashDone && state is SlideshowUiState.Showing,
+            visible = offline && overlayVisible && splashDone && state is SlideshowUiState.Showing,
             enter = fadeIn(),
             exit = fadeOut(tween(600)),
             modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 72.dp, bottom = 20.dp),
@@ -211,18 +218,50 @@ fun SlideshowScreen(
         }
 
         AnimatedVisibility(
-            visible = gearVisible && splashDone,
+            visible = overlayVisible && splashDone,
+            enter = fadeIn(),
+            exit = fadeOut(tween(600)),
+            modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
+        ) {
+            OverlayButton(Icons.Default.Close, "Exit app", onClick = { activity?.finishAndRemoveTask() })
+        }
+
+        // Only over a photo: the message screens have their own text and button in the centre.
+        AnimatedVisibility(
+            visible = overlayVisible && splashDone && state is SlideshowUiState.Showing,
+            enter = fadeIn(),
+            exit = fadeOut(tween(600)),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            OverlayButton(
+                Icons.AutoMirrored.Filled.ArrowForward,
+                "Next image",
+                size = 96.dp,
+                onClick = {
+                    viewModel.requestNext()
+                    tapCount++ // keeps the overlay up
+                },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = overlayVisible && splashDone,
             enter = fadeIn(),
             exit = fadeOut(tween(600)),
             modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
         ) {
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
-            ) {
-                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color.White.copy(alpha = 0.8f))
-            }
+            OverlayButton(Icons.Default.Settings, "Settings", onClick = onOpenSettings)
         }
+    }
+}
+
+@Composable
+private fun OverlayButton(icon: ImageVector, description: String, onClick: () -> Unit, size: Dp = 48.dp) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(size).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
+    ) {
+        Icon(icon, contentDescription = description, modifier = Modifier.size(size / 2), tint = Color.White.copy(alpha = 0.8f))
     }
 }
 
