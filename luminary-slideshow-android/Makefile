@@ -7,6 +7,8 @@ SDK      ?= $(or $(ANDROID_HOME),$(shell sed -n 's/^sdk.dir=//p' local.propertie
 ADB      := $(SDK)/platform-tools/adb
 EMULATOR := $(SDK)/emulator/emulator
 APK      := app/build/outputs/apk/debug/app-debug.apk
+# Signed with the key in LUMINARY_SIGNING_DIR (see app/build.gradle.kts); unsigned builds get another name.
+RELEASE_APK := app/build/outputs/apk/release/app-release.apk
 APP_ID   := com.glroland.luminary.slideshow
 GRADLE   := ./gradlew
 # The emulator is a 10.1" tablet held horizontally: 1280x800 (16:10), mdpi. Created on first use.
@@ -27,8 +29,9 @@ test: ## Run the unit tests
 lint: ## Run Android lint checks
 	$(GRADLE) lint
 
-install: ## Build and install on the connected tablet/emulator, then ask for its server URL and token (Enter keeps)
-	$(GRADLE) installDebug
+install: ## Build the release APK and install it on the connected tablet/emulator, then ask for its server URL and token (Enter keeps)
+	@$(GRADLE) tasks --all -q | grep -q '^app:installRelease ' || { echo "No signing key, so the release APK can't be installed (see README, Release builds)."; exit 1; }
+	$(GRADLE) installRelease
 	@scripts/configure-device.sh "$(ADB)" "$(APP_ID)"
 
 configure: ## Ask for the server URL and token and set them on the device (LUMINARY_URL=/LUMINARY_TOKEN= skip the prompts)
@@ -90,12 +93,15 @@ logs: ## Follow the app's log output (Ctrl-C to quit)
 # Evaluated once per make run, so every line below uses the same value.
 STAMP := $(shell date +%Y%m%d_%H%M%S)
 
-release: test build ## Publish a GitHub release android-<timestamp> with the APK (needs gh)
+release: test ## Publish a GitHub release android-<timestamp> with the signed release APK (needs gh)
 	@command -v gh >/dev/null || { echo "Install the GitHub CLI first: brew install gh && gh auth login"; exit 1; }
 	@[ -z "$$(git status --porcelain)" ] || { echo "Uncommitted changes: commit them first."; exit 1; }
+	rm -f $(RELEASE_APK)
+	$(GRADLE) assembleRelease
+	@[ -f $(RELEASE_APK) ] || { echo "No signed APK: is the signing key in place? (see README, Release builds)"; exit 1; }
 	git push origin HEAD
 	mkdir -p build
-	cp $(APK) build/luminary-slideshow-$(STAMP).apk
+	cp $(RELEASE_APK) build/luminary-slideshow-$(STAMP).apk
 	gh release create android-$(STAMP) build/luminary-slideshow-$(STAMP).apk \
 		--target $$(git rev-parse HEAD) --title "Luminary Slideshow $(STAMP)" --generate-notes
 	@echo "Released android-$(STAMP)"

@@ -100,5 +100,17 @@ stock launcher (or to a specific one with `make unkiosk LAUNCHER=<package>`), le
 `make clean` purges everything a build leaves in this directory: outputs, the project's Gradle and
 Kotlin caches, and any APK not yet published with `make release`. The next build starts from scratch.
 
+### Release builds
+
+`make install` (and so `run` and `kiosk`) installs the optimized release build. `make release` runs the
+tests, builds the release APK and publishes it as a GitHub release. Only `make build` makes a debug APK.
+
+The release APK is signed with a key kept outside this repository, in
+`~/Projects/github.com/home-utils/luminary` (or `LUMINARY_SIGNING_DIR`): `keystore.properties`
+(`storeFile`, relative to that directory, `storePassword`, `keyAlias`, `keyPassword`) and the keystore.
+Back it up: Android only installs an update signed with the same key. For the same reason a release APK
+can't be installed over a debug one (or the reverse): `make uninstall` first, which erases the saved
+settings.
+
 Note: the network security config permits cleartext traffic, because the server
 address is user-entered (typically a LAN host) and can't be listed in advance.

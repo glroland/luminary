@@ -1,7 +1,18 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+// The release signing key lives outside this repository: a directory holding keystore.properties
+// (storeFile, relative to that directory, storePassword, keyAlias, keyPassword) and the keystore itself.
+// LUMINARY_SIGNING_DIR overrides it. Without it, debug builds and tests work and release APKs are unsigned.
+val signingDir = file(
+    providers.environmentVariable("LUMINARY_SIGNING_DIR").orNull
+        ?: "${System.getProperty("user.home")}/Projects/github.com/home-utils/luminary",
+)
+val signingPropertiesFile = signingDir.resolve("keystore.properties")
 
 android {
     namespace = "com.glroland.luminary.slideshow"
@@ -19,11 +30,25 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (signingPropertiesFile.isFile) {
+            val signing = Properties().apply { signingPropertiesFile.inputStream().use { load(it) } }
+            create("release") {
+                storeFile = signingDir.resolve(signing.getProperty("storeFile"))
+                storePassword = signing.getProperty("storePassword")
+                keyAlias = signing.getProperty("keyAlias")
+                keyPassword = signing.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             optimization {
+                // The whole app: limiting R8 with packageScope to the library packages built an APK that
+                // crashed on launch (IllegalAccessError).
                 enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
         }
     }
