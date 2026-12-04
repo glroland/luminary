@@ -160,6 +160,25 @@ def test_max_dimension_downscales(client, tmp_path):
     assert client.get("/api/remote/album/image?max_dimension=5", headers=bearer(token)).status_code == 422
 
 
+def test_max_width_and_height_fit_the_image_in_the_box(client, tmp_path):
+    photo_id = indexed_photo(client, tmp_path, size=(400, 200))
+    album = make_album(client)
+    client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [photo_id]})
+    token = add_token(client, album)["token"]
+
+    def size(query):
+        r = client.get(f"/api/remote/album/image?{query}", headers=bearer(token))
+        return Image.open(io.BytesIO(r.content)).size
+
+    assert size("max_width=100&max_height=100") == (100, 50)
+    assert size("max_width=300&max_height=80") == (160, 80)
+    assert size("max_height=100") == (200, 100)
+    assert size("max_width=300&max_height=300&max_dimension=100") == (100, 50)
+    assert size("max_width=1000&max_height=1000") == (400, 200)  # never scaled up
+    for query in ("max_width=5", "max_height=9000"):
+        assert client.get(f"/api/remote/album/image?{query}", headers=bearer(token)).status_code == 422
+
+
 def test_exclude_avoids_the_last_image_and_skips_videos(client, tmp_path):
     first = indexed_photo(client, tmp_path, "a.jpg")
     second = indexed_photo(client, tmp_path, "b.jpg")

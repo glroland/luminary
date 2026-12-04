@@ -15,7 +15,9 @@ import com.glroland.luminary.slideshow.data.LuminaryApi
 import com.glroland.luminary.slideshow.data.SettingsRepository
 import com.glroland.luminary.slideshow.data.SettingsState
 import com.glroland.luminary.slideshow.data.TransitionStyle
-import com.glroland.luminary.slideshow.data.autoMaxDimension
+import com.glroland.luminary.slideshow.data.PixelSize
+import com.glroland.luminary.slideshow.data.requestImageSize
+import com.glroland.luminary.slideshow.ui.screenSize
 import com.glroland.luminary.slideshow.data.resolveDisplaySeconds
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -61,9 +63,10 @@ sealed interface SlideshowUiState {
 
 class SlideshowViewModel(
     private val settingsRepository: SettingsRepository,
-    /** [LuminaryApi.fetchImage]: (baseUrl, token, exclude, maxDimension). */
-    private val fetchImage: suspend (String, String, String?, Int?) -> FetchResult,
-    private val screenMaxPx: Int,
+    /** [LuminaryApi.fetchImage]: (baseUrl, token, exclude, maxSize). */
+    private val fetchImage: suspend (String, String, String?, PixelSize?) -> FetchResult,
+    /** The screen's current resolution; read before every fetch. */
+    private val screenSize: () -> PixelSize,
     private val decode: (ByteArray, Int) -> Bitmap? = ImageDecoding::decode,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     /** Bumps whenever a network becomes usable (see NetworkMonitor); cuts a post-network-failure wait short. */
@@ -183,13 +186,14 @@ class SlideshowViewModel(
                     currentPhotoId = null
                     failures = 0
                 }
-                val maxDimension = settings.maxDimension ?: autoMaxDimension(screenMaxPx)
+                val screen = screenSize()
+                val maxSize = requestImageSize(settings.maxDimension, screen, settings.orientation)
                 val retryMs = settings.retrySeconds * 1000L
 
                 networkSeen = networkChanges.value
-                when (val r = fetchImage(settings.serverUrl, settings.token, currentPhotoId, maxDimension)) {
+                when (val r = fetchImage(settings.serverUrl, settings.token, currentPhotoId, maxSize)) {
                     is FetchResult.Image -> {
-                        val bitmap = withContext(decodeDispatcher) { decode(r.bytes, screenMaxPx) }
+                        val bitmap = withContext(decodeDispatcher) { decode(r.bytes, screen.longSide) }
                         if (bitmap == null) {
                             val detail = "Content-Type: ${r.contentType ?: "none"}, ${r.bytes.size} bytes"
                             reportProblem("Couldn't decode the image, retrying", detail)
@@ -311,11 +315,10 @@ class SlideshowViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as LuminarySlideshowApp
-                val m = app.resources.displayMetrics
                 SlideshowViewModel(
                     app.settingsRepository,
                     app.api::fetchImage,
-                    maxOf(m.widthPixels, m.heightPixels),
+                    { app.screenSize() },
                     networkChanges = app.networkMonitor.changes,
                 )
             }

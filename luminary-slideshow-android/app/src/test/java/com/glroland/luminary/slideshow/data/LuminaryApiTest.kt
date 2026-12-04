@@ -37,7 +37,7 @@ class LuminaryApiTest {
 
     private fun base() = server.url("/").toString().trimEnd('/')
 
-    private fun fetch(exclude: String? = null, max: Int? = null) =
+    private fun fetch(exclude: String? = null, max: PixelSize? = null) =
         runBlocking { api.fetchImage(base(), token, exclude, max) }
 
     @Test
@@ -50,7 +50,7 @@ class LuminaryApiTest {
                 .setHeader("X-Luminary-Display-Seconds", "900")
                 .setHeader("X-Luminary-Photo-Id", "photo-42")
         )
-        val r = fetch(exclude = "photo-1", max = 2560) as FetchResult.Image
+        val r = fetch(exclude = "photo-1", max = PixelSize(2560, 1600)) as FetchResult.Image
         assertArrayEquals(bytes, r.bytes)
         assertEquals("image/jpeg", r.contentType)
         assertEquals("photo-42", r.photoId)
@@ -60,6 +60,8 @@ class LuminaryApiTest {
         assertEquals("Bearer $token", req.getHeader("Authorization"))
         assertEquals("/api/remote/album/image", req.requestUrl!!.encodedPath)
         assertEquals("photo-1", req.requestUrl!!.queryParameter("exclude"))
+        assertEquals("2560", req.requestUrl!!.queryParameter("max_width"))
+        assertEquals("1600", req.requestUrl!!.queryParameter("max_height"))
         assertEquals("2560", req.requestUrl!!.queryParameter("max_dimension"))
         assertTrue(!req.path!!.contains(token))
     }

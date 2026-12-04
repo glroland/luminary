@@ -150,7 +150,7 @@ auth is on and they're missing/weak.
   a token never becomes a `Principal` and opens nothing else; its own failure throttle,
   `auth.token_retry_after`, separate from login's). It returns one random
   `media_kind = 'image'` member as bytes (`storage.render_for_display`: rotation, HEIC
-  transcode, optional `max_dimension` downscale) with `X-Luminary-Display-Seconds`
+  transcode, optional `max_width`/`max_height`/`max_dimension` downscale to fit) with `X-Luminary-Display-Seconds`
   (= `rotation_minutes * 60`, read fresh each call) and `X-Luminary-Photo-Id`; `?exclude=`
   avoids a repeat; an empty album is `204` plus the interval header. Server keeps no
   per-device state. Read-only against the photos backend.

@@ -14,7 +14,9 @@ import com.glroland.luminary.slideshow.data.ScreenOrientation
 import com.glroland.luminary.slideshow.data.Settings
 import com.glroland.luminary.slideshow.data.SettingsRepository
 import com.glroland.luminary.slideshow.data.SettingsState
-import com.glroland.luminary.slideshow.data.autoMaxDimension
+import com.glroland.luminary.slideshow.data.PixelSize
+import com.glroland.luminary.slideshow.data.requestImageSize
+import com.glroland.luminary.slideshow.ui.screenSize
 import com.glroland.luminary.slideshow.data.testFailureDetail
 import com.glroland.luminary.slideshow.data.DEFAULT_TRANSITION_MS
 import com.glroland.luminary.slideshow.data.UrlCheck
@@ -72,7 +74,7 @@ data class TestOutcome(val text: String, val ok: Boolean, val detail: String? = 
 class SettingsViewModel(
     private val repository: SettingsRepository,
     private val api: LuminaryApi,
-    private val screenMaxPx: Int,
+    private val screenSize: () -> PixelSize,
 ) : ViewModel() {
 
     var form by mutableStateOf(SettingsForm())
@@ -207,14 +209,15 @@ class SettingsViewModel(
         val url = (checkServerUrl(form.url) as UrlCheck.Ok).url
         val token = form.token.trim()
         // Same size the slideshow asks for, so the test doesn't download a full-size original.
-        val dimension = if (form.autoDimension) autoMaxDimension(screenMaxPx) else form.dimension.trim().toInt()
+        val fixed = if (form.autoDimension) null else form.dimension.trim().toInt()
+        val size = requestImageSize(fixed, screenSize(), form.orientation)
         val defaultSeconds = form.interval.trim().toIntOrNull() ?: Settings.DEFAULT_INTERVAL_SECONDS
         testJob?.cancel()
         testing = true
         testOutcome = null
         testJob = viewModelScope.launch {
             try {
-                val result = api.fetchImage(url, token, exclude = null, maxDimension = dimension)
+                val result = api.fetchImage(url, token, exclude = null, maxSize = size)
                 testOutcome = TestOutcome(
                     describeTestResult(result, defaultSeconds),
                     isTestSuccess(result),
@@ -230,8 +233,7 @@ class SettingsViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as LuminarySlideshowApp
-                val m = app.resources.displayMetrics
-                SettingsViewModel(app.settingsRepository, app.api, maxOf(m.widthPixels, m.heightPixels))
+                SettingsViewModel(app.settingsRepository, app.api, { app.screenSize() })
             }
         }
     }

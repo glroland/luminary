@@ -325,11 +325,18 @@ def render_rotated(data: bytes, rotation: int, *, exif_transpose: bool = False) 
         return buffer.getvalue(), "image/webp"
 
 
-def render_for_display(photo: dict, max_dimension: Optional[int] = None) -> Optional[tuple[bytes, str]]:
+def render_for_display(
+    photo: dict,
+    max_dimension: Optional[int] = None,
+    max_width: Optional[int] = None,
+    max_height: Optional[int] = None,
+) -> Optional[tuple[bytes, str]]:
     """A still photo as `(bytes, content_type)` ready for any client to
-    display: the user's rotation applied, HEIC/HEIF as JPEG, and, with
-    `max_dimension`, the longest side capped (re-encoded as JPEG, or WebP when
-    there's transparency). Whole image in memory. None if the original is
+    display: the user's rotation applied, HEIC/HEIF as JPEG, and, with any of
+    the limits, scaled down (never up, aspect ratio kept) until the longest
+    side fits `max_dimension` and the displayed width and height fit
+    `max_width`/`max_height` (re-encoded as JPEG, or WebP when there's
+    transparency). Whole image in memory. None if the original is
     gone. Read-only against the photos backend."""
     data = read_original_bytes(photo)
     if data is None:
@@ -339,11 +346,15 @@ def render_for_display(photo: dict, max_dimension: Optional[int] = None) -> Opti
         data, content_type = render_rotated(data, photo["rotation"], exif_transpose=True)
     elif content_type in TRANSCODED_CONTENT_TYPES:
         data, content_type = transcode_to_jpeg(data), "image/jpeg"
-    if max_dimension is None:
+    if max_dimension is None and max_width is None and max_height is None:
         return data, content_type
     with Image.open(io.BytesIO(data)) as raw:
         image = ImageOps.exif_transpose(raw) or raw
-        image.thumbnail((max_dimension, max_dimension))
+        box = tuple(
+            min((limit for limit in (side, max_dimension) if limit is not None), default=size)
+            for side, size in zip((max_width, max_height), image.size)
+        )
+        image.thumbnail(box)
         buffer = io.BytesIO()
         if "A" in image.getbands() or "transparency" in image.info:
             image.convert("RGBA").save(buffer, "WEBP", quality=88)

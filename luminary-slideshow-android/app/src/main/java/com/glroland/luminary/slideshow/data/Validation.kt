@@ -43,8 +43,29 @@ const val MIN_MAX_DIMENSION = 256
 /** The server refuses anything larger (`max_dimension` <= 8192). */
 const val MAX_MAX_DIMENSION = 8_192
 
-/** The "auto" value: the screen's longer side, kept within what the server accepts. */
-fun autoMaxDimension(screenMaxPx: Int): Int = screenMaxPx.coerceIn(MIN_MAX_DIMENSION, MAX_MAX_DIMENSION)
+/** A width and height in pixels. */
+data class PixelSize(val width: Int, val height: Int) {
+    val longSide: Int get() = maxOf(width, height)
+}
+
+/**
+ * The largest image to ask the server for. With a [fixed] "Max image size" both sides are that value.
+ * Otherwise ("auto") it's the [screen]'s resolution, turned to match a fixed [orientation] (the screen may
+ * not have rotated yet just after launch), kept within what the server accepts.
+ */
+fun requestImageSize(fixed: Int?, screen: PixelSize, orientation: ScreenOrientation): PixelSize {
+    if (fixed != null) return PixelSize(fixed, fixed)
+    val shortSide = minOf(screen.width, screen.height)
+    val oriented = when (orientation) {
+        ScreenOrientation.Landscape -> PixelSize(screen.longSide, shortSide)
+        ScreenOrientation.Portrait -> PixelSize(shortSide, screen.longSide)
+        ScreenOrientation.Auto -> screen
+    }
+    return PixelSize(
+        oriented.width.coerceIn(MIN_MAX_DIMENSION, MAX_MAX_DIMENSION),
+        oriented.height.coerceIn(MIN_MAX_DIMENSION, MAX_MAX_DIMENSION),
+    )
+}
 const val MAX_DEFAULT_INTERVAL = 86_400
 
 fun checkMaxDimension(raw: String): String? {

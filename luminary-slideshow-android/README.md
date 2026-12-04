@@ -29,7 +29,7 @@ once every field is valid.
 |---|---|
 | Server URL | Base address, e.g. `https://luminary.example.com`. Trimmed, trailing `/` removed. Plain `http` is allowed but warned about. |
 | Display token | 16-128 characters of `A-Za-z0-9_-`. Stored encrypted with an Android Keystore key; sent only in the `Authorization` header; never logged; excluded from backups. |
-| Max image size | *Auto* sends the screen's longer side in pixels as `max_dimension`; or set a fixed pixel value, 256-8192 (the server's limit). The server resizes to fit before sending, so a large original costs only a screen-sized download. It also rotates and transcodes HEIC. |
+| Max image size | *Auto* sends the screen's resolution as `max_width` and `max_height` (turned to match a fixed *Orientation*); or set a fixed pixel value, 256-8192 (the server's limit), used for both. The longer of the two also goes as `max_dimension`, for older servers. The server resizes to fit before sending, so a large original costs only a screen-sized download. It also rotates and transcodes HEIC. |
 | Default interval | Seconds to show a photo **only if** the server sends no usable `X-Luminary-Display-Seconds`. Always at least 5. |
 | Retry when offline | Seconds to wait before trying the server again after a failure while a photo is up (the most it waits when there's none yet). Default 300 (5 min), 5-86400. |
 | Keep screen on | On by default; applies to the slideshow screen. |

@@ -21,9 +21,15 @@ class TimingAndValidationTest {
     fun `max image size stays within what the server accepts`() {
         assertNull(checkMaxDimension("8192"))
         assertNotNull(checkMaxDimension("8193"))
-        assertEquals(2560, autoMaxDimension(2560))
-        assertEquals(MAX_MAX_DIMENSION, autoMaxDimension(10_000))
-        assertEquals(MIN_MAX_DIMENSION, autoMaxDimension(0))
+        val screen = PixelSize(2560, 1600)
+        assertEquals(screen, requestImageSize(null, screen, ScreenOrientation.Auto))
+        assertEquals(screen, requestImageSize(null, PixelSize(1600, 2560), ScreenOrientation.Landscape))
+        assertEquals(PixelSize(1600, 2560), requestImageSize(null, screen, ScreenOrientation.Portrait))
+        assertEquals(PixelSize(1024, 1024), requestImageSize(1024, screen, ScreenOrientation.Portrait))
+        assertEquals(
+            PixelSize(MAX_MAX_DIMENSION, MIN_MAX_DIMENSION),
+            requestImageSize(null, PixelSize(10_000, 0), ScreenOrientation.Auto),
+        )
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.glroland.luminary.slideshow.data.FakeCipher
 import com.glroland.luminary.slideshow.data.FetchResult
 import com.glroland.luminary.slideshow.data.GOOD_TOKEN
 import com.glroland.luminary.slideshow.data.MemoryStore
+import com.glroland.luminary.slideshow.data.PixelSize
 import com.glroland.luminary.slideshow.data.Settings
 import com.glroland.luminary.slideshow.data.SettingsRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -47,7 +48,7 @@ class SlideshowViewModelTest {
             if (next is Throwable) throw next
             next as FetchResult
         },
-        screenMaxPx = 1920,
+        screenSize = { PixelSize(1920, 1080) },
         decode = { _, _ -> null },
         clock = { dispatcher.scheduler.currentTime },
         networkChanges = network,

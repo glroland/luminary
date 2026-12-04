@@ -51,6 +51,12 @@ def get_remote_album_image(
     max_dimension: Optional[int] = Query(
         default=None, ge=MIN_MAX_DIMENSION, le=MAX_MAX_DIMENSION, description="Cap the longest side, in pixels"
     ),
+    max_width: Optional[int] = Query(
+        default=None, ge=MIN_MAX_DIMENSION, le=MAX_MAX_DIMENSION, description="Cap the width, in pixels"
+    ),
+    max_height: Optional[int] = Query(
+        default=None, ge=MIN_MAX_DIMENSION, le=MAX_MAX_DIMENSION, description="Cap the height, in pixels"
+    ),
 ) -> Response:
     retry_after = auth.token_retry_after()
     if retry_after:
@@ -78,7 +84,7 @@ def get_remote_album_image(
     if not photo:  # deleted between the two queries
         return Response(status_code=204, headers=headers)
     try:
-        rendered = storage.render_for_display(photo, max_dimension)
+        rendered = storage.render_for_display(photo, max_dimension, max_width, max_height)
     except Exception:
         logger.exception("Failed to read photo %s (%s) for a remote display", photo_id, photo["filename"])
         raise HTTPException(status_code=502, detail="Could not read the image from the photos backend")

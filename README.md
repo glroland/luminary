@@ -597,11 +597,12 @@ A display calls
 
 ```
 GET /api/remote/album/image            Authorization: Bearer <token>
-    [?exclude=<photo id>] [&max_dimension=<pixels>]
+    [?exclude=<photo id>] [&max_width=<pixels>] [&max_height=<pixels>] [&max_dimension=<pixels>]
 ```
 
 and receives one random still image (videos and animated images are skipped) as raw image
-bytes, with `X-Luminary-Display-Seconds` (how long to show it before asking again) and
+bytes, scaled down (never up, aspect ratio kept) to fit any of the optional `max_width`,
+`max_height` and `max_dimension` (longest side) limits, each 64-8192, with `X-Luminary-Display-Seconds` (how long to show it before asking again) and
 `X-Luminary-Photo-Id` (pass it back as `exclude` to avoid a repeat). An album with no
 images answers `204` with the same interval header. `401` = bad token, `429` = too many
 bad tokens. Read-only: nothing is written to the photos backend.

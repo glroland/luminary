@@ -5262,6 +5262,46 @@
               "description": "Cap the longest side, in pixels",
               "title": "Max Dimension"
             }
+          },
+          {
+            "description": "Cap the width, in pixels",
+            "in": "query",
+            "name": "max_width",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 8192,
+                  "minimum": 64,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cap the width, in pixels",
+              "title": "Max Width"
+            }
+          },
+          {
+            "description": "Cap the height, in pixels",
+            "in": "query",
+            "name": "max_height",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 8192,
+                  "minimum": 64,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cap the height, in pixels",
+              "title": "Max Height"
+            }
           }
         ],
         "responses": {

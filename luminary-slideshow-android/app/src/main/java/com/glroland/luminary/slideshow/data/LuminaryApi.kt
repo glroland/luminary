@@ -61,14 +61,19 @@ class LuminaryApi(private val client: OkHttpClient = defaultClient()) {
         baseUrl: String,
         token: String,
         exclude: String? = null,
-        maxDimension: Int? = null,
+        maxSize: PixelSize? = null,
     ): FetchResult {
         val url = try {
             baseUrl.toHttpUrl().newBuilder()
                 .addPathSegments(PATH)
                 .apply {
                     if (!exclude.isNullOrEmpty()) addQueryParameter("exclude", exclude)
-                    if (maxDimension != null) addQueryParameter("max_dimension", maxDimension.toString())
+                    if (maxSize != null) {
+                        addQueryParameter("max_width", maxSize.width.toString())
+                        addQueryParameter("max_height", maxSize.height.toString())
+                        // For a server that predates the two above (it ignores them).
+                        addQueryParameter("max_dimension", maxSize.longSide.toString())
+                    }
                 }
                 .build()
         } catch (e: IllegalArgumentException) {
