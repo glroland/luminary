@@ -1206,7 +1206,12 @@ cached) is also per-pod, in-memory state — same caveat.
   `data-theme` on `<html>`); `main.jsx` applies it before first render and
   the header's toggle button in `App.jsx` flips it. The logo (`Logo.jsx`) is
   an inline SVG component, not an image file, so the wordmark's colours
-  can follow the theme too.
+  can follow the theme too. The fire behind the wordmark is the exception:
+  a pre-rendered seamless loop made by `bin/render-logo-flames.py` (a small
+  fire simulation), committed as `web/src/assets/logo-flames*.webp` (animated,
+  plus a still for reduced motion) and the Android splash's sprite sheet
+  `res/drawable-nodpi/logo_flames.webp`. Don't edit those by hand; the frame
+  rectangle is shared by the script, `Logo.jsx` and `SplashScreen.kt`.
 - **Gallery** (`PhotoGrid.jsx`/`PhotoCard.jsx`): `App.jsx` hands
   `PhotoGrid` the *whole* filtered+sorted list (`visiblePhotos`, memoised)
   — there is no pagination. `PhotoGrid` renders the first `BATCH_SIZE` and

@@ -2,6 +2,10 @@
 // machine -- system cursive faces vary wildly by OS. Only the one weight
 // and the Latin subset the wordmark actually uses.
 import "@fontsource/dancing-script/latin-700.css";
+// Pre-rendered fire (bin/render-logo-flames.py), a seamless loop and one
+// frame of it.
+import flamesLoop from "../assets/logo-flames.webp";
+import flamesStill from "../assets/logo-flames-still.webp";
 
 // The Luminary mark and wordmark: a luminaria -- a paper-bag lantern with a
 // candle inside, light spilling through a star cut into its face -- next
@@ -55,8 +59,12 @@ export function LanternArt() {
   );
 }
 
-// Shared by the wordmark's two layers so they sit exactly on top of each
-// other. Dancing Script (SIL Open Font License), a joined cursive.
+// Where the flame frames sit, in logo units. The renderer draws its fire
+// around WORDMARK_PROPS' lettering within this rectangle, so keep the three
+// (and SplashScreen.kt in the Android app) in step.
+const FLAME_FRAME = { x: 72, y: -24, width: 256, height: 108 };
+
+// Dancing Script (SIL Open Font License), a joined cursive.
 //
 // y is the text baseline, chosen so the capital "L" is vertically centred
 // on the lantern: the bag runs from y=17 to y=73 (centre 45). At this size
@@ -81,10 +89,9 @@ const WORDMARK_PROPS = {
 };
 
 export default function Logo() {
-  // The flames move via SMIL <animate>, which CSS can't switch off the way
-  // styles.css's prefers-reduced-motion block does for everything else --
-  // so it's simply not rendered for someone who has asked for less motion
-  // (the wordmark keeps its fiery look, it just holds still).
+  // An animated image can't be paused by CSS the way styles.css's
+  // prefers-reduced-motion block stills everything else, so someone who has
+  // asked for less motion gets a single frame of the fire instead.
   const still =
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
@@ -98,44 +105,10 @@ export default function Logo() {
           <stop offset="0%" className="app-logo-text-from" />
           <stop offset="100%" className="app-logo-text-to" />
         </linearGradient>
-        <linearGradient id="logo-flame-fill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#ff3d0a" />
-          <stop offset="100%" stopColor="#ffb11f" />
-        </linearGradient>
-        {/* Turns a copy of the lettering into flames: noise pushes its
-            edges around (more vertically than horizontally, so it licks
-            upward), then a slight blur softens them. The filter region
-            is oversized because the displaced shapes leave the text's
-            own box. */}
-        <filter id="logo-flames" x="-10%" y="-60%" width="120%" height="220%">
-          <feTurbulence type="fractalNoise" baseFrequency="0.04 0.11" numOctaves="2" seed="7" result="noise">
-            {!still && (
-              <animate
-                attributeName="baseFrequency"
-                dur="6s"
-                values="0.04 0.11;0.055 0.15;0.04 0.11"
-                repeatCount="indefinite"
-              />
-            )}
-          </feTurbulence>
-          <feDisplacementMap in="SourceGraphic" in2="noise" scale="11" xChannelSelector="R" yChannelSelector="G" />
-          <feGaussianBlur stdDeviation="0.9" />
-        </filter>
       </defs>
       <LanternArt />
-      {/* Flame layer first (behind, nudged up so it rises off the tops of
-          the letters), then the crisp, readable lettering over it. The
-          flame copy is aria-hidden; the <svg>'s aria-label names the logo. */}
-      <text
-        {...WORDMARK_PROPS}
-        className="app-logo-flames"
-        fill="url(#logo-flame-fill)"
-        filter="url(#logo-flames)"
-        transform="translate(0 -3.5)"
-        aria-hidden="true"
-      >
-        Luminary
-      </text>
+      {/* The fire behind, then the crisp, readable lettering over it. */}
+      <image {...FLAME_FRAME} className="app-logo-flames" href={still ? flamesStill : flamesLoop} aria-hidden="true" />
       <text {...WORDMARK_PROPS} className="app-logo-text" fill="url(#logo-wordmark)">
         Luminary
       </text>

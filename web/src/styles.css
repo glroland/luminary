@@ -34,7 +34,8 @@
   --logo-text-from: #ff8a1f;
   --logo-text-to: #fff3ae;
   --logo-text-glow: rgba(255, 120, 20, 0.55);
-  --logo-flame-opacity: 0.85;
+  --logo-text-edge: rgba(80, 14, 0, 0.95);
+  --logo-flame-opacity: 1;
 }
 
 :root[data-theme="light"] {
@@ -64,7 +65,8 @@
   --logo-text-from: #b92b06;
   --logo-text-to: #f08c00;
   --logo-text-glow: rgba(255, 120, 20, 0.3);
-  --logo-flame-opacity: 0.6;
+  --logo-text-edge: rgba(255, 255, 255, 0.95);
+  --logo-flame-opacity: 0.85;
 }
 
 body {
@@ -135,13 +137,15 @@ textarea {
   stop-color: var(--logo-text-to);
 }
 
+/* A tight edge lifts the lettering off the fire behind it. */
 .app-logo-text {
-  filter: drop-shadow(0 0 6px var(--logo-text-glow));
+  filter: drop-shadow(0 0 1.5px var(--logo-text-edge)) drop-shadow(0 0 6px var(--logo-text-glow));
 }
 
-/* The flame copy of the lettering behind it (Logo.jsx) -- fainter on the
-   light theme, where full-strength orange would muddy the letters. */
+/* The fire behind the lettering (Logo.jsx) -- fainter on the light theme,
+   where full-strength orange would muddy the letters. */
 .app-logo-flames {
+  pointer-events: none;
   opacity: var(--logo-flame-opacity);
 }
 
