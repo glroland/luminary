@@ -478,3 +478,5 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_one_default ON albums ((TRUE)) WHER
 -- or exclude (photos with the tag are removed from it, whatever else put
 -- them there; an album with no other source starts from every photo).
 ALTER TABLE album_tags ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'include';
+-- Album individuals are include or exclude, like album tags.
+ALTER TABLE album_individuals ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'include';

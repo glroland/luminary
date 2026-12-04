@@ -43,7 +43,7 @@ describe("AlbumHeader", () => {
 
   it("summarises excluded tags", () => {
     render(<AlbumHeader album={{ ...ALBUM, tag_ids: [], excluded_tag_ids: ["t2"] }} tags={TAGS} individuals={PEOPLE} />);
-    expect(screen.getByText(/42 photos/)).toHaveTextContent("excluding: Pets");
+    expect(screen.getByText(/42 photos/)).toHaveTextContent("excluding tags: Pets");
   });
 
   it("is read-only without handlers", () => {
@@ -67,6 +67,7 @@ describe("AlbumHeader", () => {
         excluded_tag_ids: ["t2"],
         tag_match: "all",
         individual_ids: ["p1", "p2"],
+        excluded_individual_ids: [],
         individual_match: "all",
       })
     );

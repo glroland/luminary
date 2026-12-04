@@ -111,6 +111,14 @@
             ],
             "title": "Date To"
           },
+          "excluded_individual_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Individual Ids",
+            "type": "array"
+          },
           "excluded_tag_ids": {
             "default": [],
             "items": {
@@ -459,6 +467,14 @@
               }
             ],
             "title": "Date To"
+          },
+          "excluded_individual_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Individual Ids",
+            "type": "array"
           },
           "excluded_tag_ids": {
             "default": [],
@@ -2610,6 +2626,20 @@
               }
             ],
             "title": "Date To"
+          },
+          "excluded_individual_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded Individual Ids"
           },
           "excluded_tag_ids": {
             "anyOf": [

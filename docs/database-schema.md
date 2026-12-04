@@ -323,14 +323,16 @@ The union of three independent sources:
    `photo_tags`. A tag is either included or excluded (the primary key is
    still `(album_id, tag_id)`); the API exposes the two as `tag_ids` and
    `excluded_tag_ids`.
-3. `album_individuals(album_id, individual_id)` — photos with a face tagged
-   to any (or every) of those individuals in `faces.person_id`.
+3. `album_individuals(album_id, individual_id, mode)` with `mode = 'include'`
+   (the default) — photos with a face tagged to any (or every) of those
+   individuals in `faces.person_id`. As with tags, `mode = 'exclude'` excludes
+   instead; the API exposes `individual_ids` and `excluded_individual_ids`.
 
 If a date range is set it then filters the **whole** union, manual picks
 included, and a photo with no date never satisfies it. Then every photo
-carrying any `album_tags` row with `mode = 'exclude'` is removed, manual picks
+carrying any excluded tag or individual is removed, manual picks
 included. With none of the three sources, an album with a date range and/or
-excluded tags starts from every photo: only a range is every photo in it,
+exclusions starts from every photo: only a range is every photo in it,
 only an excluded tag is the whole library minus that tag. An album with
 nothing is empty.
 

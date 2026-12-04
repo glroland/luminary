@@ -511,6 +511,8 @@ class Album(BaseModel):
     # else; with no other source, the album starts from the whole library).
     excluded_tag_ids: list[str] = []
     individual_ids: list[str] = []
+    # Individuals whose photos are removed from the album, like excluded_tag_ids.
+    excluded_individual_ids: list[str] = []
     # Photos added by hand, and the album's current total (computed now).
     manual_photo_count: int = 0
     photo_count: int = 0
@@ -536,6 +538,7 @@ class CreateAlbumRequest(BaseModel):
     tag_ids: list[str] = []
     excluded_tag_ids: list[str] = []
     individual_ids: list[str] = []
+    excluded_individual_ids: list[str] = []
 
 
 class UpdateAlbumRequest(BaseModel):
@@ -553,6 +556,7 @@ class UpdateAlbumRequest(BaseModel):
     tag_ids: Optional[list[str]] = None
     excluded_tag_ids: Optional[list[str]] = None
     individual_ids: Optional[list[str]] = None
+    excluded_individual_ids: Optional[list[str]] = None
 
 
 class AlbumPhotosRequest(BaseModel):

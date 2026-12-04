@@ -49,6 +49,7 @@ def create_album(body: CreateAlbumRequest) -> dict:
             body.rotation_minutes,
             body.transition,
             body.excluded_tag_ids,
+            body.excluded_individual_ids,
         )
     except albums.AlbumInvalid as exc:
         raise HTTPException(status_code=422, detail=str(exc))

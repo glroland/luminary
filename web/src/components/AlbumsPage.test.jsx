@@ -67,8 +67,8 @@ describe("AlbumsPage", () => {
     const picker = screen.getByLabelText("Tag to add to Summer");
     expect([...picker.options].map((o) => o.textContent)).toEqual(["Choose a tag…", "Blurry", "Pets"]);
     fireEvent.change(picker, { target: { value: "t2" } });
-    fireEvent.change(screen.getByLabelText("Include or exclude for Summer"), { target: { value: "exclude" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.change(screen.getByLabelText("Include or exclude tag for Summer"), { target: { value: "exclude" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add tag to Summer" }));
     await waitFor(() =>
       expect(onUpdateAlbum).toHaveBeenCalledWith("a1", { tag_ids: ["t1"], excluded_tag_ids: ["t2"] })
     );
@@ -84,6 +84,30 @@ describe("AlbumsPage", () => {
     expect(screen.getByText(/not Blurry/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove exclusion Blurry from Summer" }));
     await waitFor(() => expect(onUpdateAlbum).toHaveBeenCalledWith("a1", { tag_ids: [], excluded_tag_ids: [] }));
+  });
+
+  it("adds an excluded individual, and removes an included one", async () => {
+    const individuals = [
+      { id: "p1", name: "Alice" },
+      { id: "p2", name: "Bob" },
+    ];
+    const albums = [{ ...ALBUMS[0], individual_ids: ["p1"], excluded_individual_ids: [] }];
+    const { onUpdateAlbum } = setup({ albums, individuals });
+    fireEvent.click(screen.getByRole("button", { name: "Expand Summer" }));
+    const picker = screen.getByLabelText("Individual to add to Summer");
+    expect([...picker.options].map((o) => o.textContent)).toEqual(["Choose an individual…", "Bob"]);
+    fireEvent.change(picker, { target: { value: "p2" } });
+    fireEvent.change(screen.getByLabelText("Include or exclude individual for Summer"), {
+      target: { value: "exclude" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add individual to Summer" }));
+    await waitFor(() =>
+      expect(onUpdateAlbum).toHaveBeenCalledWith("a1", { individual_ids: ["p1"], excluded_individual_ids: ["p2"] })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove individual Alice from Summer" }));
+    await waitFor(() =>
+      expect(onUpdateAlbum).toHaveBeenLastCalledWith("a1", { individual_ids: [], excluded_individual_ids: [] })
+    );
   });
 
   it("shows the help text only once there is an album", () => {

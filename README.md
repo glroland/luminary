@@ -576,8 +576,10 @@ without anyone touching the album. An album is the union of:
 
 An optional **date range** (inclusive at both ends, either end may be left open)
 then restricts everything, including hand-picked photos; undated photos never
-match a range. An album with only a date range is every photo in it. Edit the
-rules from the header above an open album. Hand-picked photos are removed on the
+match a range. Tags and individuals can also be **excluded**: their photos are kept
+out whatever else put them there, and an album with only exclusions (or only a date
+range) starts from the whole library. Edit tag and individual rules on the **Albums**
+page (expand an album) or, along with the dates, from the header above an open album. Hand-picked photos are removed on the
 **Albums** page (the album button in the header, next to Faces): expand an album and
 click the × on a photo. There is deliberately no remove item in the gallery's
 right-click menu. Photos that are in an album because of a tag, individual or date
@@ -600,8 +602,8 @@ GET /api/remote/album/image            Authorization: Bearer <token>
     [?exclude=<photo id>] [&max_width=<pixels>] [&max_height=<pixels>] [&max_dimension=<pixels>]
 ```
 
-and receives one random still image (videos and animated images are skipped) as raw image
-bytes, scaled down (never up, aspect ratio kept) to fit any of the optional `max_width`,
+and receives one random still image (videos and animated images are skipped), always as a
+JPEG to save bandwidth (transparent areas become black), scaled down (never up, aspect ratio kept) to fit any of the optional `max_width`,
 `max_height` and `max_dimension` (longest side) limits, each 64-8192, with `X-Luminary-Display-Seconds` (how long to show it before asking again) and
 `X-Luminary-Photo-Id` (pass it back as `exclude` to avoid a repeat). An album with no
 images answers `204` with the same interval header. `401` = bad token, `429` = too many

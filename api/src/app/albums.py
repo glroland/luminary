@@ -11,11 +11,11 @@ opened, as the UNION of three independent sources:
 
 then, if a date range is set, keeps only photos whose own date falls inside
 it, inclusive of both end days. Photos with no date never satisfy a range.
-Finally, *excluded* tags (`album_tags.mode = 'exclude'`) remove every photo
-carrying any of them -- manual picks included. Without any of the three
-sources, an album with a date range and/or excluded tags starts from every
-photo (so an album with only an excluded tag is the whole library minus that
-tag). An album with nothing at all is empty. `created_at` is stored as
+Finally, *excluded* tags and individuals (`mode = 'exclude'` in `album_tags` /
+`album_individuals`) remove every photo carrying any of them -- manual picks
+included. Without any of the three sources, an album with a date range and/or
+exclusions starts from every photo (so an album with only an excluded tag is
+the whole library minus that tag). An album with nothing at all is empty. `created_at` is stored as
 the photo's wall-clock ISO string (see storage.py), so the day is its first
 ten characters -- no time zone is applied, same as trips.
 
@@ -37,7 +37,6 @@ from .database import get_connection
 logger = logging.getLogger(__name__)
 
 MATCH_MODES = ("any", "all")
-TAG_MODES = ("include", "exclude")
 
 DEFAULT_ROTATION_MINUTES = 15
 MIN_ROTATION_MINUTES = 1
@@ -70,7 +69,8 @@ def _id_sets(conn, album_id: str) -> tuple[list[str], list[str]]:
     individual_ids = [
         r["individual_id"]
         for r in conn.execute(
-            "SELECT individual_id FROM album_individuals WHERE album_id = %s ORDER BY individual_id",
+            "SELECT individual_id FROM album_individuals WHERE album_id = %s AND mode = 'include' "
+            "ORDER BY individual_id",
             (album_id,),
         ).fetchall()
     ]
@@ -82,6 +82,17 @@ def _excluded_tag_ids(conn, album_id: str) -> list[str]:
         r["tag_id"]
         for r in conn.execute(
             "SELECT tag_id FROM album_tags WHERE album_id = %s AND mode = 'exclude' ORDER BY tag_id",
+            (album_id,),
+        ).fetchall()
+    ]
+
+
+def _excluded_individual_ids(conn, album_id: str) -> list[str]:
+    return [
+        r["individual_id"]
+        for r in conn.execute(
+            "SELECT individual_id FROM album_individuals WHERE album_id = %s AND mode = 'exclude' "
+            "ORDER BY individual_id",
             (album_id,),
         ).fetchall()
     ]
@@ -122,18 +133,24 @@ def member_ids(conn, album: dict, tag_ids: list[str], individual_ids: list[str])
     date_from, date_to = _day(album["date_from"]), _day(album["date_to"])
     has_range = date_from is not None or date_to is not None
     excluded = _excluded_tag_ids(conn, album["id"])
+    excluded_people = _excluded_individual_ids(conn, album["id"])
 
     where: list[str] = ["p.media_kind <> 'video'"]  # albums hold images only
     params: list = []
     if has_source:
         where.append("p.id IN (" + " UNION ".join(sources) + ")")
         params += source_params
-    elif not has_range and not excluded:
+    elif not has_range and not excluded and not excluded_people:
         return []  # nothing selected at all
 
     if excluded:
         where.append("p.id NOT IN (SELECT photo_id FROM photo_tags WHERE tag_id = ANY(%s))")
         params.append(excluded)
+
+    if excluded_people:
+        # photo_id is never NULL in faces, so NOT IN is safe.
+        where.append("p.id NOT IN (SELECT photo_id FROM faces WHERE person_id = ANY(%s))")
+        params.append(excluded_people)
 
     if has_range:
         where.append("p.created_at IS NOT NULL")  # undated never satisfies a range
@@ -170,6 +187,7 @@ def _row_to_album(conn, row: dict) -> dict:
         "tag_ids": tag_ids,
         "excluded_tag_ids": _excluded_tag_ids(conn, row["id"]),
         "individual_ids": individual_ids,
+        "excluded_individual_ids": _excluded_individual_ids(conn, row["id"]),
         "manual_photo_count": manual,
         "photo_count": len(member_ids(conn, row, tag_ids, individual_ids)),
         "created_at": row["created_at"],
@@ -237,22 +255,29 @@ def _validate(
         raise AlbumInvalid("match mode must be 'any' or 'all'")
 
 
-def _replace_tags(conn, album_id: str, include: list[str], exclude: list[str]) -> None:
-    include, exclude = list(dict.fromkeys(include)), list(dict.fromkeys(exclude))
-    if set(include) & set(exclude):
-        raise AlbumInvalid("A tag can't be both included and excluded")
-    conn.execute("DELETE FROM album_tags WHERE album_id = %s", (album_id,))
+def _check_disjoint(include, exclude, noun: str) -> None:
+    if set(include or []) & set(exclude or []):
+        raise AlbumInvalid(f"{noun} can't be both included and excluded")
+
+
+def _replace_rules(conn, table: str, column: str, album_id: str, include: list[str], exclude: list[str]) -> None:
+    """Rewrite one rule table (`album_tags` or `album_individuals`) for an album."""
+    conn.execute(f"DELETE FROM {table} WHERE album_id = %s", (album_id,))
     for mode, ids in (("include", include), ("exclude", exclude)):
-        for tag_id in ids:
+        for value in dict.fromkeys(ids):
             conn.execute(
-                "INSERT INTO album_tags (album_id, tag_id, mode) VALUES (%s, %s, %s)", (album_id, tag_id, mode)
+                f"INSERT INTO {table} (album_id, {column}, mode) VALUES (%s, %s, %s)", (album_id, value, mode)
             )
 
 
-def _replace_links(conn, table: str, column: str, album_id: str, ids: list[str]) -> None:
-    conn.execute(f"DELETE FROM {table} WHERE album_id = %s", (album_id,))
-    for value in dict.fromkeys(ids):
-        conn.execute(f"INSERT INTO {table} (album_id, {column}) VALUES (%s, %s)", (album_id, value))
+def _replace_tags(conn, album_id: str, include: list[str], exclude: list[str]) -> None:
+    _check_disjoint(include, exclude, "A tag")
+    _replace_rules(conn, "album_tags", "tag_id", album_id, include, exclude)
+
+
+def _replace_individuals(conn, album_id: str, include: list[str], exclude: list[str]) -> None:
+    _check_disjoint(include, exclude, "An individual")
+    _replace_rules(conn, "album_individuals", "individual_id", album_id, include, exclude)
 
 
 def create_album(
@@ -266,11 +291,10 @@ def create_album(
     rotation_minutes: int = DEFAULT_ROTATION_MINUTES,
     transition: str = DEFAULT_TRANSITION,
     excluded_tag_ids: Optional[list[str]] = None,
+    excluded_individual_ids: Optional[list[str]] = None,
 ) -> dict:
     """Raises psycopg.errors.UniqueViolation for a duplicate name (router -> 409)."""
     _validate(date_from, date_to, tag_match, individual_match, rotation_minutes, transition)
-    if set(tag_ids or []) & set(excluded_tag_ids or []):
-        raise AlbumInvalid("A tag can't be both included and excluded")
     album_id = str(uuid.uuid4())
     with get_connection() as conn:
         conn.execute(
@@ -280,7 +304,7 @@ def create_album(
              datetime.now(timezone.utc).isoformat()),
         )
         _replace_tags(conn, album_id, tag_ids or [], excluded_tag_ids or [])
-        _replace_links(conn, "album_individuals", "individual_id", album_id, individual_ids or [])
+        _replace_individuals(conn, album_id, individual_ids or [], excluded_individual_ids or [])
         _ensure_default_token(conn, album_id)
         conn.commit()
     return get_album(album_id)
@@ -313,9 +337,11 @@ def update_album(album_id: str, **fields) -> Optional[dict]:
             exclude = (fields["excluded_tag_ids"] if "excluded_tag_ids" in fields
                        else _excluded_tag_ids(conn, album_id))
             _replace_tags(conn, album_id, include or [], exclude or [])
-        if "individual_ids" in fields:
-            _replace_links(conn, "album_individuals", "individual_id", album_id,
-                           fields["individual_ids"] or [])
+        if "individual_ids" in fields or "excluded_individual_ids" in fields:
+            include = fields["individual_ids"] if "individual_ids" in fields else _id_sets(conn, album_id)[1]
+            exclude = (fields["excluded_individual_ids"] if "excluded_individual_ids" in fields
+                       else _excluded_individual_ids(conn, album_id))
+            _replace_individuals(conn, album_id, include or [], exclude or [])
         conn.commit()
     return get_album(album_id)
 

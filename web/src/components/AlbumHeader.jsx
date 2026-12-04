@@ -2,8 +2,8 @@ import { useState } from "react";
 
 // Banner above a selected album's gallery: its name and a one-line summary
 // of what it contains. Editors and admins also get an "Edit album" panel:
-// name, tags (each off, included or excluded; included ones with an any/all
-// choice), individuals (any/all) and an inclusive date range. An excluded tag
+// name, tags and individuals (each off, included or excluded; included ones
+// with an any/all choice) and an inclusive date range. An exclusion
 // keeps its photos out of the album whatever else put them there. Manually added photos are not
 // edited here -- they are added and removed from the gallery's right-click
 // menu.
@@ -22,11 +22,15 @@ function describe(album, tags, individuals) {
   }
   const excludedNames = names(album.excluded_tag_ids ?? [], tags);
   if (excludedNames.length > 0) {
-    parts.push(`excluding: ${excludedNames.join(", ")}`);
+    parts.push(`excluding tags: ${excludedNames.join(", ")}`);
   }
   const personNames = names(album.individual_ids, individuals);
   if (personNames.length > 0) {
     parts.push(`${album.individual_match === "all" ? "all of" : "any of"}: ${personNames.join(", ")}`);
+  }
+  const excludedPeople = names(album.excluded_individual_ids ?? [], individuals);
+  if (excludedPeople.length > 0) {
+    parts.push(`excluding people: ${excludedPeople.join(", ")}`);
   }
   if (album.date_from || album.date_to) {
     parts.push(`dates ${album.date_from ?? "…"} to ${album.date_to ?? "…"}`);
@@ -34,14 +38,35 @@ function describe(album, tags, individuals) {
   return parts.length > 0 ? parts.join(" · ") : "Empty — add photos, tags, individuals or dates.";
 }
 
-function tagMode(id, included, excluded) {
+function ruleMode(id, included, excluded) {
   if (included.includes(id)) return "include";
   if (excluded.includes(id)) return "exclude";
   return "off";
 }
 
-function toggled(list, id) {
-  return list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
+// One labelled off/include/exclude picker per tag or individual.
+function RuleChoices({ items, included, excluded, setIncluded, setExcluded }) {
+  return items.map((item) => (
+    <label key={item.id}>
+      {item.name}{" "}
+      <select
+        value={ruleMode(item.id, included, excluded)}
+        onChange={(event) => {
+          const mode = event.target.value;
+          const update = (wanted) => (prev) => {
+            const rest = prev.filter((id) => id !== item.id);
+            return mode === wanted ? [...rest, item.id] : rest;
+          };
+          setIncluded(update("include"));
+          setExcluded(update("exclude"));
+        }}
+      >
+        <option value="off">—</option>
+        <option value="include">include</option>
+        <option value="exclude">exclude</option>
+      </select>
+    </label>
+  ));
 }
 
 export default function AlbumHeader({ album, tags = [], individuals = [], onSave, onDelete }) {
@@ -53,6 +78,7 @@ export default function AlbumHeader({ album, tags = [], individuals = [], onSave
   const [excludedTagIds, setExcludedTagIds] = useState(album.excluded_tag_ids ?? []);
   const [tagMatch, setTagMatch] = useState(album.tag_match);
   const [individualIds, setIndividualIds] = useState(album.individual_ids);
+  const [excludedIndividualIds, setExcludedIndividualIds] = useState(album.excluded_individual_ids ?? []);
   const [individualMatch, setIndividualMatch] = useState(album.individual_match);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState(null);
@@ -67,6 +93,7 @@ export default function AlbumHeader({ album, tags = [], individuals = [], onSave
     setExcludedTagIds(album.excluded_tag_ids ?? []);
     setTagMatch(album.tag_match);
     setIndividualIds(album.individual_ids);
+    setExcludedIndividualIds(album.excluded_individual_ids ?? []);
     setIndividualMatch(album.individual_match);
     setConfirmDelete(false);
     setError(null);
@@ -103,6 +130,7 @@ export default function AlbumHeader({ album, tags = [], individuals = [], onSave
           excluded_tag_ids: excludedTagIds,
           tag_match: tagMatch,
           individual_ids: individualIds,
+          excluded_individual_ids: excludedIndividualIds,
           individual_match: individualMatch,
         }),
       true
@@ -154,25 +182,13 @@ export default function AlbumHeader({ album, tags = [], individuals = [], onSave
             </label>
             <div className="album-form-choices">
               {tags.length === 0 && <span>No tags created yet.</span>}
-              {tags.map((tag) => (
-                <label key={tag.id}>
-                  {tag.name}{" "}
-                  <select
-                    value={tagMode(tag.id, tagIds, excludedTagIds)}
-                    onChange={(event) => {
-                      const mode = event.target.value;
-                      setTagIds((prev) => (mode === "include" ? [...prev.filter((id) => id !== tag.id), tag.id] : prev.filter((id) => id !== tag.id)));
-                      setExcludedTagIds((prev) =>
-                        mode === "exclude" ? [...prev.filter((id) => id !== tag.id), tag.id] : prev.filter((id) => id !== tag.id)
-                      );
-                    }}
-                  >
-                    <option value="off">—</option>
-                    <option value="include">include</option>
-                    <option value="exclude">exclude</option>
-                  </select>
-                </label>
-              ))}
+              <RuleChoices
+                items={tags}
+                included={tagIds}
+                excluded={excludedTagIds}
+                setIncluded={setTagIds}
+                setExcluded={setExcludedTagIds}
+              />
             </div>
           </fieldset>
 
@@ -181,22 +197,19 @@ export default function AlbumHeader({ album, tags = [], individuals = [], onSave
             <label>
               Match{" "}
               <select value={individualMatch} onChange={(event) => setIndividualMatch(event.target.value)}>
-                <option value="any">any selected individual</option>
-                <option value="all">all selected individuals</option>
+                <option value="any">any included individual</option>
+                <option value="all">all included individuals</option>
               </select>
             </label>
             <div className="album-form-choices">
               {individuals.length === 0 && <span>No individuals catalogued yet.</span>}
-              {individuals.map((person) => (
-                <label key={person.id}>
-                  <input
-                    type="checkbox"
-                    checked={individualIds.includes(person.id)}
-                    onChange={() => setIndividualIds((prev) => toggled(prev, person.id))}
-                  />{" "}
-                  {person.name}
-                </label>
-              ))}
+              <RuleChoices
+                items={individuals}
+                included={individualIds}
+                excluded={excludedIndividualIds}
+                setIncluded={setIndividualIds}
+                setExcluded={setExcludedIndividualIds}
+              />
             </div>
           </fieldset>
 

@@ -321,3 +321,22 @@ def test_a_video_already_picked_by_hand_is_hidden(client):
         conn.commit()
     assert ids(client, album) == []
     assert client.get(f"/api/albums/{album['id']}/manual-photos").json()["photo_ids"] == []
+
+
+def test_excluded_individual_filters_every_source(client):
+    kept, by_rule, by_hand, untagged = add_photo(), add_photo(), add_photo(), add_photo()
+    alice, bob = (client.post("/api/individuals", json={"name": n}).json()["id"] for n in ("Alice", "Bob"))
+    for photo in (kept, by_rule):
+        add_face(photo, alice)
+    for photo in (by_rule, by_hand):
+        add_face(photo, bob)
+    album = make_album(client, individual_ids=[alice], excluded_individual_ids=[bob])
+    assert album["excluded_individual_ids"] == [bob] and album["individual_ids"] == [alice]
+    client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [by_hand]})
+    assert set(ids(client, album)) == {kept}
+    # patching one list leaves the other alone; an exclusion alone is the rest of the library
+    client.patch(f"/api/albums/{album['id']}", json={"individual_ids": []})
+    client.post(f"/api/albums/{album['id']}/photos/remove", json={"photo_ids": [by_hand]})
+    assert set(ids(client, album)) == {kept, untagged}
+    clash = client.patch(f"/api/albums/{album['id']}", json={"individual_ids": [bob]})
+    assert clash.status_code == 422

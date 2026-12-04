@@ -13,17 +13,17 @@ import { displayUrl } from "./DisplayPage.jsx";
 // Album management for editors and admins. Each album expands to the photos
 // that were added to it *by hand*, each with a "×" that removes it from the
 // album (never from the library). Photos that are in an album because of its
-// tags, individuals or dates aren't listed: change those rules in the
+// tags, individuals or dates aren't listed: change those rules here or in the
 // album's header ("Open album" -> "Edit album"). Albums are created here
 // (empty, by name) or from the gallery's right-click menu ("Add to album…"
 // -> a new name).
 //
 // Each expanded album also sets how long a remote display shows each image
 // ("slideshow interval", in minutes) and, for admins, lists the access tokens
-// that let a phone/tablet app fetch random images from it, and its tag rules:
-// tags to include (photos with them join the album) and tags to exclude
-// (photos with them are kept out, whatever else put them there -- an album
-// with only exclusions is the whole library minus those tags).
+// that let a phone/tablet app fetch random images from it, and its tag and
+// individual rules: entries to include (their photos join the album) and to
+// exclude (their photos are kept out, whatever else put them there -- an album
+// with only exclusions is the whole library minus those).
 //
 // `onCreateAlbum(name)`, `onRemovePhotos(albumId, photoIds)` and
 // `onUpdateAlbum(albumId, patch)` return promises; a rejection's message is shown at the top.
@@ -32,6 +32,7 @@ export default function AlbumsPage({
   albums,
   photos,
   tags = [],
+  individuals = [],
   onBack,
   onOpenPhoto,
   onOpenAlbum,
@@ -82,7 +83,7 @@ export default function AlbumsPage({
     }
   }
 
-  async function handleTagsChange(albumId, patch) {
+  async function handleRulesChange(albumId, patch) {
     try {
       await onUpdateAlbum(albumId, patch);
       setError(null);
@@ -162,9 +163,9 @@ export default function AlbumsPage({
         <>
           <p className="management-hint albums-intro">
             The default album, if you set one, is what the gallery shows when the page first loads. Expand an
-            album to set its slideshow options, include or exclude tags, or remove photos you added by hand. To add
-            photos, right-click them in the gallery and choose <em>Add to album…</em>; to include photos by person
-            or date, use <em>Open album</em> &rarr; <em>Edit album</em>.
+            album to set its slideshow options, include or exclude tags and individuals, or remove photos you added by hand.
+            To add photos, right-click them in the gallery and choose <em>Add to album…</em>; to include photos by
+            date, use <em>Open album</em> &rarr; <em>Edit album</em>.
           </p>
           <ul className="management-individuals">
             {albums.map((album) => {
@@ -210,7 +211,18 @@ export default function AlbumsPage({
 
                   {expanded && (
                     <div className="album-card-body">
-                      <TagRules album={album} tags={tags} onChange={(patch) => handleTagsChange(album.id, patch)} />
+                      <RuleSection
+                        album={album}
+                        items={tags}
+                        kind={TAG_RULES}
+                        onChange={(patch) => handleRulesChange(album.id, patch)}
+                      />
+                      <RuleSection
+                        album={album}
+                        items={individuals}
+                        kind={INDIVIDUAL_RULES}
+                        onChange={(patch) => handleRulesChange(album.id, patch)}
+                      />
 
                       <section className="album-section">
                         <h3>Photos added by hand</h3>
@@ -310,42 +322,64 @@ function RotationControl({ album, onChange }) {
   );
 }
 
-// The album's tag rules: included and excluded tags as removable chips, and
-// a picker to add a tag as either. Every change saves at once as a patch of
-// both lists (a tag is in at most one of them).
-function TagRules({ album, tags, onChange }) {
-  const [tagId, setTagId] = useState("");
+// What differs between the two kinds of rule an album has.
+const TAG_RULES = {
+  heading: "Tags",
+  noun: "tag",
+  plural: "tags",
+  includeKey: "tag_ids",
+  excludeKey: "excluded_tag_ids",
+  matchKey: "tag_match",
+  removeNoun: { include: "tag", exclude: "exclusion" },
+  emptyText: "No tags created yet.",
+};
+const INDIVIDUAL_RULES = {
+  heading: "Individuals",
+  noun: "individual",
+  plural: "individuals",
+  includeKey: "individual_ids",
+  excludeKey: "excluded_individual_ids",
+  matchKey: "individual_match",
+  removeNoun: { include: "individual", exclude: "excluded individual" },
+  emptyText: "No individuals catalogued yet.",
+};
+
+// One kind of album rule (tags or individuals): included and excluded entries
+// as removable chips, and a picker to add one as either. Every change saves
+// at once as a patch of both lists (an entry is in at most one of them).
+function RuleSection({ album, items, kind, onChange }) {
+  const [itemId, setItemId] = useState("");
   const [mode, setMode] = useState("include");
-  const included = album.tag_ids ?? [];
-  const excluded = album.excluded_tag_ids ?? [];
-  const nameOf = (id) => tags.find((tag) => tag.id === id)?.name ?? id;
-  const available = tags.filter((tag) => !included.includes(tag.id) && !excluded.includes(tag.id));
+  const included = album[kind.includeKey] ?? [];
+  const excluded = album[kind.excludeKey] ?? [];
+  const nameOf = (id) => items.find((item) => item.id === id)?.name ?? id;
+  const available = items.filter((item) => !included.includes(item.id) && !excluded.includes(item.id));
 
   function save(nextIncluded, nextExcluded) {
-    onChange({ tag_ids: nextIncluded, excluded_tag_ids: nextExcluded });
+    onChange({ [kind.includeKey]: nextIncluded, [kind.excludeKey]: nextExcluded });
   }
 
   function handleAdd(event) {
     event.preventDefault();
-    if (!tagId) return;
-    if (mode === "exclude") save(included, [...excluded, tagId]);
-    else save([...included, tagId], excluded);
-    setTagId("");
+    if (!itemId) return;
+    if (mode === "exclude") save(included, [...excluded, itemId]);
+    else save([...included, itemId], excluded);
+    setItemId("");
   }
 
-  function chips(ids, kind) {
+  function chips(ids, ruleMode) {
     return ids.map((id) => (
-      <span key={id} className={`album-tag-chip album-tag-chip-${kind}`}>
-        {kind === "exclude" ? "not " : ""}
+      <span key={id} className={`album-tag-chip album-tag-chip-${ruleMode}`}>
+        {ruleMode === "exclude" ? "not " : ""}
         {nameOf(id)}
         <button
           type="button"
           onClick={() =>
-            kind === "exclude"
+            ruleMode === "exclude"
               ? save(included, excluded.filter((other) => other !== id))
               : save(included.filter((other) => other !== id), excluded)
           }
-          aria-label={`Remove ${kind === "exclude" ? "exclusion" : "tag"} ${nameOf(id)} from ${album.name}`}
+          aria-label={`Remove ${kind.removeNoun[ruleMode]} ${nameOf(id)} from ${album.name}`}
         >
           ×
         </button>
@@ -354,11 +388,11 @@ function TagRules({ album, tags, onChange }) {
   }
 
   return (
-    <section className="album-section">
-      <h3>Tags</h3>
+    <section className="album-section" aria-label={kind.heading}>
+      <h3>{kind.heading}</h3>
       <div className="album-tag-chips">
         {included.length === 0 && excluded.length === 0 ? (
-          <span className="management-hint">No tag rules.</span>
+          <span className="management-hint">No {kind.noun} rules.</span>
         ) : (
           <>
             {chips(included, "include")}
@@ -368,26 +402,35 @@ function TagRules({ album, tags, onChange }) {
       </div>
       {included.length > 1 && (
         <p className="management-hint">
-          Included tags match {album.tag_match === "all" ? "all" : "any"} of them (change in <em>Edit album</em>).
+          Included {kind.plural} match {album[kind.matchKey] === "all" ? "all" : "any"} of them (change in{" "}
+          <em>Edit album</em>).
         </p>
       )}
-      {tags.length === 0 ? (
-        <p className="management-hint">No tags created yet.</p>
+      {items.length === 0 ? (
+        <p className="management-hint">{kind.emptyText}</p>
       ) : (
         <form className="album-tag-add" onSubmit={handleAdd}>
-          <select value={tagId} onChange={(event) => setTagId(event.target.value)} aria-label={`Tag to add to ${album.name}`}>
-            <option value="">Choose a tag…</option>
-            {available.map((tag) => (
-              <option key={tag.id} value={tag.id}>
-                {tag.name}
+          <select
+            value={itemId}
+            onChange={(event) => setItemId(event.target.value)}
+            aria-label={`${kind.heading.slice(0, -1)} to add to ${album.name}`}
+          >
+            <option value="">Choose {kind === TAG_RULES ? "a tag" : "an individual"}…</option>
+            {available.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
               </option>
             ))}
           </select>
-          <select value={mode} onChange={(event) => setMode(event.target.value)} aria-label={`Include or exclude for ${album.name}`}>
+          <select
+            value={mode}
+            onChange={(event) => setMode(event.target.value)}
+            aria-label={`Include or exclude ${kind.noun} for ${album.name}`}
+          >
             <option value="include">Include</option>
             <option value="exclude">Exclude</option>
           </select>
-          <button type="submit" disabled={!tagId}>
+          <button type="submit" disabled={!itemId} aria-label={`Add ${kind.noun} to ${album.name}`}>
             Add
           </button>
         </form>

@@ -325,42 +325,56 @@ def render_rotated(data: bytes, rotation: int, *, exif_transpose: bool = False) 
         return buffer.getvalue(), "image/webp"
 
 
+# Remote displays: visually clean on a tablet at a fraction of the bytes.
+DISPLAY_JPEG_QUALITY = 85
+
+
 def render_for_display(
     photo: dict,
     max_dimension: Optional[int] = None,
     max_width: Optional[int] = None,
     max_height: Optional[int] = None,
 ) -> Optional[tuple[bytes, str]]:
-    """A still photo as `(bytes, content_type)` ready for any client to
-    display: the user's rotation applied, HEIC/HEIF as JPEG, and, with any of
-    the limits, scaled down (never up, aspect ratio kept) until the longest
-    side fits `max_dimension` and the displayed width and height fit
-    `max_width`/`max_height` (re-encoded as JPEG, or WebP when there's
-    transparency). Whole image in memory. None if the original is
-    gone. Read-only against the photos backend."""
+    """A still photo as `(jpeg_bytes, "image/jpeg")` for a remote display,
+    kept small to save bandwidth: EXIF orientation and the user's rotation
+    applied, then, with any of the limits, scaled down (never up, aspect ratio
+    kept) until the longest side fits `max_dimension` and the displayed width
+    and height fit `max_width`/`max_height`. Transparency, and the corners an
+    odd-angle rotation leaves empty, become black. A JPEG that needs no
+    rotation or scaling is returned as it is if re-encoding wouldn't make it
+    smaller. Whole image in memory. None if the original is gone. Read-only
+    against the photos backend."""
     data = read_original_bytes(photo)
     if data is None:
         return None
-    content_type = photo["content_type"]
-    if photo.get("rotation"):
-        data, content_type = render_rotated(data, photo["rotation"], exif_transpose=True)
-    elif content_type in TRANSCODED_CONTENT_TYPES:
-        data, content_type = transcode_to_jpeg(data), "image/jpeg"
-    if max_dimension is None and max_width is None and max_height is None:
-        return data, content_type
+    rotation = (photo.get("rotation") or 0) % 360
     with Image.open(io.BytesIO(data)) as raw:
+        source_format = raw.format
+        # A profile only still describes the pixels if they stay RGB.
+        icc_profile = raw.info.get("icc_profile") if raw.mode in ("RGB", "RGBA") else None
         image = ImageOps.exif_transpose(raw) or raw
-        box = tuple(
-            min((limit for limit in (side, max_dimension) if limit is not None), default=size)
-            for side, size in zip((max_width, max_height), image.size)
-        )
-        image.thumbnail(box)
-        buffer = io.BytesIO()
-        if "A" in image.getbands() or "transparency" in image.info:
-            image.convert("RGBA").save(buffer, "WEBP", quality=88)
-            return buffer.getvalue(), "image/webp"
-        image.convert("RGB").save(buffer, "JPEG", quality=88)
-        return buffer.getvalue(), "image/jpeg"
+        has_alpha = "A" in image.getbands() or "transparency" in image.info
+        image = image.convert("RGBA" if has_alpha else "RGB")
+    if rotation:
+        # PIL rotates counter-clockwise; ours is clockwise.
+        image = image.convert("RGBA").rotate(-rotation, resample=Image.Resampling.BICUBIC, expand=True)
+    size = image.size
+    box = tuple(
+        min((limit for limit in (side, max_dimension) if limit is not None), default=actual)
+        for side, actual in zip((max_width, max_height), size)
+    )
+    image.thumbnail(box)
+    if image.mode == "RGBA":
+        background = Image.new("RGB", image.size, "black")
+        background.paste(image, mask=image.getchannel("A"))
+        image = background
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", quality=DISPLAY_JPEG_QUALITY, optimize=True, icc_profile=icc_profile)
+    encoded = buffer.getvalue()
+    untouched = source_format == "JPEG" and not rotation and image.size == size
+    if untouched and len(data) <= len(encoded):
+        return data, "image/jpeg"
+    return encoded, "image/jpeg"
 
 
 def set_rotation(photo_id: str, rotation: int) -> bool:

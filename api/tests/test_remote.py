@@ -179,6 +179,56 @@ def test_max_width_and_height_fit_the_image_in_the_box(client, tmp_path):
         assert client.get(f"/api/remote/album/image?{query}", headers=bearer(token)).status_code == 422
 
 
+def served(client, tmp_path, name, image, query="", rotation=0, **save):
+    """GET the remote image for an album holding just `image`, saved as `name`."""
+    from app import storage
+
+    root = tmp_path / "photos"
+    root.mkdir(exist_ok=True)
+    image.save(root / name, **save)
+    content_type = "image/png" if name.endswith(".png") else "image/jpeg"
+    photo_id = add_photo(filename=name, content_type=content_type, size_bytes=(root / name).stat().st_size)
+    storage.set_rotation(photo_id, rotation)
+    album = make_album(client, name=name)
+    client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [photo_id]})
+    token = add_token(client, album)["token"]
+    response = client.get(f"/api/remote/album/image?{query}", headers=bearer(token))
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    result = Image.open(io.BytesIO(response.content))
+    assert result.format == "JPEG"
+    return response.content, result, (root / name).read_bytes()
+
+
+def test_other_formats_are_converted_to_jpeg_even_without_limits(client, tmp_path):
+    _, result, _ = served(client, tmp_path, "a.png", Image.new("RGB", (40, 20), "red"))
+    assert result.size == (40, 20)
+
+
+def test_transparency_is_flattened_onto_black(client, tmp_path):
+    clear = Image.new("RGBA", (200, 200), (255, 255, 255, 0))
+    _, result, _ = served(client, tmp_path, "clear.png", clear, "max_width=100")
+    assert result.size == (100, 100)
+    assert max(result.convert("RGB").getpixel((50, 50))) < 10
+
+
+def test_a_rotated_photo_is_fitted_as_displayed(client, tmp_path):
+    image = Image.new("RGB", (400, 200), "red")
+    _, result, _ = served(client, tmp_path, "turned.jpg", image, "max_width=100&max_height=100", rotation=90)
+    assert result.size == (50, 100)
+    _, tilted, _ = served(client, tmp_path, "tilted.jpg", image, "max_width=100&max_height=100", rotation=10)
+    assert max(tilted.size) == 100
+    assert max(tilted.getpixel((0, 0))) < 30  # black, give or take JPEG ringing
+
+
+def test_a_large_jpeg_is_recompressed_but_a_small_one_is_not_inflated(client, tmp_path):
+    noise = Image.effect_noise((300, 300), 60).convert("RGB")
+    body, _, original = served(client, tmp_path, "big.jpg", noise, quality=100)
+    assert len(body) < len(original)
+    body, _, original = served(client, tmp_path, "small.jpg", noise, quality=40)
+    assert body == original
+
+
 def test_exclude_avoids_the_last_image_and_skips_videos(client, tmp_path):
     first = indexed_photo(client, tmp_path, "a.jpg")
     second = indexed_photo(client, tmp_path, "b.jpg")
