@@ -1,5 +1,6 @@
 package com.glroland.luminary.slideshow.data
 
+import android.util.Log
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
@@ -79,7 +80,23 @@ class LuminaryApi(private val client: OkHttpClient = defaultClient()) {
             .header("Accept", "image/*")
             .get()
             .build()
-        return client.newCall(request).awaitResult()
+        val started = System.nanoTime()
+        val result = client.newCall(request).awaitResult()
+        logUnsuccessful(result, (System.nanoTime() - started) / 1_000_000, token)
+        return result
+    }
+
+    /** Why a request didn't produce a photo and how long it took, for logcat (`make logs`). Never the token. */
+    private fun logUnsuccessful(result: FetchResult, millis: Long, token: String) {
+        val what = when (result) {
+            is FetchResult.Image, is FetchResult.Empty -> return
+            FetchResult.Unauthorized -> "token rejected (HTTP 401)"
+            is FetchResult.Throttled -> "throttled (HTTP 429, Retry-After: ${result.retryAfterSeconds ?: "none"})"
+            is FetchResult.Failure -> listOfNotNull(
+                result.message, result.httpCode?.let { "HTTP $it" }, result.detail,
+            ).joinToString("; ")
+        }
+        Log.w(TAG, "Request failed after $millis ms: ${what.replace(token, "<token>")}")
     }
 
     private suspend fun Call.awaitResult(): FetchResult = suspendCancellableCoroutine { cont ->
@@ -156,6 +173,7 @@ class LuminaryApi(private val client: OkHttpClient = defaultClient()) {
     }
 
     companion object {
+        private const val TAG = "LuminaryApi"
         const val PATH = "api/remote/album/image"
         const val HEADER_SECONDS = "X-Luminary-Display-Seconds"
         const val HEADER_TRANSITION = "X-Luminary-Transition"

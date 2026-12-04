@@ -31,7 +31,7 @@ once every field is valid.
 | Display token | 16-128 characters of `A-Za-z0-9_-`. Stored encrypted with an Android Keystore key; sent only in the `Authorization` header; never logged; excluded from backups. |
 | Max image size | *Auto* sends the screen's longer side in pixels as `max_dimension`; or set a fixed pixel value, 256-8192 (the server's limit). The server resizes to fit before sending, so a large original costs only a screen-sized download. It also rotates and transcodes HEIC. |
 | Default interval | Seconds to show a photo **only if** the server sends no usable `X-Luminary-Display-Seconds`. Always at least 5. |
-| Retry when offline | Seconds to wait before trying the server again after a failure. Default 300 (5 min), 5-86400. |
+| Retry when offline | Seconds to wait before trying the server again after a failure while a photo is up (the most it waits when there's none yet). Default 300 (5 min), 5-86400. |
 | Keep screen on | On by default; applies to the slideshow screen. |
 | Orientation | *Landscape* (the default) or *Portrait*: fixed, but either way up, by the sensor, so a stand works in both directions. *Auto* follows how the device is held, as long as Android's auto-rotate is on. Applies to the whole app, Settings included, as soon as it's saved. |
 | Test connection | One real request (at the same size the slideshow asks for), reported in plain words, with the underlying reason for a failure (DNS, refused, timeout, certificate, the server's own message) just below it. Sits under the display token. Doesn't touch the running slideshow. |
@@ -76,6 +76,10 @@ stock launcher (or to a specific one with `make unkiosk LAUNCHER=<package>`), le
   Network errors, `5xx` and undecodable images: wait the retry interval (Settings), forever, with no
   user action needed, at startup or mid-run. A good image is never replaced by an error; while the
   server can't be reached a red circle with an X shows in the bottom-right corner; a tap shows why.
+  Until a first photo is up (e.g. the network isn't ready just after boot) they're retried sooner:
+  after 5, 10, 20, 40 s and so on, up to the retry interval.
+  Every failed request is logged with its reason and duration (`make logs`; tags `LuminaryApi` and
+  `Slideshow`), never the token.
   After a network or server failure, a network coming back (Wi-Fi reconnecting) triggers a retry
   within about 10 s instead of waiting out the whole retry interval.
 - Nothing stops the loop for good: an unexpected error is logged, shown, and the loop starts over

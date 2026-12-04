@@ -145,6 +145,7 @@ class SlideshowViewModel(
         var deadline = clock() // when the current slide's time is up (now = fetch straight away)
         var fetchAt = deadline
         var wakeOnNetwork = false
+        var failures = 0 // in a row; drives the quick retries while there's no photo yet
         var networkSeen = networkChanges.value
 
         while (true) {
@@ -180,6 +181,7 @@ class SlideshowViewModel(
                     if (loadedFor != null) _state.value = SlideshowUiState.Loading
                     loadedFor = key
                     currentPhotoId = null
+                    failures = 0
                 }
                 val maxDimension = settings.maxDimension ?: autoMaxDimension(screenMaxPx)
                 val retryMs = settings.retrySeconds * 1000L
@@ -189,9 +191,13 @@ class SlideshowViewModel(
                     is FetchResult.Image -> {
                         val bitmap = withContext(decodeDispatcher) { decode(r.bytes, screenMaxPx) }
                         if (bitmap == null) {
-                            reportProblem("Couldn't decode the image, retrying", "Content-Type: ${r.contentType ?: "none"}, ${r.bytes.size} bytes")
-                            fetchAt = clock() + retryMs
+                            val detail = "Content-Type: ${r.contentType ?: "none"}, ${r.bytes.size} bytes"
+                            reportProblem("Couldn't decode the image, retrying", detail)
+                            val wait = nextRetry(++failures, retryMs)
+                            Log.w(TAG, "Couldn't decode the image ($detail); next try in ${wait / 1000} s")
+                            fetchAt = clock() + wait
                         } else {
+                            failures = 0
                             _offlineReason.value = null
                             val seconds = resolveDisplaySeconds(r.displaySeconds, settings.defaultIntervalSeconds)
                             pending = Pending(
@@ -201,6 +207,7 @@ class SlideshowViewModel(
                         }
                     }
                     is FetchResult.Empty -> {
+                        failures = 0
                         _offlineReason.value = null
                         delayUntil(deadline)
                         currentPhotoId = null
@@ -210,6 +217,7 @@ class SlideshowViewModel(
                     }
                     FetchResult.Unauthorized -> {
                         // Keep checking: a 401 can be temporary (a proxy in front of the server, a restore).
+                        failures = 0
                         _offlineReason.value = null
                         currentPhotoId = null
                         _state.value = SlideshowUiState.Unauthorized
@@ -227,7 +235,9 @@ class SlideshowViewModel(
                             if (r.kind == FailureKind.Network) "Can't reach the server, retrying" else r.message,
                             r.detail,
                         )
-                        fetchAt = clock() + retryMs
+                        val wait = nextRetry(++failures, retryMs)
+                        Log.w(TAG, "No photo from the server; next try in ${wait / 1000} s")
+                        fetchAt = clock() + wait
                         wakeOnNetwork = r.kind != FailureKind.BadResponse
                     }
                 }
@@ -244,6 +254,10 @@ class SlideshowViewModel(
             fetchAt = maxOf(clock(), deadline - PRELOAD_MS)
         }
     }
+
+    /** How long to wait after the [failures]th failure in a row; call after [reportProblem]. */
+    private fun nextRetry(failures: Int, retryMs: Long): Long =
+        retryDelayMs(_state.value is SlideshowUiState.Showing, failures, retryMs)
 
     /** Errors never replace a good image; they only describe why there isn't one yet. */
     private fun reportProblem(message: String, detail: String?) {
@@ -284,6 +298,15 @@ class SlideshowViewModel(
         const val MIN_UNAUTHORIZED_RETRY_MS = 60_000L
         const val NETWORK_SETTLE_MS = 3_000L
         const val MIN_NETWORK_RETRY_MS = 10_000L
+        const val FIRST_RETRY_MS = 5_000L
+
+        /**
+         * With a photo up, a failure waits the whole [retryMs]. With nothing to show yet (e.g. the network
+         * isn't ready just after boot) it retries after 5, 10, 20, 40... s, never longer than [retryMs].
+         */
+        fun retryDelayMs(hasPhoto: Boolean, failures: Int, retryMs: Long): Long =
+            if (hasPhoto) retryMs
+            else minOf(retryMs, FIRST_RETRY_MS shl (failures - 1).coerceIn(0, 20))
 
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {

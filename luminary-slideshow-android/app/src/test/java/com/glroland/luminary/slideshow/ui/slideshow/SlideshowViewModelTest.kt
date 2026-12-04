@@ -87,25 +87,50 @@ class SlideshowViewModelTest {
         assertEquals("Host name not found", (vm.state.value as SlideshowUiState.Problem).detail)
         assertNotNull(vm.offlineReason.value)
 
-        testScheduler.advanceTimeBy(5_000)
+        testScheduler.advanceTimeBy(1_000)
         assertEquals(1, calls.size)
         network.value = 1 // Wi-Fi is back
-        testScheduler.advanceTimeBy(5_001) // settles, then retries at 10 s, long before the 300 s interval
+        testScheduler.advanceTimeBy(4_001) // not before the quick retry that was due at 5 s anyway
         assertEquals(2, calls.size)
         assertEquals(SlideshowUiState.Empty, vm.state.value)
         assertNull(vm.offlineReason.value)
     }
 
     @Test
-    fun `without a network change the retry interval is kept`() = runTest(dispatcher) {
+    fun `with no photo yet retries start quickly and back off to the retry interval`() = runTest(dispatcher) {
+        save(retrySeconds = 30)
+        script += FetchResult.Failure(FailureKind.Network, "x")
+        start(vm())
+        testScheduler.runCurrent()
+        testScheduler.advanceTimeBy(1)
+        // Now 1 ms after the first call; each step stays 1 ms after the latest one.
+        listOf(5_000L, 10_000L, 20_000L, 30_000L, 30_000L).forEachIndexed { i, wait ->
+            testScheduler.advanceTimeBy(wait - 1)
+            assertEquals(i + 1, calls.size)
+            testScheduler.advanceTimeBy(1)
+            assertEquals(i + 2, calls.size)
+        }
+    }
+
+    @Test
+    fun `during a long wait the network coming back triggers an early retry`() = runTest(dispatcher) {
         save(retrySeconds = 300)
         script += FetchResult.Failure(FailureKind.Network, "x")
-        val vm = vm()
-        start(vm)
-        testScheduler.advanceTimeBy(299_000)
-        assertEquals(1, calls.size)
-        testScheduler.advanceTimeBy(1_001)
-        assertEquals(2, calls.size)
+        start(vm())
+        testScheduler.advanceTimeBy(315_001) // failures at 0, 5, 15, 35, 75, 155, 315 s; now waiting 300 s
+        assertEquals(7, calls.size)
+        testScheduler.advanceTimeBy(20_000)
+        network.value = 1
+        testScheduler.advanceTimeBy(SlideshowViewModel.NETWORK_SETTLE_MS + 1)
+        assertEquals(8, calls.size)
+    }
+
+    @Test
+    fun `with a photo up a failure waits the whole retry interval`() {
+        assertEquals(300_000L, SlideshowViewModel.retryDelayMs(true, 1, 300_000))
+        assertEquals(5_000L, SlideshowViewModel.retryDelayMs(false, 1, 300_000))
+        assertEquals(300_000L, SlideshowViewModel.retryDelayMs(false, 1_000, 300_000))
+        assertEquals(5_000L, SlideshowViewModel.retryDelayMs(false, 4, 5_000))
     }
 
     @Test
