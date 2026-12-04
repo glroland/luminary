@@ -74,6 +74,14 @@ body {
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
+/* Form controls don't inherit the page font on their own. */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
 input,
 select,
 textarea {
@@ -3257,26 +3265,207 @@ textarea {
   }
 }
 
-/* Album tag rules (AlbumsPage.jsx's TagRules). */
+/* Secondary text on the management pages. */
+.management-hint {
+  margin: 0.25rem 0 0.75rem;
+  font-size: 0.85rem;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* --- Albums page (AlbumsPage.jsx) ------------------------------------ */
+.albums-page {
+  max-width: 760px;
+}
+
+.albums-intro {
+  margin: 0 0 1.25rem;
+}
+
+.albums-page .management-add-person button {
+  white-space: nowrap;
+}
+
+.albums-page .management-individual {
+  background: var(--surface);
+}
+
+.albums-page .management-individual-header {
+  flex-wrap: wrap;
+}
+
+.album-card-chevron {
+  width: 1.5rem;
+  padding: 0;
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.album-card-chevron[aria-expanded="true"] {
+  transform: rotate(90deg);
+}
+
+/* The basis makes the buttons drop to their own line before the name is
+   squeezed to nothing. */
+.album-card-title {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.album-card-name-row,
+.album-token-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.album-card-name-row .management-individual-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.album-card-name-row .management-album-default-badge,
+.album-token-title .management-album-default-badge {
+  margin-left: 0;
+}
+
+.album-card-title .management-hint {
+  display: block;
+  margin: 0.1rem 0 0;
+  font-size: 0.8rem;
+}
+
+.albums-page .management-individual-actions {
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.albums-page .management-individual-actions button,
+.albums-page .management-individual-actions a,
+.album-button,
+.album-tag-add button {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.35rem 0.7rem;
+  font-size: 0.8rem;
+  line-height: 1.3;
+  color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.albums-page .management-individual-actions button:hover,
+.albums-page .management-individual-actions a:hover,
+.album-button:hover,
+.album-tag-add button:enabled:hover {
+  border-color: var(--border-strong);
+  background: var(--selected);
+}
+
+.albums-page .management-individual-actions .album-button-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.album-card-body {
+  border-top: 1px solid var(--border);
+}
+
+.album-section {
+  padding: 0.9rem 1rem 1rem;
+}
+
+.album-section + .album-section {
+  border-top: 1px solid var(--border);
+}
+
+.album-section h3 {
+  margin: 0 0 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.album-section > .management-hint:last-child,
+.album-setting:last-child .management-hint {
+  margin-bottom: 0;
+}
+
+.album-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding-top: 0.25rem;
+}
+
+.album-setting label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.album-setting-label {
+  min-width: 10rem;
+}
+
+.album-setting input,
+.album-setting select,
+.album-tag-add select,
+.album-token-fields input {
+  box-sizing: border-box;
+  height: 2rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.85rem;
+}
+
+.album-setting input {
+  width: 5rem;
+}
+
+.album-setting select {
+  min-width: 12rem;
+}
+
+.album-setting .management-hint {
+  margin-top: 0.3rem;
+}
+
 .album-tag-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
-  margin: 0.4rem 0;
+  gap: 0.4rem;
+  margin-bottom: 0.6rem;
+}
+
+.album-tag-chips .management-hint {
+  margin: 0;
 }
 
 .album-tag-chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.1rem 0.25rem 0.1rem 0.55rem;
-  border: 1px solid var(--border);
+  gap: 0.2rem;
+  padding: 0.15rem 0.3rem 0.15rem 0.65rem;
+  border: 1px solid var(--border-strong);
   border-radius: 999px;
-  font-size: 0.85rem;
+  background: var(--surface-2);
+  font-size: 0.8rem;
 }
 
 .album-tag-chip-exclude {
   border-style: dashed;
+  background: none;
   color: var(--text-muted);
 }
 
@@ -3285,9 +3474,88 @@ textarea {
   border: none;
   color: inherit;
   cursor: pointer;
-  padding: 0 0.2rem;
+  padding: 0 0.25rem;
 }
 
 .album-tag-add {
-  margin-top: 0.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.album-tag-add select:first-child {
+  min-width: 12rem;
+}
+
+.album-tag-add button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.album-token-help {
+  margin-bottom: 0.75rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.album-token-help summary {
+  cursor: pointer;
+}
+
+.album-token-help code {
+  overflow-wrap: anywhere;
+}
+
+.album-tokens {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.album-token {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.album-token-title {
+  flex-wrap: wrap;
+}
+
+.album-token-label {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.album-token-title .album-token-used {
+  margin: 0 0 0 auto;
+  font-size: 0.8rem;
+}
+
+.album-token-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.albums-page .album-token-actions {
+  margin-left: 0;
+}
+
+.album-token-fields {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+
+.albums-page .album-token-fields .management-individual-actions {
+  margin-left: 0;
 }

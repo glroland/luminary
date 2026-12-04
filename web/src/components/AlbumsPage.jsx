@@ -128,7 +128,7 @@ export default function AlbumsPage({
   const photoById = new Map(photos.map((photo) => [photo.id, photo]));
 
   return (
-    <div className="management-page">
+    <div className="management-page albums-page">
       <button type="button" className="management-back" onClick={onBack}>
         &larr; Back to gallery
       </button>
@@ -160,7 +160,7 @@ export default function AlbumsPage({
         </p>
       ) : (
         <>
-          <p className="management-hint">
+          <p className="management-hint albums-intro">
             The default album, if you set one, is what the gallery shows when the page first loads. Expand an
             album to set its slideshow options, include or exclude tags, or remove photos you added by hand. To add
             photos, right-click them in the gallery and choose <em>Add to album…</em>; to include photos by person
@@ -175,21 +175,25 @@ export default function AlbumsPage({
                   <div className="management-individual-header">
                     <button
                       type="button"
-                      className="management-individual-chevron"
+                      className="management-individual-chevron album-card-chevron"
                       onClick={() => toggleExpanded(album.id)}
                       aria-label={expanded ? `Collapse ${album.name}` : `Expand ${album.name}`}
                       aria-expanded={expanded}
                     >
-                      {expanded ? "▾" : "▸"}
+                      ›
                     </button>
-                    <span className="management-individual-name">
-                      {album.name}{" "}
-                      {album.is_default && <span className="management-album-default-badge">default</span>}{" "}
+                    <div className="album-card-title">
+                      <div className="album-card-name-row">
+                        <span className="management-individual-name" title={album.name}>
+                          {album.name}
+                        </span>
+                        {album.is_default && <span className="management-album-default-badge">default</span>}
+                      </div>
                       <span className="management-hint">
                         {album.photo_count.toLocaleString()} {album.photo_count === 1 ? "photo" : "photos"},{" "}
                         {album.manual_photo_count.toLocaleString()} added by hand
                       </span>
-                    </span>
+                    </div>
                     <span className="management-individual-actions">
                       <button type="button" onClick={() => onOpenAlbum(album.id)}>
                         Open album
@@ -205,48 +209,54 @@ export default function AlbumsPage({
                   </div>
 
                   {expanded && (
-                    <>
+                    <div className="album-card-body">
                       <TagRules album={album} tags={tags} onChange={(patch) => handleTagsChange(album.id, patch)} />
-                      <RotationControl album={album} onChange={(minutes) => handleRotationChange(album.id, minutes)} />
-                      <TransitionControl
-                        album={album}
-                        onChange={(transition) => handleTransitionChange(album.id, transition)}
-                      />
-                    </>
-                  )}
-                  {expanded && isAdmin && <TokenSection album={album} onError={setError} />}
 
-                  {expanded && (
-                    <div className="management-individual-faces">
-                      {ids === undefined ? (
-                        <p>Loading…</p>
-                      ) : ids.length === 0 ? (
-                        <p className="empty-state">No photos added by hand.</p>
-                      ) : (
-                        ids.map((photoId) => {
-                          const photo = photoById.get(photoId);
-                          return (
-                            <div key={photoId} className="management-face">
-                              <button
-                                type="button"
-                                className="management-face-image"
-                                onClick={() => photo && onOpenPhoto(photo)}
-                                title={photo?.filename ?? photoId}
-                              >
-                                <img src={thumbnailUrl(photoId, photo?.rotation)} alt={photo?.filename ?? ""} />
-                              </button>
-                              <button
-                                type="button"
-                                className="management-face-remove"
-                                onClick={() => handleRemove(album.id, photoId)}
-                                aria-label={`Remove ${photo?.filename ?? "this photo"} from ${album.name}`}
-                              >
-                                ×
-                              </button>
-                            </div>
-                          );
-                        })
-                      )}
+                      <section className="album-section">
+                        <h3>Photos added by hand</h3>
+                        {ids === undefined ? (
+                          <p className="management-hint">Loading…</p>
+                        ) : ids.length === 0 ? (
+                          <p className="management-hint">No photos added by hand.</p>
+                        ) : (
+                          <div className="album-photos">
+                            {ids.map((photoId) => {
+                              const photo = photoById.get(photoId);
+                              return (
+                                <div key={photoId} className="management-face">
+                                  <button
+                                    type="button"
+                                    className="management-face-image"
+                                    onClick={() => photo && onOpenPhoto(photo)}
+                                    title={photo?.filename ?? photoId}
+                                  >
+                                    <img src={thumbnailUrl(photoId, photo?.rotation)} alt={photo?.filename ?? ""} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="management-face-remove"
+                                    onClick={() => handleRemove(album.id, photoId)}
+                                    aria-label={`Remove ${photo?.filename ?? "this photo"} from ${album.name}`}
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </section>
+
+                      <section className="album-section">
+                        <h3>Slideshow</h3>
+                        <RotationControl album={album} onChange={(minutes) => handleRotationChange(album.id, minutes)} />
+                        <TransitionControl
+                          album={album}
+                          onChange={(transition) => handleTransitionChange(album.id, transition)}
+                        />
+                      </section>
+
+                      {isAdmin && <TokenSection album={album} onError={setError} />}
                     </div>
                   )}
                 </li>
@@ -279,9 +289,9 @@ function RotationControl({ album, onChange }) {
   }
 
   return (
-    <div className="management-individual-faces">
+    <div className="album-setting">
       <label>
-        Show each image for{" "}
+        <span className="album-setting-label">Show each image for</span>
         <input
           type="number"
           min="1"
@@ -292,11 +302,10 @@ function RotationControl({ album, onChange }) {
           onChange={(event) => setDraft(event.target.value)}
           onBlur={commit}
           onKeyDown={(event) => event.key === "Enter" && commit()}
-          style={{ width: "5rem" }}
-        />{" "}
+        />
         minutes
-      </label>{" "}
-      <span className="management-hint">Used by remote displays (the phone and tablet apps).</span>
+      </label>
+      <p className="management-hint">Used by remote displays (the phone and tablet apps).</p>
     </div>
   );
 }
@@ -345,7 +354,7 @@ function TagRules({ album, tags, onChange }) {
   }
 
   return (
-    <div className="management-individual-faces">
+    <section className="album-section">
       <h3>Tags</h3>
       <div className="album-tag-chips">
         {included.length === 0 && excluded.length === 0 ? (
@@ -373,17 +382,17 @@ function TagRules({ album, tags, onChange }) {
                 {tag.name}
               </option>
             ))}
-          </select>{" "}
+          </select>
           <select value={mode} onChange={(event) => setMode(event.target.value)} aria-label={`Include or exclude for ${album.name}`}>
             <option value="include">Include</option>
             <option value="exclude">Exclude</option>
-          </select>{" "}
+          </select>
           <button type="submit" disabled={!tagId}>
             Add
           </button>
         </form>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -398,9 +407,9 @@ const TRANSITIONS = [
 // How remote displays change from one image to the next.
 function TransitionControl({ album, onChange }) {
   return (
-    <div className="management-individual-faces">
+    <div className="album-setting">
       <label>
-        Transition{" "}
+        <span className="album-setting-label">Transition</span>
         <select
           value={album.transition ?? "fade"}
           aria-label={`Transition for ${album.name}`}
@@ -412,8 +421,8 @@ function TransitionControl({ album, onChange }) {
             </option>
           ))}
         </select>
-      </label>{" "}
-      <span className="management-hint">Used by the Android slideshow app.</span>
+      </label>
+      <p className="management-hint">Used by the Android slideshow app.</p>
     </div>
   );
 }
@@ -478,25 +487,31 @@ function TokenSection({ album, onError }) {
     });
 
   return (
-    <div className="management-individual-faces">
+    <section className="album-section">
       <h3>Remote access</h3>
       <p className="management-hint">
-        A display presents a token as <code>Authorization: Bearer &lt;token&gt;</code> to{" "}
-        <code>GET /api/remote/album/image</code> to get a random image from this album. A token opens nothing
-        else. Tokens are 16–128 letters, digits, - or _. Every album has a default token, which can be
-        regenerated but not deleted. &ldquo;Open display&rdquo; shows the album full screen in a new tab;
-        &ldquo;Copy link&rdquo; gives you that page&apos;s address to share. <strong>Anyone with the link can view this album</strong> until
-        you regenerate or delete its token.
+        &ldquo;Open display&rdquo; shows the album full screen in a new tab, and &ldquo;Copy link&rdquo; copies
+        that page&apos;s address to share. <strong>Anyone with the link can view this album</strong> until you
+        regenerate or delete its token.
       </p>
+      <details className="album-token-help">
+        <summary>Using a token from an app</summary>
+        <p className="management-hint">
+          A display presents a token as <code>Authorization: Bearer &lt;token&gt;</code> to{" "}
+          <code>GET /api/remote/album/image</code> to get a random image from this album. A token opens nothing
+          else. Tokens are 16–128 letters, digits, - or _. Every album has a default token, which can be
+          regenerated but not deleted.
+        </p>
+      </details>
       {tokens === undefined ? (
-        <p>Loading…</p>
+        <p className="management-hint">Loading…</p>
       ) : tokens.length === 0 && !adding ? (
-        <p className="empty-state">No tokens yet.</p>
+        <p className="management-hint">No tokens yet.</p>
       ) : (
-        <ul className="management-individuals">
+        <ul className="album-tokens">
           {tokens.map((entry) =>
             editing?.original === entry.token ? (
-              <li key={entry.token} className="management-individual">
+              <li key={entry.token} className="album-token">
                 <TokenFields
                   value={editing}
                   onChange={setEditing}
@@ -506,60 +521,63 @@ function TokenSection({ album, onError }) {
                 />
               </li>
             ) : (
-              <li key={entry.token} className="management-individual">
-                <div className="management-individual-header">
-                  <span className="management-individual-name">
-                    <code>{entry.token}</code>
-                    {entry.is_default ? <span className="management-hint"> (default)</span> : null}
-                    {entry.label ? ` — ${entry.label}` : ""}{" "}
-                    <span className="management-hint">
-                      {entry.last_used_at ? `last used ${new Date(entry.last_used_at).toLocaleString()}` : "never used"}
-                    </span>
+              <li key={entry.token} className="album-token">
+                <div className="album-token-title">
+                  <span className="album-token-label">
+                    {entry.label || (entry.is_default ? "Default link" : "Unlabelled")}
                   </span>
-                  <span className="management-individual-actions">
-                    <a
-                      href={displayUrl(entry.token)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`Open display for token ${entry.token}`}
-                    >
-                      Open display
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => navigator.clipboard?.writeText(displayUrl(entry.token))}
-                      aria-label={`Copy link for token ${entry.token}`}
-                    >
-                      Copy link
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigator.clipboard?.writeText(entry.token)}
-                      aria-label={`Copy token ${entry.token}`}
-                    >
-                      Copy
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditing({ original: entry.token, token: entry.token, label: entry.label ?? "" })}
-                      aria-label={`Edit token ${entry.token}`}
-                    >
-                      Edit
-                    </button>
-                    {entry.is_default ? (
-                      <button
-                        type="button"
-                        onClick={() => regenerate(entry)}
-                        aria-label={`Regenerate token ${entry.token}`}
-                      >
-                        Regenerate
-                      </button>
-                    ) : (
-                      <button type="button" onClick={() => remove(entry.token)} aria-label={`Delete token ${entry.token}`}>
-                        Delete
-                      </button>
-                    )}
+                  {entry.is_default ? <span className="management-album-default-badge">default</span> : null}
+                  <span className="management-hint album-token-used">
+                    {entry.last_used_at ? `last used ${new Date(entry.last_used_at).toLocaleString()}` : "never used"}
                   </span>
+                </div>
+                <code className="album-token-value" title={entry.token}>
+                  {entry.token}
+                </code>
+                <div className="management-individual-actions album-token-actions">
+                  <a
+                    href={displayUrl(entry.token)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`Open display for token ${entry.token}`}
+                  >
+                    Open display
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => navigator.clipboard?.writeText(displayUrl(entry.token))}
+                    aria-label={`Copy link for token ${entry.token}`}
+                  >
+                    Copy link
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigator.clipboard?.writeText(entry.token)}
+                    aria-label={`Copy token ${entry.token}`}
+                  >
+                    Copy token
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditing({ original: entry.token, token: entry.token, label: entry.label ?? "" })}
+                    aria-label={`Edit token ${entry.token}`}
+                  >
+                    Edit
+                  </button>
+                  {entry.is_default ? (
+                    <button type="button" onClick={() => regenerate(entry)} aria-label={`Regenerate token ${entry.token}`}>
+                      Regenerate
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="management-delete"
+                      onClick={() => remove(entry.token)}
+                      aria-label={`Delete token ${entry.token}`}
+                    >
+                      Delete
+                    </button>
+                  )}
                 </div>
               </li>
             ),
@@ -567,32 +585,34 @@ function TokenSection({ album, onError }) {
         </ul>
       )}
       {adding ? (
-        <TokenFields
-          value={adding}
-          onChange={setAdding}
-          onSave={saveAdd}
-          onCancel={() => setAdding(null)}
-          saveLabel="Create token"
-        />
+        <div className="album-token">
+          <TokenFields
+            value={adding}
+            onChange={setAdding}
+            onSave={saveAdd}
+            onCancel={() => setAdding(null)}
+            saveLabel="Create token"
+          />
+        </div>
       ) : (
-        <button type="button" onClick={startAdding}>
+        <button type="button" className="album-button" onClick={startAdding}>
           Add token
         </button>
       )}
-    </div>
+    </section>
   );
 }
 
 function TokenFields({ value, onChange, onSave, onCancel, saveLabel }) {
   return (
-    <div>
+    <div className="album-token-fields">
       <input
         type="text"
+        className="album-token-input"
         value={value.token}
         aria-label="Token"
         onChange={(event) => onChange({ ...value, token: event.target.value })}
-        style={{ width: "22rem", maxWidth: "100%" }}
-      />{" "}
+      />
       <input
         type="text"
         value={value.label}
@@ -600,13 +620,15 @@ function TokenFields({ value, onChange, onSave, onCancel, saveLabel }) {
         aria-label="Token label"
         maxLength={100}
         onChange={(event) => onChange({ ...value, label: event.target.value })}
-      />{" "}
-      <button type="button" onClick={onSave}>
-        {saveLabel}
-      </button>{" "}
-      <button type="button" onClick={onCancel}>
-        Cancel
-      </button>
+      />
+      <div className="management-individual-actions">
+        <button type="button" className="album-button-primary" onClick={onSave}>
+          {saveLabel}
+        </button>
+        <button type="button" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }
