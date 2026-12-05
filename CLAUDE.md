@@ -18,6 +18,20 @@ regression to flag, not a reasonable refactor. See storage.py's and sync.py's
 module docstrings and README's "Data safety" section. The only way photos
 enter the index is `POST /api/sync` scanning what's already there.
 
+**Hard invariant: the slideshow API (`/api/remote/*`, contract in
+`docs/slideshow-openapi.json`) does not change.** Its clients (the Android
+slideshow app and other remote displays) are difficult or impossible to update;
+this is an explicit, direct requirement. Never edit that file, never run `make
+openapi-slideshow`, and never change its tests to make a change pass, unless the
+user explicitly asks for a slideshow contract change. The rule covers behaviour
+the spec can't express too: Bearer-header token auth and the token format, the
+response always being JPEG, the meaning of `exclude`/`max_width`/`max_height`/
+`max_dimension`, the `X-Luminary-*` headers and `204` on an empty album
+(`api/tests/test_remote.py`). Watch indirect routes into it: `albums.TRANSITIONS`,
+`albums.py` token/membership code, `storage.render_for_display`, `auth.py`'s
+token throttle, `web/nginx.conf.template` and the Helm Route. If a task seems to
+need such a change, stop and say so.
+
 Two independently deployable components, each its own container image,
 deployed together via Helm/ArgoCD on OpenShift:
 
@@ -50,7 +64,8 @@ make db-recreate # drops and recreates them
 make db-drop     # drops them
 make db-update   # applies db/update.sql's schema change in place, then clears it (no drop/rebuild)
 make openapi     # regenerates docs/openapi.json from the FastAPI app (commit it)
-make openapi-check # fails if docs/openapi.json is stale
+make openapi-check # fails if docs/openapi.json is stale or the slideshow API changed
+make openapi-slideshow # rewrites the frozen slideshow spec -- only when explicitly asked
 make helm-lint   # helm lint deploy/helm/luminary
 make helm-template
 make clean       # rm -rf target/ (+ web/node_modules, web/dist)
@@ -175,8 +190,11 @@ auth is on and they're missing/weak.
 
 ## API architecture (`api/src/app/`)
 
-**OpenAPI spec**: `docs/openapi.json` is generated from the FastAPI app by
-`api/export_openapi.py` (never hand-edited). Any change to a route, request/
+**OpenAPI specs**: `docs/openapi.json` (core) and `docs/slideshow-openapi.json`
+(`/api/remote/*`, frozen: see the invariant above; no path is in both) are
+generated from the FastAPI app by `api/export_openapi.py` (never hand-edited).
+`make openapi` writes only the core one and fails if the slideshow API differs
+from its file. Any other change to a route, request/
 response model or the app's title/version must be followed by `make openapi`
 and committing the result; `api/tests/test_openapi.py` fails when it's stale.
 

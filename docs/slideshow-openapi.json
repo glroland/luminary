@@ -1,0 +1,247 @@
+{
+  "components": {
+    "schemas": {
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "AlbumToken": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Luminary Slideshow API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/remote/album/image": {
+      "get": {
+        "operationId": "get_remote_album_image_api_remote_album_image_get",
+        "parameters": [
+          {
+            "description": "Photo id to avoid (the one just shown)",
+            "in": "query",
+            "name": "exclude",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Photo id to avoid (the one just shown)",
+              "title": "Exclude"
+            }
+          },
+          {
+            "description": "Cap the longest side, in pixels",
+            "in": "query",
+            "name": "max_dimension",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 8192,
+                  "minimum": 64,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cap the longest side, in pixels",
+              "title": "Max Dimension"
+            }
+          },
+          {
+            "description": "Cap the width, in pixels",
+            "in": "query",
+            "name": "max_width",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 8192,
+                  "minimum": 64,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cap the width, in pixels",
+              "title": "Max Width"
+            }
+          },
+          {
+            "description": "Cap the height, in pixels",
+            "in": "query",
+            "name": "max_height",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 8192,
+                  "minimum": 64,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cap the height, in pixels",
+              "title": "Max Height"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "One random image",
+            "headers": {
+              "X-Luminary-Display-Seconds": {
+                "description": "How long to show the image, or to wait before asking again",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Luminary-Photo-Id": {
+                "description": "The image's id, for ?exclude=",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Luminary-Transition": {
+                "description": "How to change to this image",
+                "schema": {
+                  "enum": [
+                    "fade",
+                    "fade_through_black",
+                    "slide",
+                    "zoom",
+                    "random"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The album has no images right now; ask again later",
+            "headers": {
+              "X-Luminary-Display-Seconds": {
+                "description": "How long to show the image, or to wait before asking again",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Luminary-Transition": {
+                "description": "How to change to this image",
+                "schema": {
+                  "enum": [
+                    "fade",
+                    "fade_through_black",
+                    "slide",
+                    "zoom",
+                    "random"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or unknown token"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many bad tokens",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The image could not be read from the photos backend"
+          }
+        },
+        "summary": "Get Remote Album Image"
+      }
+    }
+  },
+  "security": [
+    {
+      "AlbumToken": []
+    }
+  ]
+}

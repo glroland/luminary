@@ -170,7 +170,7 @@ LUMINARY_TEST_DATABASE_ENV = LUMINARY_DATABASE_HOST=$(LUMINARY_DATABASE_HOST) \
         images \
         db db-recreate db-drop db-update db-create \
         helm-lint helm-template \
-        openapi openapi-check \
+        openapi openapi-check openapi-slideshow \
         clean
 
 help:
@@ -190,7 +190,8 @@ help:
 	@echo "  db-create       Create one ad-hoc database+role (e.g. prod's), via LUMINARY_CREATE_DB_NAME/_USER/_PASSWORD"
 	@echo "                  (destructive drop+recreate of one: deploy/db-rebuild-prod.sh, prompts interactively)"
 	@echo "  openapi         Regenerate docs/openapi.json from the FastAPI app (commit the result)"
-	@echo "  openapi-check   Fail if docs/openapi.json is stale"
+	@echo "  openapi-check   Fail if docs/openapi.json is stale or the slideshow API changed"
+	@echo "  openapi-slideshow  Rewrite the FROZEN docs/slideshow-openapi.json (deliberate contract changes only)"
 	@echo "  helm-lint       Lint the Helm chart"
 	@echo "  helm-template   Render the Helm chart"
 	@echo "  clean           Remove local build/test artifacts"
@@ -233,6 +234,9 @@ openapi:
 
 openapi-check:
 	PYTHONPATH=api/src $(VENV_DIR)/bin/python api/export_openapi.py --check
+
+openapi-slideshow:
+	PYTHONPATH=api/src $(VENV_DIR)/bin/python api/export_openapi.py --slideshow
 
 test-web:
 	cd web && npm run test

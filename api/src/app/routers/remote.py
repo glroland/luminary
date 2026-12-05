@@ -36,13 +36,34 @@ def _bearer(request: Request) -> Optional[str]:
     return value.strip() if scheme.lower() == "bearer" and value.strip() else None
 
 
+def _header(description: str, **schema) -> dict:
+    return {"description": description, "schema": schema}
+
+
+_ALBUM_HEADERS = {
+    DISPLAY_SECONDS_HEADER: _header("How long to show the image, or to wait before asking again", type="integer"),
+    TRANSITION_HEADER: _header("How to change to this image", type="string", enum=list(albums.TRANSITIONS)),
+}
+
+
+# Clients of this route are hard to update: its contract is frozen in
+# docs/slideshow-openapi.json (see export_openapi.py).
 @router.get(
     "/remote/album/image",
+    response_class=Response,
     responses={
-        200: {"content": {"image/*": {}}, "description": "One random image; see the X-Luminary-* headers"},
-        204: {"description": "The album has no images right now; ask again after X-Luminary-Display-Seconds"},
+        200: {
+            "content": {"image/jpeg": {"schema": {"type": "string", "format": "binary"}}},
+            "headers": {**_ALBUM_HEADERS, PHOTO_ID_HEADER: _header("The image's id, for ?exclude=", type="string")},
+            "description": "One random image",
+        },
+        204: {"headers": _ALBUM_HEADERS, "description": "The album has no images right now; ask again later"},
         401: {"description": "Missing or unknown token"},
-        429: {"description": "Too many bad tokens; see Retry-After"},
+        429: {
+            "headers": {"Retry-After": _header("Seconds to wait", type="integer")},
+            "description": "Too many bad tokens",
+        },
+        502: {"description": "The image could not be read from the photos backend"},
     },
 )
 def get_remote_album_image(
