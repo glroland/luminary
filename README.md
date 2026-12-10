@@ -467,8 +467,9 @@ the photos-backend credentials above — never put it directly in
 Enabling the Florence-2 backend substantially increases the `api` pod's
 memory footprint and image size (`torch`/`transformers`/`timm`/`einops`,
 plus the downloaded model weights) — bump `api.resources` accordingly if you
-turn it on. `api/requirements.txt` has a note on using the CPU-only `torch`
-wheel index to avoid pulling in CUDA libraries you don't need without a GPU.
+turn it on. The `api` image installs the CPU-only `torch`/`torchvision`
+wheels; for `cuda`, build it with
+`--build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/<cuNNN>`.
 
 ### Face detection
 

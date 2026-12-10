@@ -9,7 +9,16 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+
+# On amd64, PyPI's torch wheel depends on several GB of CUDA libraries that a
+# CPU-only pod never uses. torch/torchvision therefore come from PyTorch's CPU
+# wheel index first, at the versions requirements.txt pins; the install after
+# it sees them as already satisfied. For a GPU image, override with
+# `--build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/<cuNNN>`.
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir --index-url "$TORCH_INDEX_URL" \
+        $(grep -E '^(torch|torchvision)==' requirements.txt) \
+    && pip install --no-cache-dir -r requirements.txt
 
 COPY src/ ./src/
 

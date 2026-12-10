@@ -37,11 +37,11 @@ openai==3.41.0
 # an in-cluster MLflow on OpenShift AI is reached without a token Secret.
 mlflow[kubernetes]==3.18.0
 
-# Photo chat: path 2 (local Florence-2 vision-language model). torch pulls
-# in CUDA libraries by default on PyPI even for CPU-only use -- build/push
-# images with `pip install --extra-index-url https://download.pytorch.org/whl/cpu torch`
-# (or equivalent) instead of a bare `pip install -r requirements.txt` if
-# there's no GPU, or the image balloons by several GB for nothing.
+# Photo chat: path 2 (local Florence-2 vision-language model). On amd64,
+# PyPI's torch pulls in several GB of CUDA libraries even for CPU-only use, so
+# api/Containerfile installs torch and torchvision from PyTorch's CPU wheel
+# index before this file. It reads their `==` pins from here: keep each on its
+# own line, starting at column one.
 torch==2.15.0
 # Florence-2's model repo ships its own modeling/config code, loaded via
 # trust_remote_code=True -- that code predates later transformers releases
