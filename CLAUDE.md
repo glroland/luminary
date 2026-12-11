@@ -705,16 +705,16 @@ cached) is also per-pod, in-memory state — same caveat.
   that is how the chat window shows a slow search while it's still going.
   Nothing runs unless it's iterated.
 
-  - `search_photos_by_filename` → `storage.search_photos_by_filename`
-    (`ILIKE` on `filename`, i.e. the path too), `search_photos_by_text` →
-    `storage.search_photos_by_text` (`ILIKE` across `filename`,
-    `description`, `vlm_description`, `location_name`, tagged individuals'
-    names and tag names), `search_photos_semantic` →
+  - `search_photos_by_text` → `storage.search_photos_by_text` (`ILIKE`
+    across `filename`, `description`, `vlm_description`, `location_name`,
+    tagged individuals' names and tag names; its `path_only` argument
+    narrows it to `filename`, i.e. the path, ordered by it — a flag rather
+    than a second tool, to keep the tool list small),
+    `search_photos_semantic` →
     `storage.search_photos` (embedding similarity over the per-sentence `photo_embeddings` table — a photo scores as its best-matching description sentence; the old sidebar
     search), with an optional `match_level` mapped to a threshold by
-    `_MATCH_LEVELS` — default `loose`. For the two `ILIKE` searches every
-    whitespace-separated word must match (in the text search, each word in
-    any field), and `storage._like_patterns` escapes `%`/`_` so a filename
+    `_MATCH_LEVELS` — default `loose`. For the text search every
+    whitespace-separated word must match (each in any field), and `storage._like_patterns` escapes `%`/`_` so a filename
     like `IMG_1234` matches literally.
   - **Reranking** (`rerank.py`): `storage.search_photos` is two-stage — the
     sentence-embedding search retrieves the top `LUMINARY_RERANK_CANDIDATES`

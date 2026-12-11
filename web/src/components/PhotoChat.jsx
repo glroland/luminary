@@ -37,7 +37,6 @@ function describeDetails(args) {
 }
 
 const TOOL_LABELS = {
-  search_photos_by_filename: ["Searching file names for", "text"],
   search_photos_semantic: ["Searching for photos of", "query"],
   search_photos_by_text: ["Searching descriptions for", "text"],
   search_photos_by_individual: ["Searching for photos of", "name"],
@@ -57,7 +56,10 @@ const TOOL_LABELS = {
 const SEARCH_MODE_NOTES = { filter: "narrowing the results", add: "adding to the results" };
 
 export function describeToolCall({ name, arguments: args }) {
-  const [label, argument] = TOOL_LABELS[name] || [name];
+  let [label, argument] = TOOL_LABELS[name] || [name];
+  if (name === "search_photos_by_text" && String(args?.path_only).toLowerCase() === "true") {
+    label = "Searching file names for";
+  }
   let text = label;
   if (typeof argument === "function") text += ` ${argument(args)}`;
   const value = typeof argument === "string" ? args?.[argument] : undefined;

@@ -546,25 +546,6 @@ def _like_patterns(text: str) -> list[str]:
     return patterns
 
 
-def search_photos_by_filename(
-    text: str, limit: int = SEARCH_RESULTS_LIMIT, photo_ids: Optional[list[str]] = None
-) -> list[dict]:
-    """Photos whose `filename` -- the path relative to the photos root, so
-    folders too -- contains every word of `text`, case-insensitively,
-    ordered by filename. Backs chat.py's search_photos_by_filename tool."""
-    patterns = _like_patterns(text)
-    if not patterns:
-        return []
-    where = " AND ".join(["filename ILIKE %s"] * len(patterns))
-    with get_connection() as conn:
-        rows = conn.execute(
-            f"SELECT {METADATA_COLUMNS} FROM photos WHERE {where} AND {_RESTRICT_TO_IDS} "
-            "ORDER BY filename LIMIT %s",
-            (*patterns, photo_ids, photo_ids, limit),
-        ).fetchall()
-        return [dict(row) for row in rows]
-
-
 # Everything search_photos_by_text looks through for one word: the photo's
 # own text columns, the names of people tagged in it, and its tags.
 _TEXT_SEARCH_TERM = """(
@@ -584,18 +565,25 @@ _TEXT_SEARCH_TERM = """(
 
 
 def search_photos_by_text(
-    text: str, limit: int = SEARCH_RESULTS_LIMIT, photo_ids: Optional[list[str]] = None
+    text: str,
+    limit: int = SEARCH_RESULTS_LIMIT,
+    photo_ids: Optional[list[str]] = None,
+    path_only: bool = False,
 ) -> list[dict]:
     """Plain case-insensitive text search across everything textual known
     about a photo: filename/path, description, the raw Florence-2 caption,
     location name, tagged individuals' names, and tag names. Every word of
     `text` must appear somewhere, though not all in the same field
     ("beach alice" matches a beach photo Alice is tagged in). Newest
-    first. Backs chat.py's search_photos_by_text tool."""
+    first. With `path_only`, only `filename` -- the path relative to the
+    photos root, so folders too -- is searched, and results are ordered by
+    it. Backs chat.py's search_photos_by_text tool."""
     patterns = _like_patterns(text)
     if not patterns:
         return []
-    where = " AND ".join(_TEXT_SEARCH_TERM.format(n=n) for n in range(len(patterns)))
+    term = "p.filename ILIKE %(t{n})s" if path_only else _TEXT_SEARCH_TERM
+    where = " AND ".join(term.format(n=n) for n in range(len(patterns)))
+    order = "p.filename" if path_only else "p.created_at DESC NULLS LAST"
     params = {f"t{n}": pattern for n, pattern in enumerate(patterns)}
     params["limit"] = limit
     params["ids"] = photo_ids
@@ -604,7 +592,7 @@ def search_photos_by_text(
         rows = conn.execute(
             f"SELECT {columns} FROM photos p WHERE {where} "
             "AND (%(ids)s::text[] IS NULL OR p.id = ANY(%(ids)s::text[])) "
-            "ORDER BY p.created_at DESC NULLS LAST LIMIT %(limit)s",
+            f"ORDER BY {order} LIMIT %(limit)s",
             params,
         ).fetchall()
         return [dict(row) for row in rows]

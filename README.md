@@ -342,14 +342,13 @@ it; with none open (`POST /api/chat`) the chat is about the library as a
 whole.
 
 **The chat is also the app's search.** There is no search box: ask the
-chat to find photos and the model picks one of eight search tools, passing
+chat to find photos and the model picks one of seven search tools, passing
 the search text itself.
 
 | Tool                         | Finds photos by                                                                 |
 |-------------------------------|----------------------------------------------------------------------------------|
-| `search_photos_by_filename`  | Text in the file name or folder path (case-insensitive; every word must appear) |
 | `search_photos_semantic`     | Meaning — photos whose description is similar to the query (see "Similarity search" below). Optional `match_level`: `loose` (the default, similarity ≥ 0.3), `moderate` (0.5), `strict` (0.7), `very_strict` (0.85) |
-| `search_photos_by_text`      | Plain text match across everything known about a photo: file name and path, description, Florence-2 caption, location, names of people tagged in it, and tags (every word must appear somewhere) |
+| `search_photos_by_text`      | Plain text match across everything known about a photo: file name and path, description, Florence-2 caption, location, names of people tagged in it, and tags (every word must appear somewhere). With `path_only`, just the file name and folder path |
 | `search_photos_by_individual`| Person or pet — photos with a face tagged to the named individual, manually or automatically; an individual group's name means any of its members |
 | `search_photos_by_tag`       | Tag — photos carrying the named tag |
 | `search_photos_by_album`     | Album — the album's photos, computed at the time of the search like any album view |

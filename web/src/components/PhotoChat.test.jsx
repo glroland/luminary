@@ -280,6 +280,9 @@ describe("PhotoChat", () => {
     expect(call({ date_from: "2020-06", mode: "filter" })).toBe(
       "Searching for photos from 2020-06 on (narrowing the results)",
     );
+    expect(describeToolCall({ name: "search_photos_by_text", arguments: { text: "IMG_1", path_only: true } })).toBe(
+      "Searching file names for “IMG_1”",
+    );
     expect(call({ city: "Boone", state: "North Carolina" })).toBe("Searching for photos in Boone, North Carolina");
     expect(describeToolCall({ name: "search_photos_by_album", arguments: { name: "Summer" } })).toBe(
       "Searching the album “Summer”",

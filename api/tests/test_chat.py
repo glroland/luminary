@@ -457,7 +457,6 @@ def _offered_tools(monkeypatch, photo_bytes):
 
 
 _SEARCH_TOOL_NAMES = [
-    "search_photos_by_filename",
     "search_photos_semantic",
     "search_photos_by_text",
     "list_individuals",
@@ -520,20 +519,21 @@ def _ask_with_tool_calls(monkeypatch, *tool_calls, photo_bytes=None, search_list
     return reply, calls
 
 
-def test_filename_search_tool_returns_matching_ids(monkeypatch):
+def test_text_search_tool_can_search_only_the_path(monkeypatch):
     searched = []
 
-    def fake_search(text):
-        searched.append(text)
+    def fake_search(text, path_only=False):
+        searched.append((text, path_only))
         return [_photo("p1", "vacation/beach.jpg", location_name="Boone", description="A sandy beach.")]
 
-    monkeypatch.setattr(storage, "search_photos_by_filename", fake_search)
+    monkeypatch.setattr(storage, "search_photos_by_text", fake_search)
 
     reply, calls = _ask_with_tool_calls(
-        monkeypatch, _FakeToolCall("c1", "search_photos_by_filename", '{"text": "beach"}')
+        monkeypatch, _FakeToolCall("c1", "search_photos_by_text", '{"text": "beach", "path_only": true}')
     )
 
-    assert searched == ["beach"]
+    assert searched == [("beach", True)]
+    assert 'file name/path "beach"' in calls[1]["messages"][-1]["content"]
     result = calls[1]["messages"][-1]["content"]
     # The model is told what was found, and that the user can see it.
     assert reply.search_results == [{"id": "p1", "filename": "vacation/beach.jpg", "score": 1.0}]
@@ -691,13 +691,13 @@ def test_filter_mode_with_an_empty_list_does_not_search(monkeypatch):
 def test_add_mode_merges_matches_into_the_list(monkeypatch):
     _semantic(monkeypatch, [0.9, 0.4])
     monkeypatch.setattr(
-        storage, "search_photos_by_filename", lambda text: [_photo("p2", "photo-2.jpg"), _photo("p9", "z.jpg")]
+        storage, "search_photos_by_text", lambda text: [_photo("p2", "photo-2.jpg"), _photo("p9", "z.jpg")]
     )
 
     reply, calls = _ask_with_tool_calls(
         monkeypatch,
         _FakeToolCall("c1", "search_photos_semantic", '{"query": "beach"}'),
-        _FakeToolCall("c2", "search_photos_by_filename", '{"text": "z", "mode": "add"}'),
+        _FakeToolCall("c2", "search_photos_by_text", '{"text": "z", "mode": "add"}'),
     )
 
     # p2 was in both: it keeps the better score. Best score first overall.
@@ -795,12 +795,11 @@ def test_a_later_search_can_filter_the_list_from_an_earlier_turn(monkeypatch):
 
 
 def test_a_later_empty_search_does_not_wipe_an_earlier_searchs_matches(monkeypatch):
-    monkeypatch.setattr(storage, "search_photos_by_filename", lambda text: [_photo("p1", "a.jpg")])
-    monkeypatch.setattr(storage, "search_photos_by_text", lambda text: [])
+    monkeypatch.setattr(storage, "search_photos_by_text", lambda text: [_photo("p1", "a.jpg")] if text == "a" else [])
 
     reply, _ = _ask_with_tool_calls(
         monkeypatch,
-        _FakeToolCall("c1", "search_photos_by_filename", '{"text": "a"}'),
+        _FakeToolCall("c1", "search_photos_by_text", '{"text": "a"}'),
         _FakeToolCall("c2", "search_photos_by_text", '{"text": "zzz"}'),
     )
 
@@ -808,12 +807,13 @@ def test_a_later_empty_search_does_not_wipe_an_earlier_searchs_matches(monkeypat
 
 
 def test_a_later_search_with_matches_replaces_an_earlier_one(monkeypatch):
-    monkeypatch.setattr(storage, "search_photos_by_filename", lambda text: [_photo("p1", "a.jpg")])
-    monkeypatch.setattr(storage, "search_photos_by_text", lambda text: [_photo("p2", "b.jpg")])
+    monkeypatch.setattr(
+        storage, "search_photos_by_text", lambda text: [_photo("p1", "a.jpg") if text == "a" else _photo("p2", "b.jpg")]
+    )
 
     reply, _ = _ask_with_tool_calls(
         monkeypatch,
-        _FakeToolCall("c1", "search_photos_by_filename", '{"text": "a"}'),
+        _FakeToolCall("c1", "search_photos_by_text", '{"text": "a"}'),
         _FakeToolCall("c2", "search_photos_by_text", '{"text": "b"}'),
     )
 
@@ -936,39 +936,43 @@ def _filenames(photos):
     return sorted(photo["filename"] for photo in photos)
 
 
-def test_search_photos_by_filename_matches_name_and_path_case_insensitively(client, tmp_path):
+def _search_path(text, **kwargs):
+    return storage.search_photos_by_text(text, path_only=True, **kwargs)
+
+
+def test_path_only_search_matches_name_and_path_case_insensitively(client, tmp_path):
     _index(client, tmp_path, "vacation/2019/Beach.jpg", "vacation/2020/hills.jpg", "IMG_1234.jpg", "IMGX1234.jpg")
 
-    assert _filenames(storage.search_photos_by_filename("beach")) == ["vacation/2019/Beach.jpg"]
-    assert _filenames(storage.search_photos_by_filename("VACATION")) == [
+    assert _filenames(_search_path("beach")) == ["vacation/2019/Beach.jpg"]
+    assert _filenames(_search_path("VACATION")) == [
         "vacation/2019/Beach.jpg",
         "vacation/2020/hills.jpg",
     ]
     # Every word must match, in any order.
-    assert _filenames(storage.search_photos_by_filename("hills vacation")) == ["vacation/2020/hills.jpg"]
+    assert _filenames(_search_path("hills vacation")) == ["vacation/2020/hills.jpg"]
     # "_" is a literal underscore, not LIKE's any-character wildcard.
-    assert _filenames(storage.search_photos_by_filename("IMG_")) == ["IMG_1234.jpg"]
-    assert storage.search_photos_by_filename("nothing-like-this") == []
-    assert storage.search_photos_by_filename("   ") == []
+    assert _filenames(_search_path("IMG_")) == ["IMG_1234.jpg"]
+    assert _search_path("nothing-like-this") == []
+    assert _search_path("   ") == []
 
 
-def test_filename_and_text_searches_can_be_restricted_to_a_set_of_photos(client, tmp_path):
+def test_path_and_text_searches_can_be_restricted_to_a_set_of_photos(client, tmp_path):
     ids = _index(client, tmp_path, "beach/one.jpg", "beach/two.jpg", "beach/three.jpg")
     some = [ids["beach/one.jpg"], ids["beach/three.jpg"]]
 
-    assert _filenames(storage.search_photos_by_filename("beach", photo_ids=some)) == ["beach/one.jpg", "beach/three.jpg"]
+    assert _filenames(_search_path("beach", photo_ids=some)) == ["beach/one.jpg", "beach/three.jpg"]
     assert _filenames(storage.search_photos_by_text("beach", photo_ids=some)) == ["beach/one.jpg", "beach/three.jpg"]
     # An empty set is "none of them", not "no restriction".
-    assert storage.search_photos_by_filename("beach", photo_ids=[]) == []
+    assert _search_path("beach", photo_ids=[]) == []
     assert storage.search_photos_by_text("beach", photo_ids=[]) == []
     assert len(storage.search_photos_by_text("beach", photo_ids=None)) == 3
 
 
-def test_search_photos_by_filename_ignores_other_fields(client, tmp_path):
+def test_path_only_search_ignores_other_fields(client, tmp_path):
     ids = _index(client, tmp_path, "a.jpg")
     _set(ids["a.jpg"], description="A sandy beach.")
 
-    assert storage.search_photos_by_filename("beach") == []
+    assert _search_path("beach") == []
     assert _filenames(storage.search_photos_by_text("beach")) == ["a.jpg"]
 
 

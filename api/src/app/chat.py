@@ -12,7 +12,7 @@ was offered. The role comes from the session, never from the conversation.
 
 The tools (see _TOOLS below; the model decides when to call one):
 
-- search_photos_by_filename / search_photos_semantic /
+- search_photos_semantic /
   search_photos_by_text / search_photos_by_individual (people, pets,
   individual groups) / search_photos_by_tag / search_photos_by_album /
   search_photos_by_trip / search_photos_by_details (file type, date range,
@@ -375,18 +375,6 @@ def _tool(name: str, description: str, properties: dict, required: list[str]) ->
     }
 
 
-_FILENAME_SEARCH_TOOL = _tool(
-    "search_photos_by_filename",
-    "Find photos in the user's library by file name or folder path (case-insensitive; every word "
-    "given must appear in the path). Use when the user refers to a file or folder name, e.g. "
-    '"IMG_1234" or "the vacation/2019 folder". ' + _SEARCH_NOTE,
-    {
-        "text": {"type": "string", "description": "Text to look for in the file name or path."},
-        "mode": _MODE_PROPERTY,
-    },
-    ["text"],
-)
-
 _SEMANTIC_SEARCH_TOOL = _tool(
     "search_photos_semantic",
     "Find photos in the user's library by meaning: matches photos whose description is similar to "
@@ -411,10 +399,18 @@ _SEMANTIC_SEARCH_TOOL = _tool(
 _TEXT_SEARCH_TOOL = _tool(
     "search_photos_by_text",
     "Find photos in the user's library by plain text match (case-insensitive) across everything "
-    "known about them: file name and path, description, location, names of people tagged in the "
-    "photo, and tags. Every word given must appear somewhere. Use for specific names, places or "
-    'words, e.g. "Alice", "Boone" or "Grandfather Mountain". ' + _SEARCH_NOTE,
-    {"text": {"type": "string", "description": "The word(s) to look for."}, "mode": _MODE_PROPERTY},
+    "known about them: file name and folder path, description, location, names of people tagged in "
+    "the photo, and tags. Every word given must appear somewhere. Use for specific names, places or "
+    'words, e.g. "Alice", "Boone" or "Grandfather Mountain". When the user refers to a file or '
+    'folder name (e.g. "IMG_1234" or "the vacation/2019 folder"), set path_only. ' + _SEARCH_NOTE,
+    {
+        "text": {"type": "string", "description": "The word(s) to look for."},
+        "path_only": {
+            "type": "boolean",
+            "description": "Look only at the file name and folder path. Default false.",
+        },
+        "mode": _MODE_PROPERTY,
+    },
     ["text"],
 )
 
@@ -550,7 +546,6 @@ _TRUNCATE_SEARCH_LIST_TOOL = _tool(
 
 # Everything offered whether or not a photo is open.
 _SEARCH_TOOLS = [
-    _FILENAME_SEARCH_TOOL,
     _SEMANTIC_SEARCH_TOOL,
     _TEXT_SEARCH_TOOL,
     _LIST_INDIVIDUALS_TOOL,
@@ -831,19 +826,6 @@ def _apply_search(turn: _Turn, mode: str, photos: list[dict], what: str) -> str:
     return outcome + "\n" + _search_list_text(turn)
 
 
-def _tool_search_by_filename(arguments: dict, turn: _Turn) -> str:
-    text = _text_argument(arguments, "text")
-    if text is None:
-        return 'Invalid arguments: "text" must be a non-empty string.'
-    mode = _search_mode(arguments)
-    if mode is None:
-        return _INVALID_MODE
-    if mode == "filter" and not turn.search_list:
-        return _NOTHING_TO_FILTER
-    photos = storage.search_photos_by_filename(text, **_restriction(turn, mode))
-    return _apply_search(turn, mode, photos, f'the file name/path "{text}"')
-
-
 def _tool_search_semantic(arguments: dict, turn: _Turn) -> str:
     query = _text_argument(arguments, "query")
     if query is None:
@@ -875,8 +857,11 @@ def _tool_search_by_text(arguments: dict, turn: _Turn) -> str:
         return _INVALID_MODE
     if mode == "filter" and not turn.search_list:
         return _NOTHING_TO_FILTER
-    photos = storage.search_photos_by_text(text, **_restriction(turn, mode))
-    return _apply_search(turn, mode, photos, f'the text "{text}"')
+    # Some models send booleans as strings.
+    path_only = str(arguments.get("path_only")).lower() == "true"
+    options = {"path_only": True} if path_only else {}
+    photos = storage.search_photos_by_text(text, **options, **_restriction(turn, mode))
+    return _apply_search(turn, mode, photos, f'the {"file name/path" if path_only else "text"} "{text}"')
 
 
 def _name_list_text(entries: list[dict], kind: str) -> str:
@@ -1058,7 +1043,6 @@ def _tool_locate_object(arguments: dict, turn: _Turn) -> str:
 # names a tool its caller wasn't offered (_tool_hint, and a test over the
 # offered descriptions).
 _TOOL_ROLES = {
-    "search_photos_by_filename": auth.GUEST,
     "search_photos_semantic": auth.GUEST,
     "search_photos_by_text": auth.GUEST,
     "list_individuals": auth.GUEST,
@@ -1083,7 +1067,6 @@ _TOOL_ROLES = {
 # for a new tool here too; an empty tuple means it reads only the turn's
 # own search list.
 _TOOL_DATA_ROUTES = {
-    "search_photos_by_filename": (("GET", "/api/photos"),),
     "search_photos_semantic": (("GET", "/api/photos"), ("GET", "/api/photos/search")),
     "search_photos_by_text": (
         ("GET", "/api/photos"),
@@ -1109,7 +1092,6 @@ _TOOL_DATA_ROUTES = {
 }
 
 _TOOL_HANDLERS = {
-    "search_photos_by_filename": _tool_search_by_filename,
     "search_photos_semantic": _tool_search_semantic,
     "search_photos_by_text": _tool_search_by_text,
     "list_individuals": _tool_list_individuals,
