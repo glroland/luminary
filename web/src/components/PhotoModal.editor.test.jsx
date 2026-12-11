@@ -83,7 +83,7 @@ describe("PhotoModal face tagging for an editor", () => {
     await waitFor(() => expect(document.querySelector(".photo-modal-bbox-face-tagged")).toBeNull());
   });
 
-  it("gives a guest no tag menu", async () => {
+  it("tells a guest to sign in instead of opening the tag menu", async () => {
     session = { isAdmin: false, isEditor: false };
     client.fetchFaces.mockResolvedValue([{ id: "face-1", x1: 100, y1: 100, x2: 300, y2: 300, person_id: null }]);
     render(<PhotoModal photo={PHOTO} onClose={() => {}} />);
@@ -92,6 +92,7 @@ describe("PhotoModal face tagging for an editor", () => {
     const box = await waitForElement(".photo-modal-bbox-face");
     fireEvent.mouseDown(box, { button: 2, clientX: 50, clientY: 60 });
     await act(async () => {});
-    expect(document.querySelector(".face-tag-menu")).toBeNull();
+    expect(document.querySelector(".face-tag-menu-item")).toHaveTextContent("Sign in for face matching");
+    expect(client.tagFace).not.toHaveBeenCalled();
   });
 });

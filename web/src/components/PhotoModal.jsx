@@ -198,6 +198,14 @@ export default function PhotoModal({
   // mousemove.
   const [tagMenu, setTagMenuState] = useState(null);
   const tagMenuRef = useRef(null);
+  // A guest right-clicking a face box gets this pointer to signing in
+  // instead of the tag menu: {x, y} at the click, cleared after a few seconds.
+  const [signInHint, setSignInHint] = useState(null);
+  useEffect(() => {
+    if (!signInHint) return;
+    const timer = setTimeout(() => setSignInHint(null), 3000);
+    return () => clearTimeout(timer);
+  }, [signInHint]);
 
   // Whole-photo tags (tags.py/routers/tags.py -- distinct from the face
   // tagging above). `photoTags` is this photo's own tags; `catalogTags`
@@ -526,7 +534,12 @@ export default function PhotoModal({
   }, [menuOpen]);
 
   function handleFaceMouseDown(event, faceId) {
-    if (!isEditor || event.button !== 2) return;
+    if (event.button !== 2) return;
+    if (!isEditor) {
+      event.preventDefault();
+      setSignInHint({ x: event.clientX, y: event.clientY });
+      return;
+    }
     // The actual menu-open signal is the "contextmenu" event below -- this
     // preventDefault just stops any other native right-click handling on
     // mousedown itself, mirroring handleFaceContextMenu.
@@ -746,8 +759,8 @@ export default function PhotoModal({
                     key={box.id ?? index}
                     className={`photo-modal-bbox photo-modal-bbox-face${box.kind === "pet" ? " photo-modal-bbox-pet" : ""}${box.person_id ? " photo-modal-bbox-face-tagged" : ""}`}
                     style={boxStyle(box, photo, imgRect)}
-                    onMouseDown={box.id && isEditor ? (event) => handleFaceMouseDown(event, box.id) : undefined}
-                    onContextMenu={box.id && isEditor ? handleFaceContextMenu : undefined}
+                    onMouseDown={box.id ? (event) => handleFaceMouseDown(event, box.id) : undefined}
+                    onContextMenu={box.id ? handleFaceContextMenu : undefined}
                   >
                     {taggedName && <span className="photo-modal-bbox-label">{taggedName}</span>}
                     {box.detection_confidence != null && (
@@ -965,6 +978,16 @@ export default function PhotoModal({
           )}
         </div>
       </div>
+
+      {signInHint && (
+        <div
+          role="status"
+          className="face-tag-menu"
+          style={{ left: signInHint.x, top: signInHint.y }}
+        >
+          <div className="face-tag-menu-item face-tag-menu-message">Sign in for face matching</div>
+        </div>
+      )}
 
       {tagMenu && (
         <div
