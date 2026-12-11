@@ -2,6 +2,7 @@ import csv
 import io
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
@@ -288,6 +289,36 @@ def chat_about_photo(photo_id: str, body: ChatRequest, request: Request):
     return _chat(original_bytes, photo["content_type"], body, f"photo {photo_id}", auth.current_principal(request).role)
 
 
+# How long the chat stream may go quiet before a blank line is sent. A slow
+# tool (a first semantic search loads a model) sends nothing while it runs,
+# and a proxy in front of us drops a silent response (an OpenShift Route
+# after 30s by default), which the browser reports as a network error.
+_KEEPALIVE_SECONDS = 10
+
+
+def _with_keepalive(events):
+    """`events` as NDJSON lines, plus a blank line (ignored by the client)
+    every _KEEPALIVE_SECONDS spent waiting for the next one."""
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="chat")
+    try:
+        while True:
+            pending = executor.submit(next, events, None)
+            while True:
+                try:
+                    event = pending.result(timeout=_KEEPALIVE_SECONDS)
+                    break
+                except TimeoutError:
+                    if pending.done():  # the tool itself timed out
+                        raise
+                    yield "\n"
+            if event is None:
+                return
+            yield json.dumps(event) + "\n"
+    finally:
+        # Not waiting: a client that left mustn't hold the request open.
+        executor.shutdown(wait=False)
+
+
 def _chat(photo_bytes, content_type, body: ChatRequest, subject: str, role: str):
     """Shared by both chat routes. `photo_bytes`/`content_type` are None
     when no photo is open; `subject` only labels log lines. `role` is the
@@ -329,10 +360,10 @@ def _chat(photo_bytes, content_type, body: ChatRequest, subject: str, role: str)
         try:
             if first is not None:
                 yield json.dumps(first) + "\n"
-            for event in events:
-                yield json.dumps(event) + "\n"
+            yield from _with_keepalive(events)
         except Exception:
             logger.exception("Chat failed mid-stream for %s", subject)
             yield json.dumps({"text": "\n[chat backend failed]"}) + "\n"
 
-    return StreamingResponse(generate(), media_type="application/x-ndjson")
+    # X-Accel-Buffering: nginx (web/) must pass each line on as it arrives.
+    return StreamingResponse(generate(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})

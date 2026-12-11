@@ -716,6 +716,9 @@ cached) is also per-pod, in-memory state — same caveat.
     `_MATCH_LEVELS` — default `loose`. For the text search every
     whitespace-separated word must match (each in any field), and `storage._like_patterns` escapes `%`/`_` so a filename
     like `IMG_1234` matches literally.
+  - A semantic search whose query is just a tag's name (case and a plural
+    "s" ignored) is rewritten to `search_photos_by_tag` before its event is
+    sent (`chat._prefer_tag`).
   - **Reranking** (`rerank.py`): `storage.search_photos` is two-stage — the
     sentence-embedding search retrieves the top `LUMINARY_RERANK_CANDIDATES`
     above `RERANK_RETRIEVAL_FLOOR` (not the caller's threshold), then a
@@ -808,6 +811,11 @@ cached) is also per-pod, in-memory state — same caveat.
   is and that search results are displayed to the user — there is
   deliberately no system message, since some self-hosted chat templates
   reject the system role.
+
+  **Keepalive.** `routers/photos._with_keepalive` sends a blank line every
+  `_KEEPALIVE_SECONDS` while waiting for the next event, so a slow tool
+  doesn't leave the response silent long enough for the Route (30s) or
+  nginx to drop it.
 
   **Events.** A chat response is always a stream. `_chat()` calls
   `chat.ask_events(...)` and returns its events as a

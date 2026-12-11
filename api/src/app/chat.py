@@ -359,7 +359,8 @@ _MODE_PROPERTY = {
     "description": (
         'What to do with the search list. "new" (default): replace it with these matches. '
         '"filter": keep only the photos already in the list that also match (to narrow a previous '
-        'search). "add": add these matches to the list.'
+        'search). "add": add these matches to the list. When one request has several conditions '
+        '("Alice at the beach"), the first search is "new" and every later one is "filter".'
     ),
 }
 
@@ -380,6 +381,9 @@ _SEMANTIC_SEARCH_TOOL = _tool(
     "Find photos in the user's library by meaning: matches photos whose description is similar to "
     "the query even when the words differ. Use for what a photo shows or is about, e.g. "
     '"kids playing in snow" or "a birthday party". Each match is scored by how similar it is. '
+    "This is the slowest and least exact search: when a tag, album, trip, individual, date or place "
+    "covers what was asked, search by that instead (list_tags shows the tags). A query that is "
+    "just a tag's name searches by the tag. "
     + _SEARCH_NOTE,
     {
         "query": {"type": "string", "description": "A description of the photos to find."},
@@ -665,11 +669,12 @@ def _run_tool_calls(messages: list, content: str, calls: list[dict], turn: _Turn
     boxes_before = len(turn.boxes)
     search_before = turn.search_results
     for call in calls:
+        call, note = _prefer_tag(call, turn)
         event = {"index": turn.tool_calls, "name": call["name"], "arguments": _parsed_arguments(call)}
         turn.tool_calls += 1
         yield {"tool": {**event, "status": "running"}}
         span = turn.span.child(call["name"], "TOOL", inputs=event["arguments"])
-        result = _run_tool_call(call, turn)
+        result = note + _run_tool_call(call, turn)
         span.end(outputs=result)
         messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
         yield {"tool": {**event, "status": "done"}}
@@ -687,6 +692,39 @@ def _parsed_arguments(call: dict) -> Optional[dict]:
     except ValueError:
         return None
     return arguments if isinstance(arguments, dict) else None
+
+
+def _singular(name: str) -> str:
+    return name.strip().casefold().removesuffix("s")
+
+
+def _prefer_tag(call: dict, turn: _Turn) -> tuple[dict, str]:
+    """A semantic search for what is just a tag's name ("concerts" with a
+    "Concerts" tag, ignoring case and a plural "s") becomes a search by
+    that tag: the user's own labelling is exact and instant, and models
+    often reach for the semantic search without looking at the tags.
+    Done before the call is announced, so the user sees what really ran.
+    Returns (the call to run, a note for the model that goes before its
+    result)."""
+    if call["name"] != "search_photos_semantic" or not _tool_permitted("search_photos_by_tag", turn):
+        return call, ""
+    arguments = _parsed_arguments(call) or {}
+    query = _text_argument(arguments, "query")
+    if query is None:
+        return call, ""
+    try:
+        names = [entry["name"] for entry in storage.list_tag_names()]
+    except Exception:
+        logger.warning("Could not list tags for a semantic search", exc_info=True)
+        return call, ""
+    tag = next((name for name in names if _singular(name) == _singular(query)), None)
+    if tag is None:
+        return call, ""
+    replacement = {"name": tag}
+    if arguments.get("mode"):
+        replacement["mode"] = arguments["mode"]
+    note = f'There is a tag "{tag}", so it was searched instead of the descriptions.\n'
+    return {**call, "name": "search_photos_by_tag", "arguments": json.dumps(replacement)}, note
 
 
 def _tool_permitted(name: str, turn: _Turn) -> bool:

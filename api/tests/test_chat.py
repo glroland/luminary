@@ -578,6 +578,48 @@ def test_semantic_search_tool_maps_match_level_to_a_threshold(monkeypatch, argum
     assert _ids(reply) == ["p1"]
 
 
+@pytest.mark.parametrize("query", ["concerts", " Concert "])
+def test_semantic_search_for_a_tag_name_searches_the_tag(monkeypatch, query):
+    searched = []
+    monkeypatch.setattr(storage, "list_tag_names", lambda: [{"name": "Concerts", "photo_count": 1}])
+    monkeypatch.setattr(storage, "search_photos", lambda *args, **kwargs: pytest.fail("must not search"))
+
+    def fake_tag_search(name, photo_ids=None):
+        searched.append((name, photo_ids))
+        return ["Concerts"], [_photo("p1", "show.jpg")]
+
+    monkeypatch.setattr(storage, "search_photos_by_tag", fake_tag_search)
+    call = _FakeToolCall("c1", "search_photos_semantic", json.dumps({"query": query, "mode": "filter"}))
+    previous = [{"id": "p1", "filename": "show.jpg", "score": 1.0}, {"id": "p2", "filename": "b.jpg", "score": 1.0}]
+
+    reply, calls = _ask_with_tool_calls(monkeypatch, call, search_list=previous)
+
+    assert searched == [("Concerts", ["p1", "p2"])]
+    assert _ids(reply) == ["p1"]
+    assert 'There is a tag "Concerts"' in calls[1]["messages"][-1]["content"]
+
+
+def test_chat_stream_sends_blank_lines_while_a_tool_is_slow(client, monkeypatch):
+    import time
+
+    from app.routers import photos
+
+    monkeypatch.setattr(photos, "_KEEPALIVE_SECONDS", 0.01)
+
+    def slow_events(*args, **kwargs):
+        yield {"text": "a"}
+        time.sleep(0.2)
+        yield {"text": "b"}
+
+    monkeypatch.setattr(chat, "ask_events", slow_events)
+
+    response = client.post("/api/chat", json={"message": "hi", "history": []})
+
+    lines = response.text.splitlines()
+    assert "" in lines
+    assert [json.loads(line) for line in lines if line] == [{"text": "a"}, {"text": "b"}]
+
+
 def test_semantic_search_tool_rejects_an_unknown_match_level(monkeypatch):
     monkeypatch.setattr(storage, "search_photos", lambda *args: pytest.fail("must not search"))
 
