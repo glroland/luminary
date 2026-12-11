@@ -95,13 +95,22 @@ export async function fetchSyncStatus() {
 // ids, best first, or null if the model didn't search this turn. Pass
 // onChunk to also be notified of each reply piece as it arrives (never
 // called for a JSON reply).
+// The user's IANA timezone, so the chat model knows what "today" is for them.
+function browserTimezone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function chatAboutPhoto(photoId, message, history, onChunk, searchList = null, onTool = null) {
   let response;
   try {
     response = await fetch(`${API_BASE}${photoId ? `/photos/${photoId}/chat` : "/chat"}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, history, search_list: searchList }),
+      body: JSON.stringify({ message, history, search_list: searchList, timezone: browserTimezone() }),
     });
   } catch {
     throw new Error("Could not connect to the API. Is it running?");

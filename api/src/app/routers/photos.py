@@ -340,7 +340,7 @@ def _chat(photo_bytes, content_type, body: ChatRequest, subject: str, role: str)
     # subclass the openai SDK raises when parsing a non-conforming response
     # from a self-hosted server -- a backend failure, not a bad request.
     try:
-        events = iter(chat.ask_events(photo_bytes, content_type, body.message, history, search_list, role=role))
+        events = iter(chat.ask_events(photo_bytes, content_type, body.message, history, search_list, role=role, timezone=body.timezone))
         first = next(events, None)
     except chat.ChatNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc))

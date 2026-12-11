@@ -88,6 +88,8 @@ import json
 import logging
 import re
 import threading
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -146,6 +148,7 @@ def ask(
     history: list[dict],
     search_list: Optional[list[dict]] = None,
     role: Optional[str] = None,
+    timezone: Optional[str] = None,
 ) -> ChatReply:
     """Send one chat message, returning the full reply at once.
     `photo_bytes`/`content_type` are the open photo, or None when none is.
@@ -154,7 +157,7 @@ def ask(
     turn left it ({"id", "filename", "score"} entries; see _Turn), which
     this turn's tools can filter, add to or truncate."""
     reply = ChatReply(text="")
-    for event in _ask_openai_events(photo_bytes, content_type, message, history, search_list, stream=False, role=role):
+    for event in _ask_openai_events(photo_bytes, content_type, message, history, search_list, stream=False, role=role, timezone=timezone):
         if "text" in event:
             reply.text += event["text"]
         elif "boxes" in event:
@@ -179,6 +182,7 @@ def ask_events(
     history: list[dict],
     search_list: Optional[list[dict]] = None,
     role: Optional[str] = None,
+    timezone: Optional[str] = None,
 ):
     """What the chat routes call: one chat message as an iterator of
     events, each a dict with exactly one key --
@@ -197,7 +201,8 @@ def ask_events(
     Config is validated before this returns, not when the iterator is
     first read -- see _ask_openai_events."""
     return _ask_openai_events(
-        photo_bytes, content_type, message, history, search_list, stream=should_stream(), role=role
+        photo_bytes, content_type, message, history, search_list, stream=should_stream(), role=role,
+        timezone=timezone,
     )
 
 
@@ -208,10 +213,11 @@ def ask_stream(
     history: list[dict],
     search_list: Optional[list[dict]] = None,
     role: Optional[str] = None,
+    timezone: Optional[str] = None,
 ):
     """ask_events() with the reply always streamed token by token,
     whatever LUMINARY_OPENAI_STREAMING says."""
-    return _ask_openai_events(photo_bytes, content_type, message, history, search_list, stream=True, role=role)
+    return _ask_openai_events(photo_bytes, content_type, message, history, search_list, stream=True, role=role, timezone=timezone)
 
 
 # --- The chat model: an OpenAI-compatible multimodal endpoint ---------------
@@ -274,7 +280,31 @@ def build_openai_client(openai_cls, api_key: str):
     return openai_cls(api_key=api_key, base_url=get_openai_base_url(), **kwargs)
 
 
-def _prepare_openai_call(photo_bytes: Optional[bytes], content_type: Optional[str], message: str, history: list[dict]):
+def _with_current_time(message: str, timezone: Optional[str] = None) -> str:
+    """Prefix the user's message with the current date and time, so "this
+    year" or "last October" can be turned into real dates by the model. It
+    goes in the user message because there is deliberately no system message
+    (some self-hosted chat templates reject that role). `timezone` is the
+    user's IANA zone as their browser reports it; a missing or unknown one
+    falls back to the server's own. Photo dates are wall-clock strings and
+    are never converted -- this only decides what "today" is."""
+    zone = None
+    if timezone:
+        try:
+            zone = ZoneInfo(timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            logger.warning("Ignoring unknown chat timezone %r", timezone)
+    now = datetime.now(zone) if zone else datetime.now().astimezone()
+    return f"[Current date and time: {now.strftime('%A, %Y-%m-%d %H:%M %Z').strip()}]\n{message}"
+
+
+def _prepare_openai_call(
+    photo_bytes: Optional[bytes],
+    content_type: Optional[str],
+    message: str,
+    history: list[dict],
+    timezone: Optional[str] = None,
+):
     """Shared setup for both the blocking and streaming openai calls: validate
     config, build the client and the messages payload. Raises
     ChatNotConfigured synchronously (not deferred into a generator) so a
@@ -294,6 +324,7 @@ def _prepare_openai_call(photo_bytes: Optional[bytes], content_type: Optional[st
     client = build_openai_client(OpenAI, api_key)
 
     messages = [{"role": turn["role"], "content": turn["text"]} for turn in history]
+    message = _with_current_time(message, timezone)
     if photo_bytes is None:
         messages.append({"role": "user", "content": message})
         return client, model, messages
@@ -1155,6 +1186,7 @@ def _ask_openai_events(
     search_list: Optional[list[dict]],
     stream: bool,
     role: Optional[str] = None,
+    timezone: Optional[str] = None,
 ):
     """The chat loop behind ask(), ask_events() and ask_stream(): returns
     an iterator of ask_events()'s events. `stream` is whether the model's
@@ -1165,7 +1197,7 @@ def _ask_openai_events(
     # first iterated (which, for an HTTP caller, would be after the
     # streaming response has already started and the status code can no
     # longer be changed).
-    client, model, messages = _prepare_openai_call(photo_bytes, content_type, message, history)
+    client, model, messages = _prepare_openai_call(photo_bytes, content_type, message, history, timezone)
 
     def generate():
         # One trace per turn: this span, a child per model round and a

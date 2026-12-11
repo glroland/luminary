@@ -174,7 +174,8 @@ def test_openai_backend_sends_image_and_history_to_the_client(monkeypatch):
     assert last["role"] == "user"
     text_part = next(part for part in last["content"] if part["type"] == "text")
     image_part = next(part for part in last["content"] if part["type"] == "image_url")
-    assert text_part["text"] == "what is this?"
+    assert text_part["text"].startswith("[Current date and time: ")
+    assert text_part["text"].endswith("\nwhat is this?")
     assert image_part["image_url"]["url"].startswith("data:image/jpeg;base64,")
 
 
@@ -497,7 +498,11 @@ def test_chat_without_a_photo_sends_a_plain_text_message(monkeypatch):
 
     chat.ask(None, None, "find my beach photos", [])
 
-    assert calls[0]["messages"][-1] == {"role": "user", "content": "find my beach photos"}
+    last = calls[0]["messages"][-1]
+    assert last["role"] == "user"
+    # The model is told the current date/time so "this year" can be resolved.
+    assert last["content"].startswith("[Current date and time: ")
+    assert last["content"].endswith("\nfind my beach photos")
 
 
 def _photo(photo_id, filename, **extra):
@@ -1755,3 +1760,15 @@ def test_details_search_by_kind_date_and_place(client, tmp_path):
     assert found(media_kind="image", date_from="2019") == ["a.jpg"]
     assert found() == []
     assert found(media_kind="video", photo_ids=[ids["a.jpg"]]) == []
+
+
+def test_current_time_uses_the_users_timezone_and_ignores_a_bad_one():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    tokyo = chat._with_current_time("hi", "Asia/Tokyo")
+    assert tokyo.endswith("\nhi")
+    assert "JST" in tokyo
+    assert datetime.now(ZoneInfo("Asia/Tokyo")).strftime("%Y-%m-%d") in tokyo
+    # Unknown zone: falls back to server time rather than failing the chat.
+    assert chat._with_current_time("hi", "Not/AZone").startswith("[Current date and time: ")

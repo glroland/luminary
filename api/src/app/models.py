@@ -125,6 +125,9 @@ class ChatRequest(BaseModel):
     # back so this message's tools can filter/truncate it. The list is
     # never part of the conversation the model reads.
     search_list: Optional[list[SearchListEntry]] = None
+    # The user's IANA timezone (e.g. "America/Los_Angeles"), so the model
+    # knows what today's date is for them. Optional; unknown -> server time.
+    timezone: Optional[str] = Field(default=None, max_length=64)
 
 
 class FaceBox(BaseModel):
