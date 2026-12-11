@@ -941,8 +941,8 @@ this repository and self-heal any drift.
   metadata/thumbnail/original/delete/chat flows against a temporary photos
   directory and the real `luminary-unittest` Postgres database (`make
   test-api` points `LUMINARY_DATABASE_*` at it — see "Database" above) —
-  there's no per-test throwaway database; the test fixture truncates
-  `photos`/`faces` at the start of every test for isolation instead.
+  there's no per-test throwaway database; the test fixture empties
+  its tables at the start of every test for isolation instead.
   `luminary-unittest` is separate from `luminary-dev` (what `make run-api`
   uses), so a test run never clears your locally-indexed dev photos. Chat
   tests mock the `openai` client and the

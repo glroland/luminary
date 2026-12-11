@@ -37,7 +37,7 @@ LUMINARY_DATABASE_PASSWORD ?= luminary
 LUMINARY_DATABASE_NAME ?= luminary-dev
 
 # Database name test-api uses -- kept separate from LUMINARY_DATABASE_NAME
-# so a test run's table truncation (see conftest.py's `client` fixture)
+# so a test run's table cleanup (see conftest.py's `client` fixture)
 # can't wipe your locally-indexed dev photos.
 LUMINARY_TEST_DATABASE_NAME ?= luminary-unittest
 

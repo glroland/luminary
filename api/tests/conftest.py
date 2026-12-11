@@ -75,7 +75,7 @@ def client(tmp_path, monkeypatch):
     # Faces" job (see sync.py's module docstring/_trigger_face_refresh).
     # Left un-mocked, every sync-exercising test below would also spin up a
     # real background face-matching run -- slow, and racy against this
-    # fixture's own per-test progress reset/table truncate just below.
+    # fixture's own per-test progress reset/table cleanup just below.
     # Defaulted to a no-op here; the dedicated test(s) that exercise the
     # chaining itself (test_sync.py) restore/spy on the real call.
     monkeypatch.setattr(sync, "_trigger_face_refresh", lambda: None)
@@ -102,7 +102,7 @@ def client(tmp_path, monkeypatch):
 
     # The lifespan kicks off database.backfill_data() on a background
     # thread; left running, it could touch rows a test inserts right after
-    # the truncate below (e.g. flip face_detection_done before the test
+    # the cleanup below (e.g. flip face_detection_done before the test
     # asserts its pre-backfill value). Tests that exercise the backfill
     # call database.backfill_data() directly instead.
     from app import main as main_module
@@ -131,13 +131,20 @@ def client(tmp_path, monkeypatch):
         # database `make run-api` uses, so running tests doesn't wipe your
         # locally-indexed dev photos. The app's startup lifespan (just run
         # by entering the `with` block above) has already created the
-        # tables if they didn't exist; truncate them here for isolation
+        # tables if they didn't exist; empty them here for isolation
         # between tests.
         # No reranker in tests unless one opts in (it would download a model).
         monkeypatch.setenv("LUMINARY_RERANKER_MODEL", "")
         with get_connection() as conn:
-            conn.execute("TRUNCATE TABLE photos, faces, face_rejections, individuals, individual_groups, tags, photo_tags, photo_embeddings, "
-                "homes, trips, trip_photos, trip_exclusions, albums, album_photos, album_tags, album_individuals, album_tokens")
+            # DELETE rather than TRUNCATE: TRUNCATE takes seconds on these
+            # near-empty tables against a remote server, on every test. There
+            # are no foreign keys, so order doesn't matter.
+            for table in (
+                "photos", "faces", "face_rejections", "individuals", "individual_groups", "tags", "photo_tags",
+                "photo_embeddings", "homes", "trips", "trip_photos", "trip_exclusions", "albums", "album_photos",
+                "album_tags", "album_individuals", "album_tokens",
+            ):
+                conn.execute(f"DELETE FROM {table}")
             conn.commit()
         yield test_client
 

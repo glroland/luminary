@@ -225,8 +225,8 @@ Postgres) lives in `storage.py`/`sync.py`:
   `make test-api` points `LUMINARY_DATABASE_NAME` at the dedicated
   `luminary-unittest` database (separate from `luminary-dev`, which
   `make run-api` uses, and from prod's own `luminary` — see the Makefile
-  and README's "Database" section) and the fixture truncates `photos`/
-  `faces` at the start of each test for isolation instead (there's no
+  and README's "Database" section) and the fixture empties the tables
+  (`DELETE`, not the much slower `TRUNCATE`) at the start of each test for isolation instead (there's no
   per-test throwaway file the way `tmp_path` gives SQLite).
 - `storage.py` is read-only against the photos backend by construction: grep
   it (or the whole `api/` tree) for `"wb"`/`fs.rm`/`fs.makedirs`/`.write(` if
