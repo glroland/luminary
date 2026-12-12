@@ -469,6 +469,7 @@ _SEARCH_TOOL_NAMES = [
     "list_trips",
     "search_photos_by_trip",
     "search_photos_by_details",
+    "search_photos_by_repeated_individual",
     "search_list_stats",
     "truncate_search_list",
 ]
@@ -1838,3 +1839,58 @@ def test_a_second_search_in_one_turn_narrows_the_first_by_default(monkeypatch):
 
     assert restricted == [["p1", "p2"]]
     assert _ids(reply) == ["p1"]
+
+
+def test_repeated_individual_tool_passes_arguments_and_restricts_a_filter(monkeypatch):
+    searched = []
+
+    def fake(min_faces, name, **kwargs):
+        searched.append((min_faces, name, kwargs))
+        return ["Alice"], [_photo("p2", "b.jpg")]
+
+    monkeypatch.setattr(storage, "search_photos_by_repeated_individual", fake)
+    reply, _ = _ask_with_tool_calls(
+        monkeypatch,
+        _FakeToolCall("c1", "search_photos_by_repeated_individual", '{"name": " Alice ", "mode": "filter"}'),
+        search_list=[{"id": "p1", "filename": "a.jpg", "score": 1.0}, {"id": "p2", "filename": "b.jpg", "score": 0.5}],
+    )
+    assert searched == [(2, "Alice", {"photo_ids": ["p1", "p2"]})]
+    assert _ids(reply) == ["p2"]
+
+
+@pytest.mark.parametrize("arguments", ['{"min_faces": 1}', '{"min_faces": "two"}', '{"min_faces": true}'])
+def test_repeated_individual_tool_rejects_bad_min_faces(monkeypatch, arguments):
+    monkeypatch.setattr(storage, "search_photos_by_repeated_individual", lambda *a, **k: pytest.fail("searched"))
+    reply, calls = _ask_with_tool_calls(
+        monkeypatch, _FakeToolCall("c1", "search_photos_by_repeated_individual", arguments)
+    )
+    assert "min_faces" in calls[1]["messages"][-1]["content"]
+    assert reply.search_results is None
+
+
+def test_repeated_individual_search_counts_faces_per_individual(client, tmp_path):
+    from app import people
+
+    ids = _index(client, tmp_path, "one.jpg", "two.jpg", "three.jpg")
+    alice = people.create_individual("Alice")
+    bob = people.create_individual("Bob")
+    # one.jpg: Alice twice; two.jpg: Alice and Bob once each; three.jpg: Bob twice.
+    _tag_face("f1", ids["one.jpg"], alice["id"])
+    _tag_face("f2", ids["one.jpg"], alice["id"])
+    _tag_face("f3", ids["two.jpg"], alice["id"])
+    _tag_face("f4", ids["two.jpg"], bob["id"])
+    _tag_face("f5", ids["three.jpg"], bob["id"])
+    _tag_face("f6", ids["three.jpg"], bob["id"])
+
+    names, photos = storage.search_photos_by_repeated_individual()
+    assert names == ["any individual"]
+    assert sorted(_filenames(photos)) == ["one.jpg", "three.jpg"]
+
+    names, photos = storage.search_photos_by_repeated_individual(2, "alice")
+    assert names == ["Alice"]
+    assert _filenames(photos) == ["one.jpg"]
+
+    assert storage.search_photos_by_repeated_individual(3)[1] == []
+    assert storage.search_photos_by_repeated_individual(2, "nobody") == ([], [])
+    _, photos = storage.search_photos_by_repeated_individual(2, photo_ids=[ids["three.jpg"]])
+    assert _filenames(photos) == ["three.jpg"]

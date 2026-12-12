@@ -699,6 +699,36 @@ def search_photos_by_individual(
         return matched, [dict(row) for row in rows]
 
 
+def search_photos_by_repeated_individual(
+    min_faces: int = 2,
+    name: Optional[str] = None,
+    limit: int = SEARCH_RESULTS_LIMIT,
+    photo_ids: Optional[list[str]] = None,
+) -> tuple[list[str], list[dict]]:
+    """Photos where one individual is tagged on at least `min_faces` faces
+    (usually a mis-tag, or a pet/person who really appears twice). With
+    `name`, only that individual/group counts (see _match_individuals).
+    Returns (what was matched, the photos, newest first); both empty when
+    `name` matches nothing. Backs chat.py's search_photos_by_repeated_individual
+    tool. Read-only, Postgres only."""
+    with get_connection() as conn:
+        individual_ids = None
+        matched = ["any individual"]
+        if name:
+            matched, individual_ids = _match_individuals(conn, name)
+            if not matched:
+                return [], []
+        rows = conn.execute(
+            f"SELECT {METADATA_COLUMNS} FROM photos WHERE id IN "
+            "(SELECT photo_id FROM faces WHERE person_id IS NOT NULL "
+            "AND (%s::text[] IS NULL OR person_id = ANY(%s::text[])) "
+            f"GROUP BY photo_id, person_id HAVING count(*) >= %s) AND {_RESTRICT_TO_IDS} "
+            "ORDER BY created_at DESC NULLS LAST LIMIT %s",
+            (individual_ids, individual_ids, min_faces, photo_ids, photo_ids, limit),
+        ).fetchall()
+        return matched, [dict(row) for row in rows]
+
+
 def search_photos_by_tag(
     name: str, limit: int = SEARCH_RESULTS_LIMIT, photo_ids: Optional[list[str]] = None
 ) -> tuple[list[str], list[dict]]:

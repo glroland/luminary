@@ -342,7 +342,7 @@ it; with none open (`POST /api/chat`) the chat is about the library as a
 whole.
 
 **The chat is also the app's search.** There is no search box: ask the
-chat to find photos and the model picks one of seven search tools, passing
+chat to find photos and the model picks one of eight search tools, passing
 the search text itself.
 
 | Tool                         | Finds photos by                                                                 |
@@ -354,6 +354,7 @@ the search text itself.
 | `search_photos_by_album`     | Album — the album's photos, computed at the time of the search like any album view |
 | `search_photos_by_trip`      | Trip — the photos of a trip or day outing (dismissed trips are left out) |
 | `search_photos_by_details`   | File type (`image`, `video`, `animated`), date range (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`, inclusive) and country/state/city; every detail given must match |
+| `search_photos_by_repeated_individual` | Photos where one individual (optionally a named one) is tagged on 2+ faces in the same photo — usually a mis-tag; optional `min_faces` |
 
 For the four named searches, a name matches exactly (ignoring case) if it
 can, and otherwise by any name containing it — "alice" finds "Alice

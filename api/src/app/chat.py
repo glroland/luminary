@@ -568,6 +568,20 @@ _DETAILS_SEARCH_TOOL = _tool(
     [],
 )
 
+_REPEATED_INDIVIDUAL_SEARCH_TOOL = _tool(
+    "search_photos_by_repeated_individual",
+    "Find photos where the same individual is tagged on two or more faces in one photo (often a "
+    'mis-tag). Use for "an individual tagged more than once", "the same person twice in a photo", '
+    "\"duplicate tags\". Not for photos with several different people (use search_photos_by_individual "
+    "with mode \"filter\"). " + _SEARCH_NOTE,
+    {
+        "name": {"type": "string", "description": "Optional: only count this individual (or group); omit for anyone."},
+        "min_faces": {"type": "integer", "description": "Fewest faces of the same individual in a photo. Default 2."},
+        "mode": _MODE_PROPERTY,
+    },
+    [],
+)
+
 _SCORE_DESCRIPTION = "A match score as a percentage, 0 to 100."
 
 _SEARCH_LIST_STATS_TOOL = _tool(
@@ -601,6 +615,7 @@ _SEARCH_TOOLS = [
     _LIST_TRIPS_TOOL,
     _TRIP_SEARCH_TOOL,
     _DETAILS_SEARCH_TOOL,
+    _REPEATED_INDIVIDUAL_SEARCH_TOOL,
     _SEARCH_LIST_STATS_TOOL,
     _TRUNCATE_SEARCH_LIST_TOOL,
 ]
@@ -1093,6 +1108,27 @@ def _tool_search_by_details(arguments: dict, turn: _Turn) -> str:
     return _apply_search(turn, mode, photos, what)
 
 
+def _tool_search_by_repeated_individual(arguments: dict, turn: _Turn) -> str:
+    min_faces = arguments.get("min_faces", 2)
+    if min_faces is None:
+        min_faces = 2
+    if isinstance(min_faces, bool) or not isinstance(min_faces, int) or min_faces < 2:
+        return 'Invalid arguments: "min_faces" must be a whole number, 2 or more.'
+    name = _text_argument(arguments, "name")
+    mode = _search_mode(arguments, turn)
+    if mode is None:
+        return _INVALID_MODE
+    problem = _mode_problem(turn, mode)
+    if problem:
+        return problem
+    matched, photos = storage.search_photos_by_repeated_individual(min_faces, name, **_restriction(turn, mode))
+    if not matched:
+        return f'There is no individual matching "{name}".' + _tool_hint(
+            turn, "list_individuals", " Call list_individuals to see the ones that exist."
+        )
+    return _apply_search(turn, mode, photos, f"{matched[0] if name else 'an individual'} tagged on {min_faces}+ faces in one photo")
+
+
 def _tool_search_list_stats(arguments: dict, turn: _Turn) -> str:
     text = _search_list_text(turn)
     if "score" not in arguments or arguments["score"] is None or not turn.search_list:
@@ -1164,6 +1200,7 @@ _TOOL_ROLES = {
     "list_trips": auth.GUEST,
     "search_photos_by_trip": auth.GUEST,
     "search_photos_by_details": auth.GUEST,
+    "search_photos_by_repeated_individual": auth.GUEST,
     "search_list_stats": auth.GUEST,
     "truncate_search_list": auth.GUEST,
     "locate_object": auth.GUEST,
@@ -1196,6 +1233,7 @@ _TOOL_DATA_ROUTES = {
     "list_trips": (("GET", "/api/trips"),),
     "search_photos_by_trip": (("GET", "/api/trips"), ("GET", "/api/trips/{trip_id}/photos")),
     "search_photos_by_details": (("GET", "/api/photos"),),
+    "search_photos_by_repeated_individual": (("GET", "/api/individuals"), ("GET", "/api/photos/{photo_id}/faces")),
     "search_list_stats": (),
     "truncate_search_list": (),
     "locate_object": (("GET", "/api/photos/{photo_id}/original"),),
@@ -1213,6 +1251,7 @@ _TOOL_HANDLERS = {
     "list_trips": _tool_list_trips,
     "search_photos_by_trip": _tool_search_by_trip,
     "search_photos_by_details": _tool_search_by_details,
+    "search_photos_by_repeated_individual": _tool_search_by_repeated_individual,
     "search_list_stats": _tool_search_list_stats,
     "truncate_search_list": _tool_truncate_search_list,
     "locate_object": _tool_locate_object,

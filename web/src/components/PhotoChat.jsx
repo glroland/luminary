@@ -44,6 +44,7 @@ const TOOL_LABELS = {
   search_photos_by_album: ["Searching the album", "name"],
   search_photos_by_trip: ["Searching the trip", "name"],
   search_photos_by_details: ["Searching for", describeDetails],
+  search_photos_by_repeated_individual: ["Searching for photos with the same person tagged more than once"],
   list_individuals: ["Listing people and pets"],
   list_tags: ["Listing tags"],
   list_albums: ["Listing albums"],
