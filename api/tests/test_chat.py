@@ -853,7 +853,7 @@ def test_a_later_empty_search_does_not_wipe_an_earlier_searchs_matches(monkeypat
     assert _ids(reply) == ["p1"]
 
 
-def test_a_later_search_with_matches_replaces_an_earlier_one(monkeypatch):
+def test_a_later_search_asking_for_new_replaces_an_earlier_one(monkeypatch):
     monkeypatch.setattr(
         storage, "search_photos_by_text", lambda text: [_photo("p1", "a.jpg") if text == "a" else _photo("p2", "b.jpg")]
     )
@@ -861,7 +861,7 @@ def test_a_later_search_with_matches_replaces_an_earlier_one(monkeypatch):
     reply, _ = _ask_with_tool_calls(
         monkeypatch,
         _FakeToolCall("c1", "search_photos_by_text", '{"text": "a"}'),
-        _FakeToolCall("c2", "search_photos_by_text", '{"text": "b"}'),
+        _FakeToolCall("c2", "search_photos_by_text", '{"text": "b", "mode": "new"}'),
     )
 
     assert _ids(reply) == ["p2"]
@@ -1772,3 +1772,31 @@ def test_current_time_uses_the_users_timezone_and_ignores_a_bad_one():
     assert datetime.now(ZoneInfo("Asia/Tokyo")).strftime("%Y-%m-%d") in tokyo
     # Unknown zone: falls back to server time rather than failing the chat.
     assert chat._with_current_time("hi", "Not/AZone").startswith("[Current date and time: ")
+
+
+def test_a_second_search_in_one_turn_narrows_the_first_by_default(monkeypatch):
+    """"Danny and Lee at a concert": the model searches Danny, then the
+    semantic search with no mode. That must filter Danny's photos, not
+    replace them with a library-wide semantic search."""
+    monkeypatch.setattr(
+        storage,
+        "search_photos_by_individual",
+        lambda name, photo_ids=None: ([name], [_photo("p1", "a.jpg"), _photo("p2", "b.jpg")]),
+    )
+    restricted = []
+
+    def fake_search(query, threshold, **kwargs):
+        restricted.append(kwargs.get("photo_ids"))
+        return [dict(_photo("p1", "a.jpg"), similarity=0.8)]
+
+    monkeypatch.setattr(storage, "search_photos", fake_search)
+    monkeypatch.setattr(storage, "list_tag_names", lambda: [])
+
+    reply, _ = _ask_with_tool_calls(
+        monkeypatch,
+        _FakeToolCall("c1", "search_photos_by_individual", '{"name": "Danny"}'),
+        _FakeToolCall("c2", "search_photos_semantic", '{"query": "concert"}'),
+    )
+
+    assert restricted == [["p1", "p2"]]
+    assert _ids(reply) == ["p1"]

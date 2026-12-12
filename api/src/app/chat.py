@@ -412,6 +412,10 @@ _SEMANTIC_SEARCH_TOOL = _tool(
     "Find photos in the user's library by meaning: matches photos whose description is similar to "
     "the query even when the words differ. Use for what a photo shows or is about, e.g. "
     '"kids playing in snow" or "a birthday party". Each match is scored by how similar it is. '
+    "It compares the query with the photos' written descriptions, not with the pixels, so describe "
+    "the scene or activity only and leave out names of people, places and dates: search for those "
+    'with their own tools and use mode "filter" for the semantic search ("Alice at a concert": '
+    'search Alice, then semantic "concert" with mode "filter"). '
     "This is the slowest and least exact search: when a tag, album, trip, individual, date or place "
     "covers what was asked, search by that instead (list_tags shows the tags). A query that is "
     "just a tag's name searches by the tag. "
@@ -831,8 +835,16 @@ def _search_list_text(turn: _Turn, preview: bool = True) -> str:
     return text
 
 
-def _search_mode(arguments: dict) -> Optional[str]:
-    mode = arguments.get("mode") or _DEFAULT_SEARCH_MODE
+def _search_mode(arguments: dict, turn: Optional[_Turn] = None) -> Optional[str]:
+    """The search's mode. When the model leaves it out, the default is "new"
+    -- except once an earlier search *this turn* has set the list: a second
+    search in the same request is almost always another condition of it
+    ("Danny and Lee at a concert"), and a defaulted "new" would silently
+    throw the first search's result away. The model can still ask for "new"
+    explicitly."""
+    mode = arguments.get("mode")
+    if not mode:
+        mode = "filter" if turn is not None and turn.search_results is not None else _DEFAULT_SEARCH_MODE
     return mode if mode in _SEARCH_MODES else None
 
 
@@ -902,7 +914,7 @@ def _tool_search_semantic(arguments: dict, turn: _Turn) -> str:
     level = arguments.get("match_level") or _DEFAULT_MATCH_LEVEL
     if level not in _MATCH_LEVELS:
         return f'Invalid arguments: "match_level" must be one of {", ".join(_MATCH_LEVELS)}.'
-    mode = _search_mode(arguments)
+    mode = _search_mode(arguments, turn)
     if mode is None:
         return _INVALID_MODE
     if mode == "filter" and not turn.search_list:
@@ -921,7 +933,7 @@ def _tool_search_by_text(arguments: dict, turn: _Turn) -> str:
     text = _text_argument(arguments, "text")
     if text is None:
         return 'Invalid arguments: "text" must be a non-empty string.'
-    mode = _search_mode(arguments)
+    mode = _search_mode(arguments, turn)
     if mode is None:
         return _INVALID_MODE
     if mode == "filter" and not turn.search_list:
@@ -990,7 +1002,7 @@ def _named_search(arguments: dict, turn: _Turn, search, kind: str, list_tool: st
     name = _text_argument(arguments, "name")
     if name is None:
         return 'Invalid arguments: "name" must be a non-empty string.'
-    mode = _search_mode(arguments)
+    mode = _search_mode(arguments, turn)
     if mode is None:
         return _INVALID_MODE
     if mode == "filter" and not turn.search_list:
@@ -1042,7 +1054,7 @@ def _tool_search_by_details(arguments: dict, turn: _Turn) -> str:
             details[name] = value
     if not details:
         return "Invalid arguments: give at least one of media_kind, date_from, date_to, country, state or city."
-    mode = _search_mode(arguments)
+    mode = _search_mode(arguments, turn)
     if mode is None:
         return _INVALID_MODE
     if mode == "filter" and not turn.search_list:
