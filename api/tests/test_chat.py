@@ -752,6 +752,44 @@ def test_add_mode_merges_matches_into_the_list(monkeypatch):
     assert "1 of them were not already in the search list" in calls[-1]["messages"][-1]["content"]
 
 
+def test_filter_add_is_an_or_within_the_earlier_filter(monkeypatch):
+    """"Danny and Lee at a concert or a baseball game": people AND (concert OR baseball).
+    A plain "add" would union baseball photos from the whole library."""
+    everyone = {"danny": ["p1", "p2", "p3"], "lee": ["p1", "p2", "p3", "p4"]}
+    tagged = {"concerts": ["p1", "p4", "p9"], "baseball": ["p2", "p4", "p8"]}
+
+    def fake_individual(name, photo_ids=None):
+        return [name], [_photo(i, f"{i}.jpg") for i in everyone[name] if photo_ids is None or i in photo_ids]
+
+    def fake_tag(name, photo_ids=None):
+        return [name], [_photo(i, f"{i}.jpg") for i in tagged[name] if photo_ids is None or i in photo_ids]
+
+    monkeypatch.setattr(storage, "search_photos_by_individual", fake_individual)
+    monkeypatch.setattr(storage, "search_photos_by_tag", fake_tag)
+
+    reply, _ = _ask_with_tool_calls(
+        monkeypatch,
+        _FakeToolCall("c1", "search_photos_by_individual", '{"name": "danny", "mode": "new"}'),
+        _FakeToolCall("c2", "search_photos_by_individual", '{"name": "lee", "mode": "filter"}'),
+        _FakeToolCall("c3", "search_photos_by_tag", '{"name": "concerts", "mode": "filter"}'),
+        _FakeToolCall("c4", "search_photos_by_tag", '{"name": "baseball", "mode": "filter_add"}'),
+    )
+
+    # p9 and p8 (not Danny and Lee) and p4 (not Danny) must not appear.
+    assert sorted(_ids(reply)) == ["p1", "p2"]
+
+
+def test_filter_add_without_an_earlier_filter_does_not_search(monkeypatch):
+    monkeypatch.setattr(storage, "search_photos_by_text", lambda *args, **kwargs: pytest.fail("must not search"))
+
+    reply, calls = _ask_with_tool_calls(
+        monkeypatch, _FakeToolCall("c1", "search_photos_by_text", '{"text": "x", "mode": "filter_add"}')
+    )
+
+    assert reply.search_results is None
+    assert "no earlier" in calls[-1]["messages"][-1]["content"]
+
+
 def test_an_unknown_mode_is_rejected(monkeypatch):
     monkeypatch.setattr(storage, "search_photos_by_text", lambda *args, **kwargs: pytest.fail("must not search"))
 

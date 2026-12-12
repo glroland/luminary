@@ -371,7 +371,7 @@ _DEFAULT_MATCH_LEVEL = "loose"
 _SEARCH_PREVIEW_COUNT = 3
 
 # What a search does with the search list (the tools' `mode` argument).
-_SEARCH_MODES = ("new", "filter", "add")
+_SEARCH_MODES = ("new", "filter", "add", "filter_add")
 _DEFAULT_SEARCH_MODE = "new"
 
 # The score of a match that has no degree to it: a file name, text, person
@@ -390,8 +390,13 @@ _MODE_PROPERTY = {
     "description": (
         'What to do with the search list. "new" (default): replace it with these matches. '
         '"filter": keep only the photos already in the list that also match (to narrow a previous '
-        'search). "add": add these matches to the list. When one request has several conditions '
-        '("Alice at the beach"), the first search is "new" and every later one is "filter".'
+        'search). "add": add these matches to the list, from the whole library. "filter_add": an '
+        '"or" for the previous "filter": also keep the photos that "filter" dropped if these match '
+        "(only among the photos the list held before it). When one request has several conditions "
+        '("Alice at the beach"), the first search is "new" and every later one is "filter". For '
+        '"Alice at the beach or a concert", search Alice ("new"), then the beach ("filter"), then '
+        'the concert ("filter_add") -- never "add" for that, which would add every concert photo '
+        'in the library, Alice or not.'
     ),
 }
 
@@ -634,6 +639,9 @@ class _Turn:
         self.boxes: list[dict] = []
         self.search_list: list[dict] = _by_score(search_list or [])
         self.search_results: Optional[list[dict]] = None
+        # The search list as it was just before the latest "filter": what a
+        # "filter_add" searches among. None until a filter has run this turn.
+        self.before_filter: Optional[list[dict]] = None
         self.tool_calls = 0  # how many tool calls this turn has started
 
     def set_search_list(self, entries: list[dict]) -> None:
@@ -850,12 +858,26 @@ def _search_mode(arguments: dict, turn: Optional[_Turn] = None) -> Optional[str]
 
 _INVALID_MODE = f'Invalid arguments: "mode" must be one of {", ".join(_SEARCH_MODES)}.'
 _NOTHING_TO_FILTER = 'The search list is empty, so there is nothing to filter. Search with mode "new" first.'
+_NOTHING_TO_FILTER_ADD = 'There is no earlier "filter" search in this request to add alternatives to. Use mode "filter" first.'
 
 
 def _restriction(turn: _Turn, mode: str) -> dict:
     """Extra kwargs for a storage search: in "filter" mode it only looks
     among the photos already in the search list."""
-    return {"photo_ids": [entry["id"] for entry in turn.search_list]} if mode == "filter" else {}
+    if mode == "filter":
+        return {"photo_ids": [entry["id"] for entry in turn.search_list]}
+    if mode == "filter_add":
+        return {"photo_ids": [entry["id"] for entry in turn.before_filter or []]}
+    return {}
+
+
+def _mode_problem(turn: _Turn, mode: str) -> Optional[str]:
+    """Why `mode` can't run on the turn's search list right now, if it can't."""
+    if mode == "filter" and not turn.search_list:
+        return _NOTHING_TO_FILTER
+    if mode == "filter_add" and not turn.before_filter:
+        return _NOTHING_TO_FILTER_ADD
+    return None
 
 
 def _apply_search(turn: _Turn, mode: str, photos: list[dict], what: str) -> str:
@@ -890,17 +912,20 @@ def _apply_search(turn: _Turn, mode: str, photos: list[dict], what: str) -> str:
         # In both searches' results: as good a match as the weaker of the two.
         entries = [{**entry, "score": min(entry["score"], current[entry["id"]]["score"])} for entry in found if entry["id"] in current]
         outcome = f"Of the {_count(len(current))} in the search list, {len(entries)} also matched {what}; the rest were removed."
-    elif mode == "add":
+        turn.before_filter = list(turn.search_list)
+    elif mode in ("add", "filter_add"):
         merged = dict(current)
         for entry in found:
             known = merged.get(entry["id"])
             merged[entry["id"]] = entry if known is None else {**known, "score": max(known["score"], entry["score"])}
         entries = list(merged.values())
         outcome = f"Found {_count(len(found))} matching {what}; {len(entries) - len(current)} of them were not already in the search list and were added."
+        if mode == "filter_add":
+            outcome = f"Among the photos before the last filter, {outcome[0].lower()}{outcome[1:]}"
     else:
         entries = found
         outcome = f"Found {_count(len(found))} matching {what}."
-    if mode != "filter" and len(found) >= storage.SEARCH_RESULTS_LIMIT:
+    if mode in ("new", "add") and len(found) >= storage.SEARCH_RESULTS_LIMIT:
         outcome += f" (A search stops at {storage.SEARCH_RESULTS_LIMIT} matches; there may be more.)"
 
     turn.set_search_list(entries)
@@ -917,8 +942,9 @@ def _tool_search_semantic(arguments: dict, turn: _Turn) -> str:
     mode = _search_mode(arguments, turn)
     if mode is None:
         return _INVALID_MODE
-    if mode == "filter" and not turn.search_list:
-        return _NOTHING_TO_FILTER
+    problem = _mode_problem(turn, mode)
+    if problem:
+        return problem
     try:
         photos = storage.search_photos(query, _MATCH_LEVELS[level], **_restriction(turn, mode))
     except embeddings.EmbeddingNotConfigured:
@@ -936,8 +962,9 @@ def _tool_search_by_text(arguments: dict, turn: _Turn) -> str:
     mode = _search_mode(arguments, turn)
     if mode is None:
         return _INVALID_MODE
-    if mode == "filter" and not turn.search_list:
-        return _NOTHING_TO_FILTER
+    problem = _mode_problem(turn, mode)
+    if problem:
+        return problem
     # Some models send booleans as strings.
     path_only = str(arguments.get("path_only")).lower() == "true"
     options = {"path_only": True} if path_only else {}
@@ -1005,8 +1032,9 @@ def _named_search(arguments: dict, turn: _Turn, search, kind: str, list_tool: st
     mode = _search_mode(arguments, turn)
     if mode is None:
         return _INVALID_MODE
-    if mode == "filter" and not turn.search_list:
-        return _NOTHING_TO_FILTER
+    problem = _mode_problem(turn, mode)
+    if problem:
+        return problem
     matched, photos = search(name, **_restriction(turn, mode))
     if not matched:
         # Not recorded as a search: nothing was looked for, so the search
@@ -1057,8 +1085,9 @@ def _tool_search_by_details(arguments: dict, turn: _Turn) -> str:
     mode = _search_mode(arguments, turn)
     if mode is None:
         return _INVALID_MODE
-    if mode == "filter" and not turn.search_list:
-        return _NOTHING_TO_FILTER
+    problem = _mode_problem(turn, mode)
+    if problem:
+        return problem
     photos = storage.search_photos_by_details(**details, **_restriction(turn, mode))
     what = ", ".join(f"{name.replace('_', ' ')} {value}" for name, value in details.items())
     return _apply_search(turn, mode, photos, what)
