@@ -59,7 +59,7 @@ api:
       credentialsSecret: luminary-auth-credentials
     photosUri: "smb://data.home.glroland.com/photo"
     database:
-      host: db.home.glroland.com
+      host: evolved.home.glroland.com
       port: 5432
       # The database name itself comes from databaseCredentialsSecret's
       # "database" key below, not a plain value here -- see that key's
