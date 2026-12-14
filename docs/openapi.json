@@ -2009,6 +2009,11 @@
               }
             ],
             "title": "Role"
+          },
+          "signed_in": {
+            "default": false,
+            "title": "Signed In",
+            "type": "boolean"
           }
         },
         "required": [

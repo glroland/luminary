@@ -137,7 +137,7 @@ function comparePhotos(a, b, sortOrder) {
 export default function App() {
   // Who is using the app. The API enforces the same rules (docs/security.md);
   // here it decides what to show.
-  const { loading: authLoading, authenticated, isAdmin, isEditor, canSignIn, authEnabled, logout } = useAuth();
+  const { loading: authLoading, authenticated, isAdmin, isEditor, canSignIn, authEnabled, signedIn, displayName, logout } = useAuth();
   const [loginOpen, setLoginOpen] = useState(false);
   const [photos, setPhotos] = useState([]);
   const [selectedPhoto, setSelectedPhoto] = useState(null);
@@ -1048,7 +1048,12 @@ export default function App() {
                 Sign in
               </button>
             )}
-            {authEnabled && isEditor && (
+            {authEnabled && signedIn && displayName && (
+              <span className="signin-user" title={displayName}>
+                {displayName}
+              </span>
+            )}
+            {authEnabled && (isEditor || signedIn) && (
               <button type="button" className="signin-button" onClick={() => logout()}>
                 Sign out
               </button>

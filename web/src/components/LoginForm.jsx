@@ -4,7 +4,7 @@ import { useAuth } from "../auth.jsx";
 // One password box. Whether the password makes an admin or a guest is the
 // server's decision (docs/security.md); this only submits it.
 export default function LoginForm({ onDone = () => {}, autoFocus = true }) {
-  const { login } = useAuth();
+  const { login, loginWithSso, methods } = useAuth();
   const [password, setPassword] = useState("");
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -23,6 +23,17 @@ export default function LoginForm({ onDone = () => {}, autoFocus = true }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  // With single sign-on the shared password is off: one button, no box.
+  if (methods.includes("oidc")) {
+    return (
+      <div className="login-form">
+        <button type="button" onClick={loginWithSso} autoFocus={autoFocus}>
+          Sign in with SSO
+        </button>
+      </div>
+    );
   }
 
   return (

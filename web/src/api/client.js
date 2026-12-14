@@ -53,6 +53,20 @@ export async function login(password) {
   });
 }
 
+// Single sign-on (Keycloak) is a full-page redirect through the API, never a
+// fetch: the browser goes to the IdP and comes back to `returnTo`.
+export function oidcLoginUrl(returnTo = `${window.location.pathname}${window.location.search}`) {
+  return `${API_BASE}/auth/oidc/login?return_to=${encodeURIComponent(returnTo)}`;
+}
+
+export function oidcLogoutUrl() {
+  return `${API_BASE}/auth/oidc/logout`;
+}
+
+export function redirectTo(url) {
+  window.location.assign(url);
+}
+
 export async function logout() {
   return request("/auth/logout", { method: "POST" });
 }

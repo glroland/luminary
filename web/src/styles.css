@@ -3080,6 +3080,15 @@ textarea {
   transition: border-color 0.15s ease, transform 0.3s ease;
 }
 
+.signin-user {
+  font-size: 0.85rem;
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+
 .signin-button:hover {
   border-color: var(--accent);
   transform: rotate(20deg);

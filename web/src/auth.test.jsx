@@ -174,4 +174,48 @@ describe("authentication in the GUI", () => {
     await waitFor(() => expect(screen.getByLabelText("Password")).toBeInTheDocument());
     expect(fetchPhotos).not.toHaveBeenCalled();
   });
+
+  describe("single sign-on", () => {
+    const SSO_OUT = { ...SIGNED_OUT, methods: ["oidc"] };
+    const SSO_EDITOR = { ...EDITOR, guest_mode: false, methods: ["oidc"], signed_in: true, display_name: "Lee R" };
+
+    it("offers only an SSO button (no password box) and redirects through the API", async () => {
+      vi.spyOn(client, "fetchSession").mockResolvedValue(SSO_OUT);
+      const redirect = vi.spyOn(client, "redirectTo").mockImplementation(() => {});
+      renderApp();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Sign in with SSO" }));
+      expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+      expect(redirect).toHaveBeenCalledTimes(1);
+      expect(redirect.mock.calls[0][0]).toMatch(/^\/api\/auth\/oidc\/login\?return_to=/);
+      expect(fetchPhotos).not.toHaveBeenCalled();
+    });
+
+    it("shows the signed-in user and signs out through the IdP", async () => {
+      vi.spyOn(client, "fetchSession").mockResolvedValue(SSO_EDITOR);
+      const redirect = vi.spyOn(client, "redirectTo").mockImplementation(() => {});
+      const logout = vi.spyOn(client, "logout");
+      renderApp();
+
+      await screen.findByAltText("beach.jpg");
+      expect(screen.getByText("Lee R")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+      expect(redirect).toHaveBeenCalledWith("/api/auth/oidc/logout");
+      expect(logout).not.toHaveBeenCalled();
+    });
+
+    it("gives an SSO guest a Sign out button, but an anonymous guest only Sign in", async () => {
+      vi.spyOn(client, "fetchSession").mockResolvedValue({ ...GUEST, methods: ["oidc"], signed_in: true, display_name: "Pat" });
+      const { unmount } = renderApp();
+      await screen.findByAltText("beach.jpg");
+      expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+      unmount();
+
+      vi.spyOn(client, "fetchSession").mockResolvedValue({ ...GUEST, methods: ["oidc"], signed_in: false });
+      renderApp();
+      await screen.findByAltText("beach.jpg");
+      expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    });
+  });
 });

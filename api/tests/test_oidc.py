@@ -181,3 +181,12 @@ def test_redirect_uri_is_derived_from_forwarded_headers_when_no_public_url(idp, 
     assert "path=/luminary" in response.headers["set-cookie"].lower()
     bad = idp["client"].get("/api/auth/oidc/login", headers={"X-Forwarded-Host": "evil.test/x?y"})
     assert bad.status_code == 400
+
+
+def test_session_reports_methods_and_whether_a_real_user_is_signed_in(idp, monkeypatch):
+    monkeypatch.setenv("LUMINARY_GUEST_MODE_ENABLED", "true")
+    anonymous = idp["client"].get("/api/auth/session").json()
+    assert anonymous["methods"] == ["oidc"] and anonymous["signed_in"] is False and anonymous["role"] == "guest"
+    _finish(idp)
+    signed_in = idp["client"].get("/api/auth/session").json()
+    assert signed_in["signed_in"] is True and signed_in["role"] == "editor" and signed_in["display_name"] == "lee"

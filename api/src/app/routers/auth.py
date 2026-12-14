@@ -23,6 +23,9 @@ class SessionInfo(BaseModel):
     display_name: Optional[str] = None
     # How a visitor can sign in: "password" and/or "oidc" (empty when auth is off).
     methods: list[str] = []
+    # A real sign-in (not an anonymous guest, nor auth switched off): what
+    # the header shows a name and "Sign out" for.
+    signed_in: bool = False
 
 
 class LoginRequest(BaseModel):
@@ -36,6 +39,7 @@ def _info(principal: Optional[auth.Principal]) -> SessionInfo:
         authenticated=principal is not None,
         role=principal.role if principal else None,
         display_name=(principal.display_name or None) if principal else None,
+        signed_in=principal is not None and principal.provider not in ("anonymous", "disabled"),
         methods=[] if get_auth_mode() == "off" else [get_auth_mode()],
     )
 
