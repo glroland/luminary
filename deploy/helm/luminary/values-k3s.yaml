@@ -66,7 +66,7 @@ api:
       publicUrl: https://evolved.home.glroland.com/luminary
       oidc:
         issuer: https://evolved.home.glroland.com/sso/realms/glroland.com
-        clientId: luminary
+        clientId: luminary-prod
     photosUri: "smb://data.home.glroland.com/photo"
     database:
       host: evolved.home.glroland.com
