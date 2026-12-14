@@ -602,3 +602,12 @@ def get_session_cookie_secure() -> str:
     """'true', 'false' or 'auto' (Secure when the request came in over HTTPS)."""
     value = os.environ.get("LUMINARY_SESSION_COOKIE_SECURE", "auto").strip().lower()
     return value if value in ("true", "false", "auto") else "auto"
+
+
+def get_public_url() -> Optional[str]:
+    """The URL users reach the app at, e.g. https://evolved.home.glroland.com/luminary
+    -- used to build the OIDC redirect URI, which must match what is
+    registered in Keycloak exactly. Unset = derived from the request's
+    X-Forwarded-Host/-Proto/-Prefix headers, which every proxy hop between
+    the browser and the API has to pass through unchanged."""
+    return os.environ.get("LUMINARY_PUBLIC_URL", "").strip().rstrip("/") or None

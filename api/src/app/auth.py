@@ -404,6 +404,9 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/api/auth/session"): PUBLIC,
     ("POST", "/api/auth/login"): PUBLIC,
     ("POST", "/api/auth/logout"): PUBLIC,
+    ("GET", "/api/auth/oidc/login"): PUBLIC,
+    ("GET", "/api/auth/oidc/callback"): PUBLIC,
+    ("GET", "/api/auth/oidc/logout"): PUBLIC,
     # Public as far as sessions go: the handler checks the album token itself
     # (routers/remote.py). A token is never a Principal.
     ("GET", "/api/remote/album/image"): PUBLIC,

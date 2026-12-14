@@ -75,3 +75,7 @@ torchvision==0.29.2
 # docstring for why). Built on the same torch/transformers stack Florence-2
 # above already requires -- no second ML framework.
 sentence-transformers==3.3.1
+# OIDC (Keycloak) sign-in, oidc.py: ID-token signature/claim validation and
+# the discovery/token HTTP calls. httpx is also openai's transport.
+PyJWT[crypto]==2.15.1
+httpx==0.27.2

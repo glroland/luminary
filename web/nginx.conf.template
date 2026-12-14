@@ -20,6 +20,13 @@ map $header_prefix $app_prefix {
     ""      "${APP_BASE_PATH}";
 }
 
+# The public host the edge proxy saw (OIDC builds its redirect URI from it);
+# $host is the internal one when nothing upstream set it.
+map $http_x_forwarded_host $forwarded_host {
+    default $http_x_forwarded_host;
+    ""      $host;
+}
+
 server {
     listen       8080;
     server_name  _;
@@ -34,6 +41,7 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $forwarded_proto;
         proxy_set_header X-Forwarded-Prefix $app_prefix;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
     }
 
     # `/display/` would make the bundle's relative ./assets/ URLs resolve one

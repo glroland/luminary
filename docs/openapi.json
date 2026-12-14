@@ -1991,6 +1991,14 @@
             "title": "Guest Mode",
             "type": "boolean"
           },
+          "methods": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Methods",
+            "type": "array"
+          },
           "role": {
             "anyOf": [
               {
