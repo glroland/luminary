@@ -90,7 +90,7 @@ extra+=(${HELM_ARGS:-})
 helm upgrade --install "${RELEASE}" "${CHART_DIR}" \
   --namespace "${NAMESPACE}" --create-namespace \
   -f "${VALUES_FILE}" \
-  "${extra[@]}"
+  ${extra[@]+"${extra[@]}"}   # bash 3.2 (macOS) + set -u: empty array is "unbound"
 
 echo
 kubectl get pods,svc,ingress --namespace "${NAMESPACE}"
