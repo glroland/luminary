@@ -105,6 +105,16 @@ an admin; Helm turns it and `LUMINARY_GUEST_MODE_ENABLED` on. Passwords
 (`deploy/create-secrets.sh`); `auth.validate_config()` refuses startup when
 auth is on and they're missing/weak.
 
+- **SSO (Keycloak)**: `LUMINARY_AUTH_MODE` = `off` | `password` | `oidc` (unset follows
+  `LUMINARY_AUTH_ENABLED`; `get_auth_enabled()` is just `mode != "off"`). In `oidc` mode
+  `oidc.py` + `/api/auth/oidc/{login,callback,logout}` (all `PUBLIC` in `ROUTE_POLICY`)
+  run the code+PKCE flow server-side, validate the ID token, map the groups claim to the
+  highest role (none = 403, never guest) and issue the **same** session cookie
+  (`provider: "oidc"`); `POST /auth/login` is 404 and the shared passwords are unused.
+  The flow's state cookie is `SameSite=Lax` (cross-site callback), the session cookie
+  stays Strict. Cookie `Path` and the redirect URI follow `X-Forwarded-Prefix`/
+  `LUMINARY_PUBLIC_URL`. The web shows an SSO button when `methods` has `oidc`; sign-out is
+  a navigation to `/api/auth/oidc/logout`. Setup checklist: docs/security.md.
 - `auth.py`: `Principal`, `AuthProvider` (v1 `PasswordProvider`; OIDC would be
   a second provider issuing the *same* signed session cookie), HMAC cookie
   sessions, login throttle, and `ROUTE_POLICY` — the single table of

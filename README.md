@@ -87,7 +87,8 @@ admin-only — see "Authentication" under Configuration and
 | Method | Path                       | Description                        |
 |--------|----------------------------|-------------------------------------|
 | GET    | `/api/health`              | Liveness/readiness check            |
-| GET    | `/api/auth/session`        | Who the caller is: `{auth_enabled, guest_mode, authenticated, role}` |
+| GET    | `/api/auth/session`        | Who the caller is: `{auth_enabled, guest_mode, authenticated, role, display_name, methods, signed_in}` |
+| GET    | `/api/auth/oidc/login` `/callback` `/logout` | Keycloak sign-in/out redirects (only in `oidc` mode, otherwise `404`) |
 | POST   | `/api/auth/login`          | `{password}` → sets the session cookie (admin or guest by password); `401` if wrong, `429` if throttled |
 | POST   | `/api/auth/logout`         | Clears the session cookie |
 | GET    | `/api/photos`               | List indexed photo metadata         |
@@ -146,6 +147,10 @@ Configuration (environment variables):
 | `LUMINARY_DATABASE_USER`   | `luminary`          | Postgres role                          |
 | `LUMINARY_DATABASE_PASSWORD` | *(none — required)* | Postgres role's password          |
 | `LUMINARY_CORS_ORIGINS`    | `*`                 | Comma-separated list of allowed origins (credentialed only when not `*`) |
+| `LUMINARY_AUTH_MODE`       | *(follows `LUMINARY_AUTH_ENABLED`)* | `off` (everyone admin), `password` (shared passwords) or `oidc` (Keycloak SSO) — see "Authentication" |
+| `LUMINARY_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` | *(none — required with `oidc`)* | Keycloak realm URL, client id and secret |
+| `LUMINARY_OIDC_ADMIN_GROUP` / `_EDITOR_GROUP` / `_GUEST_GROUP` | `/luminary-admins` / `-editors` / `-guests` | Keycloak groups granting each role (claim: `LUMINARY_OIDC_GROUPS_CLAIM`, default `groups`) |
+| `LUMINARY_PUBLIC_URL`      | *(from `X-Forwarded-*`)* | Public URL incl. any path prefix; builds the OIDC redirect URI |
 | `LUMINARY_AUTH_ENABLED`    | `false` (Helm: `true`) | Enforce roles — see "Authentication" below. Off: everyone is an admin |
 | `LUMINARY_GUEST_MODE_ENABLED` | `false` (Helm: `true`) | With auth on: visitors with no session browse read-only as guests; off: everyone must sign in |
 | `LUMINARY_ADMIN_PASSWORD`  | *(none — required with auth)* | Password that signs in as an admin |
@@ -181,7 +186,16 @@ on; `deploy/create-secrets.sh` creates the `luminary-auth-credentials`
 Secret (admin password, optional editor and guest passwords, generated session
 secret). To try it locally, e.g. `make run-api LUMINARY_AUTH_ENABLED=true
 LUMINARY_GUEST_MODE_ENABLED=true LUMINARY_ADMIN_PASSWORD=... LUMINARY_SESSION_SECRET=...`.
-Full design, threat notes and the OAuth/OIDC path: [docs/security.md](docs/security.md).
+**Single sign-on.** With `LUMINARY_AUTH_MODE=oidc`, people sign in through
+Keycloak (authorization-code flow with PKCE, handled by the API) and their role
+comes from their Keycloak groups (`/luminary-admins`, `/luminary-editors`,
+`/luminary-guests`; the highest wins; a user in none is refused). The shared
+passwords are then switched off. The Keycloak client checklist, the Helm values
+and `deploy/create-secrets.sh` (which asks for the client secret instead of the
+passwords) are in [docs/security.md](docs/security.md#single-sign-on-keycloak--oidc).
+For local development leave the mode unset (everyone is admin) or use `password`.
+
+Full design and threat notes: [docs/security.md](docs/security.md).
 
 ### Authenticating to the photos backend
 

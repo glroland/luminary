@@ -22,11 +22,15 @@
 # explicitly -- so it falls back to the same "luminary" placeholder
 # instead) -- press enter to accept.
 #
-# The sign-in secret (luminary-auth-credentials: adminPassword, optional
-# guestPassword, optional editorPassword, a generated sessionSecret) is always required while the
-# chart's api.env.auth.enabled is true -- see docs/security.md. Prompts
-# default to LUMINARY_ADMIN_PASSWORD/LUMINARY_GUEST_PASSWORD/LUMINARY_EDITOR_PASSWORD from the
-# environment.
+# The sign-in secret (luminary-auth-credentials) is always required while the
+# chart's api.env.auth.enabled is true -- see docs/security.md. It holds a
+# generated sessionSecret plus, depending on the sign-in method asked for
+# first ("password" or "oidc"; it defaults to oidc when the secret already
+# has an oidcClientSecret): adminPassword (+ optional guestPassword/
+# editorPassword), or oidcClientSecret (the Keycloak client's secret; the
+# shared passwords are not used with SSO and are then not stored). Prompts
+# default to LUMINARY_ADMIN_PASSWORD/LUMINARY_GUEST_PASSWORD/
+# LUMINARY_EDITOR_PASSWORD/LUMINARY_OIDC_CLIENT_SECRET from the environment.
 #
 # The photos-backend and OpenAI secrets are skipped (left blank, nothing
 # created/touched) if you leave their first prompt empty -- e.g. a
@@ -74,6 +78,8 @@ DB_PASSWORD_DEFAULT="${LUMINARY_DATABASE_PASSWORD:-}"
 AUTH_ADMIN_PASSWORD_DEFAULT="${LUMINARY_ADMIN_PASSWORD:-}"
 AUTH_GUEST_PASSWORD_DEFAULT="${LUMINARY_GUEST_PASSWORD:-}"
 AUTH_EDITOR_PASSWORD_DEFAULT="${LUMINARY_EDITOR_PASSWORD:-}"
+AUTH_OIDC_SECRET_DEFAULT="${LUMINARY_OIDC_CLIENT_SECRET:-}"
+AUTH_MODE_DEFAULT="password"
 PHOTOS_USERNAME_DEFAULT="${LUMINARY_PHOTOS_USERNAME:-}"
 PHOTOS_PASSWORD_DEFAULT="${LUMINARY_PHOTOS_PASSWORD:-}"
 OPENAI_API_KEY_DEFAULT="${LUMINARY_OPENAI_API_KEY:-}"
@@ -135,6 +141,7 @@ if secret_exists "${AUTH_SECRET_NAME}"; then
   AUTH_ADMIN_PASSWORD_DEFAULT="$(secret_field "${AUTH_SECRET_NAME}" adminPassword)"
   AUTH_GUEST_PASSWORD_DEFAULT="$(secret_field "${AUTH_SECRET_NAME}" guestPassword)"
   AUTH_EDITOR_PASSWORD_DEFAULT="$(secret_field "${AUTH_SECRET_NAME}" editorPassword)"
+  AUTH_OIDC_SECRET_DEFAULT="$(secret_field "${AUTH_SECRET_NAME}" oidcClientSecret)"
 fi
 echo
 
@@ -221,13 +228,30 @@ prompt_secret "OpenAI-compatible endpoint API key" OPENAI_API_KEY "${OPENAI_API_
 echo
 
 echo "--- Sign-in credentials (${AUTH_SECRET_NAME}, required while auth is enabled) ---"
+[ -z "${AUTH_OIDC_SECRET_DEFAULT}" ] || AUTH_MODE_DEFAULT="oidc"
+prompt_with_default "Sign-in method (oidc = Keycloak SSO, password = shared passwords)" AUTH_MODE "${AUTH_MODE_DEFAULT}" 0
+case "${AUTH_MODE}" in
+  oidc|password) ;;
+  *) echo "error: the sign-in method must be 'oidc' or 'password'" >&2; exit 1 ;;
+esac
+AUTH_ADMIN_PASSWORD=""
+AUTH_GUEST_PASSWORD=""
+AUTH_EDITOR_PASSWORD=""
+AUTH_OIDC_SECRET=""
+if [ "${AUTH_MODE}" = "oidc" ]; then
+  prompt_secret "Keycloak client secret (the Luminary client's Credentials tab)" AUTH_OIDC_SECRET "${AUTH_OIDC_SECRET_DEFAULT}" 1
+  echo "Remember api.env.auth.mode=oidc and api.env.auth.oidc.issuer/clientId in the Helm values."
+else
 prompt_secret "Admin password" AUTH_ADMIN_PASSWORD "${AUTH_ADMIN_PASSWORD_DEFAULT}" 1
 prompt_secret "Guest password (optional; blank = no guest password)" AUTH_GUEST_PASSWORD "${AUTH_GUEST_PASSWORD_DEFAULT}" 0
+fi
 if [ -n "${AUTH_GUEST_PASSWORD}" ] && [ "${AUTH_GUEST_PASSWORD}" = "${AUTH_ADMIN_PASSWORD}" ]; then
   echo "error: the guest password must differ from the admin password" >&2
   exit 1
 fi
-prompt_secret "Editor password (optional; can correct face tags, blank = no editor password)" AUTH_EDITOR_PASSWORD "${AUTH_EDITOR_PASSWORD_DEFAULT}" 0
+if [ "${AUTH_MODE}" = "password" ]; then
+  prompt_secret "Editor password (optional; can correct face tags, blank = no editor password)" AUTH_EDITOR_PASSWORD "${AUTH_EDITOR_PASSWORD_DEFAULT}" 0
+fi
 if [ -n "${AUTH_EDITOR_PASSWORD}" ] && { [ "${AUTH_EDITOR_PASSWORD}" = "${AUTH_ADMIN_PASSWORD}" ] || [ "${AUTH_EDITOR_PASSWORD}" = "${AUTH_GUEST_PASSWORD}" ]; }; then
   echo "error: the editor password must differ from the admin and guest passwords" >&2
   exit 1
@@ -273,7 +297,13 @@ else
 fi
 
 # guestPassword/editorPassword are only written when one was given (the chart reads them as optional).
-AUTH_SECRET_ARGS=(--from-literal=adminPassword="${AUTH_ADMIN_PASSWORD}" --from-literal=sessionSecret="${AUTH_SESSION_SECRET}")
+AUTH_SECRET_ARGS=(--from-literal=sessionSecret="${AUTH_SESSION_SECRET}")
+if [ -n "${AUTH_ADMIN_PASSWORD}" ]; then
+  AUTH_SECRET_ARGS+=(--from-literal=adminPassword="${AUTH_ADMIN_PASSWORD}")
+fi
+if [ -n "${AUTH_OIDC_SECRET}" ]; then
+  AUTH_SECRET_ARGS+=(--from-literal=oidcClientSecret="${AUTH_OIDC_SECRET}")
+fi
 if [ -n "${AUTH_GUEST_PASSWORD}" ]; then
   AUTH_SECRET_ARGS+=(--from-literal=guestPassword="${AUTH_GUEST_PASSWORD}")
 fi
@@ -286,7 +316,7 @@ $KUBECTL create secret generic "${AUTH_SECRET_NAME}" \
   --dry-run=client -o yaml | $KUBECTL apply -f -
 echo "Created/updated ${AUTH_SECRET_NAME}"
 
-unset DB_NAME DB_USERNAME DB_PASSWORD PHOTOS_USERNAME PHOTOS_PASSWORD OPENAI_API_KEY AUTH_ADMIN_PASSWORD AUTH_GUEST_PASSWORD AUTH_EDITOR_PASSWORD AUTH_SESSION_SECRET AUTH_SECRET_ARGS
+unset DB_NAME DB_USERNAME DB_PASSWORD PHOTOS_USERNAME PHOTOS_PASSWORD OPENAI_API_KEY AUTH_ADMIN_PASSWORD AUTH_GUEST_PASSWORD AUTH_EDITOR_PASSWORD AUTH_OIDC_SECRET AUTH_SESSION_SECRET AUTH_SECRET_ARGS
 
 echo
 echo "Done. These secret names match deploy/helm/luminary/values.yaml's"

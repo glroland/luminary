@@ -1,7 +1,7 @@
 # Security design: authentication and authorization
 
 This describes how Luminary decides who may do what. It covers v1 (shared
-passwords) and the seam where OAuth/OIDC plugs in later. Code: `api/src/app/auth.py`,
+passwords), and Keycloak single sign-on (OIDC), which replaces them when enabled. Code: `api/src/app/auth.py`,
 `api/src/app/routers/auth.py`, `web/src/auth.jsx`.
 
 ## Goals and non-goals
@@ -13,8 +13,8 @@ passwords) and the seam where OAuth/OIDC plugs in later. Code: `api/src/app/auth
   every background job (sync, refreshes, cancel).
 - Enforced **twice**: the GUI hides what a role may not use, and the API refuses it.
   The API is the authority; the GUI is convenience only.
-- Not in v1: per-user accounts, per-photo permissions, audit logging of who did what,
-  OAuth. The design leaves room for them (below).
+- Per-user accounts come from Keycloak (below); roles are Keycloak groups. Not done:
+  per-photo permissions, an audit log of who did what.
 - Unchanged and independent: the photos backend is never written to
   (see CLAUDE.md "Hard invariant"). Authorization does not relax that for anyone.
 
@@ -46,18 +46,28 @@ override any of it.
 
 | Variable | Default | Helm default | Meaning |
 |---|---|---|---|
-| `LUMINARY_AUTH_ENABLED` | `false` | `true` | Off: no checks, every request is admin (local development). |
+| `LUMINARY_AUTH_MODE` | follows `LUMINARY_AUTH_ENABLED` | `""` (follows it) | `off` (every request is admin: local development), `password` (shared passwords) or `oidc` (Keycloak SSO; the passwords are ignored and not even passed to the pod). An unknown value stops startup. |
+| `LUMINARY_AUTH_ENABLED` | `false` | `true` | Older switch, used only when `LUMINARY_AUTH_MODE` is unset: off = `off`, on = `password`. |
 | `LUMINARY_GUEST_MODE_ENABLED` | `false` | `true` | On: a visitor with no session is an anonymous guest, no login needed. Off: a session is required for anything. |
 | `LUMINARY_ADMIN_PASSWORD` | none | Secret | The v1 admin credential. Required when auth is on. |
 | `LUMINARY_GUEST_PASSWORD` | none | Secret (optional key) | A password that signs in as guest. Optional. |
 | `LUMINARY_EDITOR_PASSWORD` | none | Secret (optional key `editorPassword`) | A password that signs in as editor. Optional; must differ from the admin and guest passwords (startup fails otherwise). |
 | `LUMINARY_SESSION_SECRET` | none | Secret | HMAC key for session cookies. Required when auth is on. |
 | `LUMINARY_SESSION_TTL_HOURS` | `12` | | Session lifetime. |
+| `LUMINARY_PUBLIC_URL` | derived | `publicUrl` | The URL users reach the app at, with any path prefix, e.g. `https://evolved.home.glroland.com/luminary`. Builds the OIDC redirect URI. Unset: from `X-Forwarded-Host/-Proto/-Prefix`. |
+| `LUMINARY_OIDC_ISSUER` | none | `oidc.issuer` | oidc mode: the realm URL, `https://<host>/sso/realms/<realm>`. Must be `https` (except localhost). Required. |
+| `LUMINARY_OIDC_CLIENT_ID` | none | `oidc.clientId` | oidc mode: the Keycloak client id. Required. |
+| `LUMINARY_OIDC_CLIENT_SECRET` | none | Secret key `oidcClientSecret` | oidc mode: the client's secret. Required. |
+| `LUMINARY_OIDC_SCOPES` | `openid profile` | `oidc.scopes` | Scopes requested. |
+| `LUMINARY_OIDC_GROUPS_CLAIM` | `groups` | `oidc.groupsClaim` | ID-token claim listing the user's groups. |
+| `LUMINARY_OIDC_ADMIN_GROUP` / `_EDITOR_GROUP` / `_GUEST_GROUP` | `/luminary-admins` / `/luminary-editors` / `/luminary-guests` | `oidc.adminGroup` etc. | Group (exact string in the claim) granting each role. Must all differ. |
 | `LUMINARY_SESSION_COOKIE_SECURE` | `auto` | | `true`/`false`/`auto` (Secure when the request arrived over HTTPS, per `X-Forwarded-Proto`). |
 
 Startup **fails** (the pod crash-loops visibly rather than running open) when auth is
-on and the admin password or session secret is empty, the secret is shorter than 16
-characters, or the guest and admin passwords are equal.
+on and the session secret is empty or shorter than 16 characters; in `password` mode
+when the admin password is empty or the guest/editor/admin passwords collide; in `oidc`
+mode when the issuer, client id or client secret is missing, the issuer is not `https`,
+or two roles share a group.
 
 ### Who gets in
 
@@ -67,17 +77,26 @@ characters, or the guest and admin passwords are equal.
 | on | on | No session: anonymous guest. Signing in with the admin password: admin. The guest password also works (stays guest). |
 | on | off | No session: `401` on everything but the session/login endpoints, and the GUI shows only a login screen. Admin password: admin. Guest password: guest. Anything else: `401`, no session issued. |
 
+In `oidc` mode "admin password" and the others do not exist: `POST /api/auth/login` is `404`
+and the sign-in is a Keycloak user, whose role is the highest of their groups. Guest mode
+keeps its meaning (on: anonymous visitors browse as guests and may sign in for more; off:
+everyone must sign in). A Keycloak user in none of the three groups is refused (`403`
+page), not made a guest.
+
 ## Sessions
 
 - `POST /api/auth/login {password}` checks the admin password, then the guest password,
   and issues a cookie. `POST /api/auth/logout` clears it. `GET /api/auth/session`
-  reports `{auth_enabled, guest_mode, authenticated, role}` and is always public.
+  reports `{auth_enabled, guest_mode, authenticated, role, display_name, methods, signed_in}`
+  (`methods`: `["password"]`, `["oidc"]` or `[]`; `signed_in`: a real login, not an anonymous
+  guest) and is always public.
 - The cookie `luminary_session` is `base64url(json).hmac-sha256` over
   `{sub, role, provider, iat, exp}`, signed with `LUMINARY_SESSION_SECRET`. The role
   is inside the signed payload, so it cannot be changed without the secret. It is
   stateless (no server store), which fits the single-replica deployment.
 - Flags: `HttpOnly` (script can't read it), `SameSite=Strict`, `Secure` over HTTPS,
-  `Path=/`, `Max-Age` = TTL.
+  `Path` = the public mount prefix (`X-Forwarded-Prefix`, e.g. `/luminary`, so it is
+  not sent to other apps on the host) or `/`, `Max-Age` = TTL.
 - A cookie is used rather than an `Authorization` header because photos, thumbnails
   and video are loaded by `<img>`/`<video>` elements, which can't add headers.
 - Revocation: rotate `LUMINARY_SESSION_SECRET` (signs everyone out). Changing a
@@ -139,7 +158,10 @@ Chat is the one POST guests may use, and it runs tools on the server, so the LLM
 ## Enforcement (GUI)
 
 `web/src/auth.jsx` loads `GET /api/auth/session` on startup and exposes
-`{role, isAdmin, canSignIn, login, logout}`.
+`{role, isAdmin, canSignIn, methods, signedIn, login, loginWithSso, logout}`. In `oidc`
+mode the login screen and dialog show one "Sign in with SSO" button (a full-page
+redirect through the API) instead of the password box, the header shows the user's name,
+and "Sign out" goes through the API to end the Keycloak session too.
 
 - Auth off: behaves as admin, no sign-in control shown.
 - Guest (and auth on): no Manage link, no sync/refresh control, no tag/face/trip/
@@ -183,17 +205,60 @@ Known v1 limits: shared passwords (no individual identity), stateless sessions c
 be revoked individually, and the login throttle is per process (the app is single
 replica anyway).
 
-## Moving to OAuth/OIDC
+## Single sign-on (Keycloak / OIDC)
 
-The rest of the system only knows `Principal(subject, display_name, role, provider)`.
+`LUMINARY_AUTH_MODE=oidc`. Code: `api/src/app/oidc.py`, the `/api/auth/oidc/*` routes in
+`routers/auth.py`. The rest of the system still only knows
+`Principal(subject, display_name, role, provider)`; OIDC just produces one with
+`provider: "oidc"` and the same signed session cookie, so route policy, chat tool roles
+and the GUI's role checks are unchanged.
 
-- `auth.AuthProvider` is the interface that turns credentials into a `Principal`.
-  v1's `PasswordProvider` is one implementation; an `OidcProvider` would add
-  `GET /api/auth/oidc/login` (redirect to the IdP) and `/callback` (code exchange,
-  ID-token validation, claim/group to role mapping, e.g. an admin group), then issue the
-  **same** signed session cookie with `provider: "oidc"` and the user's `sub`.
-- Route policy, chat tool roles, the session endpoint and the GUI don't change. The
-  GUI's login screen can show a provider button next to the password box
-  (`GET /api/auth/session` will list the available methods).
-- Guest mode and the roles keep their meaning. Per-user identity then allows audit
-  logging and finer roles without reworking enforcement.
+### Flow
+
+1. `GET /api/auth/oidc/login?return_to=/path` makes `state`, `nonce` and a PKCE verifier,
+   seals them with the return path into a 10-minute signed cookie (`luminary_oidc`,
+   `HttpOnly`, `SameSite=Lax` because the callback is a cross-site redirect from the IdP),
+   and redirects to Keycloak's authorization endpoint (found via discovery).
+2. `GET /api/auth/oidc/callback` checks `state` against that cookie, exchanges the code
+   (with the client secret and the PKCE verifier), then validates the ID token: signature
+   against the realm's JWKS (RS/ES/PS algorithms only), `iss`, `aud` (and `azp` when there
+   are several audiences), `exp`/`iat`, and `nonce`. The user's groups claim is mapped to
+   the highest role it grants; none = `403`. It then sets the session cookie and redirects
+   to `return_to`.
+3. `GET /api/auth/oidc/logout` clears the session and redirects to Keycloak's end-session
+   endpoint (client id + post-logout redirect only; no `id_token_hint` is kept).
+
+`return_to` must be a local absolute path (no scheme, host, `//` or backslash), else the
+app's home page is used, so the login route is not an open redirect. The redirect URI is
+`<public url>/api/auth/oidc/callback`, with the public URL from `LUMINARY_PUBLIC_URL` or the
+forwarded headers (a malformed forwarded host is refused). Tokens never reach the browser;
+no refresh token is used. A role change in Keycloak takes effect at the next sign-in or when
+the cookie expires (`LUMINARY_SESSION_TTL_HOURS`); to cut someone off sooner rotate
+`LUMINARY_SESSION_SECRET` (signs everyone out).
+
+### Keycloak setup (do this once, in the realm)
+
+1. **Groups**: create `luminary-admins`, `luminary-editors`, `luminary-guests` (top level,
+   so the claim values are `/luminary-admins` etc.; change the `*_GROUP` settings if you
+   nest them) and add users to them.
+2. **Client** (Clients, Create): type OpenID Connect, client id e.g. `luminary`.
+   *Client authentication* **on** (confidential), *Standard flow* **on**, direct access
+   grants/implicit/service accounts **off**.
+   - Valid redirect URIs: `https://evolved.home.glroland.com/luminary/api/auth/oidc/callback`
+     (add `http://localhost:5173/api/auth/oidc/callback` for local dev against Keycloak).
+   - Valid post logout redirect URIs: `https://evolved.home.glroland.com/luminary/`
+   - Web origins: leave empty (the browser never calls Keycloak with this client).
+   - Credentials tab: copy the client secret into `deploy/create-secrets.sh`.
+   - Advanced: *Proof Key for Code Exchange method* = `S256` (the app always sends it).
+3. **Groups claim**: Client scopes, `luminary-dedicated`, Add mapper, *Group Membership*:
+   token claim name `groups`, **Full group path on**, **Add to ID token on**. (The app reads
+   the ID token, not the access token or userinfo.)
+4. Helm: `api.env.auth.mode=oidc`, `api.env.auth.oidc.issuer=https://evolved.home.glroland.com/sso/realms/<realm>`,
+   `api.env.auth.oidc.clientId=luminary`, and `publicUrl` (set in `values-k3s.yaml`).
+   `helm template` fails, naming the missing value, if the issuer or client id is empty.
+
+### Local development without Keycloak
+
+Leave `LUMINARY_AUTH_MODE` unset or use `off` (every request is admin) or `password` with
+`LUMINARY_ADMIN_PASSWORD`/`LUMINARY_SESSION_SECRET` (see the README). The Makefile's
+`run-api` passes through whatever `LUMINARY_*` variables you set.

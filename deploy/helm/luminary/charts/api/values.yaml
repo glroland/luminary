@@ -37,11 +37,31 @@ env:
     # Off: everyone must sign in (admin password = admin, guest password =
     # guest, anything else is refused).
     guestMode: true
-    # Name of a Secret (same namespace) with keys `adminPassword`,
-    # `sessionSecret` (random, 16+ characters) and, optionally,
-    # `guestPassword`. Created by deploy/create-secrets.sh. Required while
-    # enabled. Never put these in a values file.
+    # How people sign in: "" (follow `enabled`: on = password), "off",
+    # "password" (the shared passwords) or "oidc" (Keycloak single sign-on;
+    # the passwords are then ignored and not passed to the pod).
+    mode: ""
+    # Name of a Secret (same namespace) with keys `sessionSecret` (random,
+    # 16+ characters) plus, in password mode, `adminPassword` and optionally
+    # `guestPassword`/`editorPassword`, or in oidc mode `oidcClientSecret`.
+    # Created by deploy/create-secrets.sh. Never put these in a values file.
     credentialsSecret: luminary-auth-credentials
+    # Public URL users reach the app at, including any path prefix (e.g.
+    # https://evolved.home.glroland.com/luminary). Builds the OIDC redirect
+    # URI, which must match Keycloak's exactly; empty = derived from the
+    # request's X-Forwarded-* headers.
+    publicUrl: ""
+    # Used when mode is "oidc". Only issuer and clientId are required.
+    oidc:
+      # Realm URL, e.g. https://evolved.home.glroland.com/sso/realms/<realm>
+      issuer: ""
+      clientId: ""
+      scopes: ""        # default "openid profile"
+      groupsClaim: ""   # default "groups"
+      # Keycloak group paths granting each role (defaults below).
+      adminGroup: ""    # default /luminary-admins
+      editorGroup: ""   # default /luminary-editors
+      guestGroup: ""    # default /luminary-guests
   # fsspec URI for photo storage: a bare path or file:// uses the PVC
   # below; s3://, smb://, https://, etc. point at an external backend
   # instead (set persistence.enabled=false in that case).
