@@ -1,3 +1,8 @@
+# k3s values (bundled Traefik, plain HTTP); complete on its own.
+#   helm upgrade --install luminary deploy/helm/luminary --namespace luminary \
+#     --create-namespace -f deploy/helm/luminary/values-k3s.yaml
+# Only web is exposed: its nginx proxies /api/* (incl. /api/remote/*).
+
 # Values shared across the api and web subcharts (charts/api, charts/web) --
 # Helm passes everything under "global:" down into every subchart's own
 # .Values.global automatically, which is how both charts agree on naming,
@@ -34,11 +39,10 @@ api:
   replicaCount: 1
   resources:
     requests:
-      cpu: 2000m
-      memory: 6Gi
+      cpu: 500m
+      memory: 4Gi
     limits:
-      cpu: 12000m
-      memory: 48Gi
+      memory: 16Gi
   persistence:
     enabled: true
     size: 5Gi
@@ -66,23 +70,16 @@ api:
     # Created by deploy/create-secrets.sh -- keep this name in sync
     # with that script's PHOTOS_SECRET_NAME.
     photosCredentialsSecret: luminary-photos-credentials
-    openaiBaseUrl: "https://gemma-4-kserve-workload-svc.sandbox.svc.cluster.local:8000/v1"
+    openaiBaseUrl: "https://evolved.home.glroland.com/ai/v1"
     openaiModel: "gemma-4"
     # Created by deploy/create-secrets.sh -- keep this name in sync
     # with that script's OPENAI_SECRET_NAME.
     openaiApiKeySecret: luminary-openai-credentials
     openaiStreaming: false
-    # MLflow tracing (tracing.py) is off until mlflowTrackingUri is set.
-    # For this cluster's OpenShift AI MLflow, set these four and add
-    # "default" to api.mlflowIntegration.serviceAccounts:
-    #   mlflowTrackingUri: "https://rh-ai.apps.ocp.home.glroland.com/mlflow"
-    #   mlflowWorkspace: "luminary"
-    #   mlflowExperimentName: "luminary"
-    #   mlflowTrackingAuth: "kubernetes-namespaced"
+    # MLflow tracing is disabled on k3s (no tracking server, and the
+    # kubernetes-namespaced auth / RoleBinding are OpenShift AI only).
     mlflowTrackingUri: ""
-    # The in-cluster KServe service above presents a cert that doesn't
-    # validate against the pod's trust store, so verification is off here.
-    openaiVerifySsl: false
+    openaiVerifySsl: true
     # Left at the app's own default (BAAI/bge-large-en-v1.5, a local model
     # run in-process -- unrelated to the gemma-4 chat endpoint above, see
     # embeddings.py's module docstring for why). Its weights must already
@@ -95,8 +92,7 @@ api:
     faceDetectionThreshold: "0.8"
     faceMinSize: "150"
   route:
-    enabled: true
-    host: ""
+    enabled: false
 
 web:
   image:
@@ -111,5 +107,10 @@ web:
       cpu: 250m
       memory: 256Mi
   route:
+    enabled: false
+  ingress:
     enabled: true
-    host: ""
+    className: ""   # default IngressClass = traefik
+    host: ""        # empty = any host
+    annotations:
+      traefik.ingress.kubernetes.io/router.entrypoints: web   # plain HTTP

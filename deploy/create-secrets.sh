@@ -78,32 +78,37 @@ PHOTOS_USERNAME_DEFAULT="${LUMINARY_PHOTOS_USERNAME:-}"
 PHOTOS_PASSWORD_DEFAULT="${LUMINARY_PHOTOS_PASSWORD:-}"
 OPENAI_API_KEY_DEFAULT="${LUMINARY_OPENAI_API_KEY:-}"
 
-if ! command -v oc >/dev/null 2>&1; then
-  echo "error: 'oc' (OpenShift CLI) not found on PATH" >&2
+# `oc` on OpenShift, plain `kubectl` (e.g. k3s) otherwise.
+if command -v oc >/dev/null 2>&1; then
+  KUBECTL=oc
+elif command -v kubectl >/dev/null 2>&1; then
+  KUBECTL=kubectl
+else
+  echo "error: neither 'oc' nor 'kubectl' found on PATH" >&2
   exit 1
 fi
 
-if ! oc whoami >/dev/null 2>&1; then
-  echo "error: not logged into an OpenShift cluster (run 'oc login' first)" >&2
+if ! $KUBECTL get namespace >/dev/null 2>&1; then
+  echo "error: cannot reach the cluster with '$KUBECTL' (log in / check your kubeconfig)" >&2
   exit 1
 fi
 
-echo "Target cluster: $(oc whoami --show-server 2>/dev/null || echo unknown)"
+echo "Target cluster: $($KUBECTL config view --minify -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || echo unknown)"
 echo "Target namespace: ${NAMESPACE}"
 echo
 
-if ! oc get namespace "${NAMESPACE}" >/dev/null 2>&1; then
+if ! $KUBECTL get namespace "${NAMESPACE}" >/dev/null 2>&1; then
   echo "Namespace '${NAMESPACE}' does not exist, creating it."
-  oc create namespace "${NAMESPACE}"
+  $KUBECTL create namespace "${NAMESPACE}"
 fi
 
 secret_exists() {
-  oc get secret "$1" --namespace "${NAMESPACE}" >/dev/null 2>&1
+  $KUBECTL get secret "$1" --namespace "${NAMESPACE}" >/dev/null 2>&1
 }
 
 secret_field() {
   # $1=secret name $2=key -- decoded value, empty if the key is absent.
-  oc get secret "$1" --namespace "${NAMESPACE}" -o "jsonpath={.data.$2}" 2>/dev/null | base64 -d 2>/dev/null || true
+  $KUBECTL get secret "$1" --namespace "${NAMESPACE}" -o "jsonpath={.data.$2}" 2>/dev/null | base64 -d 2>/dev/null || true
 }
 
 # Defaults come from the cluster when the secret already exists (even for a
@@ -230,7 +235,7 @@ fi
 # Signs session cookies. Generated here and kept if the secret already
 # exists, so re-running this script doesn't sign everyone out; delete the
 # secret (or its sessionSecret key) to rotate it.
-AUTH_SESSION_SECRET="$(oc get secret "${AUTH_SECRET_NAME}" --namespace "${NAMESPACE}" -o jsonpath='{.data.sessionSecret}' 2>/dev/null | base64 -d 2>/dev/null || true)"
+AUTH_SESSION_SECRET="$($KUBECTL get secret "${AUTH_SECRET_NAME}" --namespace "${NAMESPACE}" -o jsonpath='{.data.sessionSecret}' 2>/dev/null | base64 -d 2>/dev/null || true)"
 if [ -z "${AUTH_SESSION_SECRET}" ]; then
   # `|| true`: head closes the pipe after 48 chars, so tr dies of SIGPIPE
   # (141) and pipefail+set -e would otherwise abort the script silently.
@@ -238,30 +243,30 @@ if [ -z "${AUTH_SESSION_SECRET}" ]; then
 fi
 echo
 
-oc create secret generic "${DB_SECRET_NAME}" \
+$KUBECTL create secret generic "${DB_SECRET_NAME}" \
   --namespace "${NAMESPACE}" \
   --from-literal=database="${DB_NAME}" \
   --from-literal=username="${DB_USERNAME}" \
   --from-literal=password="${DB_PASSWORD}" \
-  --dry-run=client -o yaml | oc apply -f -
+  --dry-run=client -o yaml | $KUBECTL apply -f -
 echo "Created/updated ${DB_SECRET_NAME}"
 
 if [ -n "${PHOTOS_USERNAME}" ]; then
-  oc create secret generic "${PHOTOS_SECRET_NAME}" \
+  $KUBECTL create secret generic "${PHOTOS_SECRET_NAME}" \
     --namespace "${NAMESPACE}" \
     --from-literal=username="${PHOTOS_USERNAME}" \
     --from-literal=password="${PHOTOS_PASSWORD}" \
-    --dry-run=client -o yaml | oc apply -f -
+    --dry-run=client -o yaml | $KUBECTL apply -f -
   echo "Created/updated ${PHOTOS_SECRET_NAME}"
 else
   echo "Skipped ${PHOTOS_SECRET_NAME} (no username given)"
 fi
 
 if [ -n "${OPENAI_API_KEY}" ]; then
-  oc create secret generic "${OPENAI_SECRET_NAME}" \
+  $KUBECTL create secret generic "${OPENAI_SECRET_NAME}" \
     --namespace "${NAMESPACE}" \
     --from-literal=apiKey="${OPENAI_API_KEY}" \
-    --dry-run=client -o yaml | oc apply -f -
+    --dry-run=client -o yaml | $KUBECTL apply -f -
   echo "Created/updated ${OPENAI_SECRET_NAME}"
 else
   echo "Skipped ${OPENAI_SECRET_NAME} (no API key given)"
@@ -275,10 +280,10 @@ fi
 if [ -n "${AUTH_EDITOR_PASSWORD}" ]; then
   AUTH_SECRET_ARGS+=(--from-literal=editorPassword="${AUTH_EDITOR_PASSWORD}")
 fi
-oc create secret generic "${AUTH_SECRET_NAME}" \
+$KUBECTL create secret generic "${AUTH_SECRET_NAME}" \
   --namespace "${NAMESPACE}" \
   "${AUTH_SECRET_ARGS[@]}" \
-  --dry-run=client -o yaml | oc apply -f -
+  --dry-run=client -o yaml | $KUBECTL apply -f -
 echo "Created/updated ${AUTH_SECRET_NAME}"
 
 unset DB_NAME DB_USERNAME DB_PASSWORD PHOTOS_USERNAME PHOTOS_PASSWORD OPENAI_API_KEY AUTH_ADMIN_PASSWORD AUTH_GUEST_PASSWORD AUTH_EDITOR_PASSWORD AUTH_SESSION_SECRET AUTH_SECRET_ARGS

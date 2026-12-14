@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Deploys luminary to the "evolved" k3s cluster with Helm (values-k3s.yaml).
+#
+# The cluster's kubeconfig lives in the home-utils repo, looked up in order:
+#   1. ~/Projects/github.com/home-utils/evolved/k3s/kubeconfigs/evolved
+#   2. ../home-utils/evolved/k3s/kubeconfigs/evolved (relative to this repo)
+# Override with KUBECONFIG_FILE=/path/to/kubeconfig.
+#
+# Sign-in is SSO (OIDC): the kubeconfig runs `kubectl oidc-login`, which opens
+# a browser the first time (and whenever its cached token expires).
+#
+# Optional environment:
+#   NAMESPACE   target namespace (default: luminary)
+#   RELEASE     Helm release name (default: luminary)
+#   IMAGE_TAG   overrides global.image.tag from values-k3s.yaml
+#   HELM_ARGS   extra args for helm, e.g. HELM_ARGS="--dry-run"
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+CHART_DIR="${SCRIPT_DIR}/helm/luminary"
+VALUES_FILE="${CHART_DIR}/values-k3s.yaml"
+NAMESPACE="${NAMESPACE:-luminary}"
+RELEASE="${RELEASE:-luminary}"
+KUBECONFIG_REL="home-utils/evolved/k3s/kubeconfigs/evolved"
+
+find_kubeconfig() {
+  if [ -n "${KUBECONFIG_FILE:-}" ]; then
+    echo "${KUBECONFIG_FILE}"
+    return
+  fi
+  local candidate
+  for candidate in \
+    "${HOME}/Projects/github.com/${KUBECONFIG_REL}" \
+    "${REPO_DIR}/../${KUBECONFIG_REL}"; do
+    if [ -f "${candidate}" ]; then
+      echo "${candidate}"
+      return
+    fi
+  done
+  return 1
+}
+
+for tool in kubectl helm; do
+  command -v "${tool}" >/dev/null 2>&1 || { echo "error: '${tool}' not found on PATH" >&2; exit 1; }
+done
+kubectl oidc-login --help >/dev/null 2>&1 || {
+  echo "error: kubectl plugin 'oidc-login' (kubelogin) not found; install it, e.g. 'brew install kubelogin'" >&2
+  exit 1
+}
+
+if ! KUBECONFIG="$(find_kubeconfig)"; then
+  echo "error: kubeconfig not found. Looked in:" >&2
+  echo "  ${HOME}/Projects/github.com/${KUBECONFIG_REL}" >&2
+  echo "  ${REPO_DIR}/../${KUBECONFIG_REL}" >&2
+  echo "Set KUBECONFIG_FILE to override." >&2
+  exit 1
+fi
+export KUBECONFIG
+echo "Using kubeconfig: ${KUBECONFIG}"
+
+echo "Checking cluster access (SSO sign-in may open your browser)..."
+if ! kubectl get namespace >/dev/null; then
+  echo "error: cannot reach the cluster / sign-in failed" >&2
+  exit 1
+fi
+echo "Cluster: $(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
+echo "Namespace: ${NAMESPACE}"
+
+if ! kubectl get namespace "${NAMESPACE}" >/dev/null 2>&1; then
+  echo "Namespace '${NAMESPACE}' does not exist; helm will create it."
+  echo "note: the chart's Secrets don't exist yet, so run deploy/create-secrets.sh" >&2
+  echo "      (with KUBECONFIG=${KUBECONFIG}) first or the api pod won't start." >&2
+else
+  missing=0
+  for secret in luminary-db-credentials luminary-auth-credentials; do
+    if ! kubectl get secret "${secret}" --namespace "${NAMESPACE}" >/dev/null 2>&1; then
+      echo "warning: Secret '${secret}' missing in '${NAMESPACE}' (run deploy/create-secrets.sh)" >&2
+      missing=1
+    fi
+  done
+  [ "${missing}" -eq 0 ] || echo "Continuing; the api pod will not start until they exist." >&2
+fi
+
+extra=()
+[ -z "${IMAGE_TAG:-}" ] || extra+=(--set-string "global.image.tag=${IMAGE_TAG}")
+# shellcheck disable=SC2206
+extra+=(${HELM_ARGS:-})
+
+helm upgrade --install "${RELEASE}" "${CHART_DIR}" \
+  --namespace "${NAMESPACE}" --create-namespace \
+  -f "${VALUES_FILE}" \
+  "${extra[@]}"
+
+echo
+kubectl get pods,svc,ingress --namespace "${NAMESPACE}"

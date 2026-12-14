@@ -27,3 +27,12 @@ app.kubernetes.io/name: {{ include "web.appName" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
+
+{{/*
+The one ServiceAccount both Deployments run as (created by the umbrella
+chart's serviceaccount.yaml). Same formula in all three charts' helpers so
+they agree without referencing each other.
+*/}}
+{{- define "web.serviceAccountName" -}}
+{{- .Values.global.fullnameOverride | default (.Values.global.nameOverride | default "luminary") | trunc 63 | trimSuffix "-" -}}
+{{- end -}}

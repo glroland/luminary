@@ -3,7 +3,7 @@
 A simple photo browser: index an existing photo library, browse it in a
 gallery, view full-size. Built as two independently deployable components —
 a React single-page app and a Python API — each shipped as its own container
-image and deployed together via Helm/ArgoCD on OpenShift.
+image and deployed together via Helm/ArgoCD on OpenShift (or Helm on k3s).
 
 **The API never writes to, modifies, or deletes anything on the configured
 photos backend, under any circumstance.** It only reads from it (to list,
@@ -914,13 +914,32 @@ credentials (local/NFS, S3 via IAM role) and you're not using the `openai`
 chat backend — the database secret is always required.
 
 ```bash
-helm lint deploy/helm/luminary
-helm template luminary deploy/helm/luminary
+helm lint deploy/helm/luminary -f deploy/helm/luminary/values-ocp.yaml
+helm template luminary deploy/helm/luminary -f deploy/helm/luminary/values-ocp.yaml
 helm upgrade --install luminary deploy/helm/luminary \
+  -f deploy/helm/luminary/values-ocp.yaml \
   --namespace luminary --create-namespace \
   --set image.repository=quay.io/myorg \
   --set image.tag=1.0.0
 ```
+
+### Deploying to k3s (Traefik)
+
+The same chart runs on k3s. There is no shared `values.yaml`: each platform
+has one complete file, `values-ocp.yaml` (Routes, big resources, the KServe
+chat endpoint; what ArgoCD uses) and `values-k3s.yaml` (a plain-HTTP `Ingress`
+for the web component on k3s's bundled Traefik, smaller resources; set
+`web.ingress.host`). Only web is exposed; its nginx proxies `/api/*`, as
+behind the Route.
+
+```bash
+deploy/create-secrets.sh        # uses oc, or kubectl when oc is absent
+deploy/deploy-k3s.sh            # helm install/upgrade onto the "evolved" cluster
+```
+
+`deploy-k3s.sh` finds the kubeconfig in the home-utils repo (see its header),
+signs in through SSO (`kubectl oidc-login`), and runs `helm upgrade --install`
+with `values-k3s.yaml`; `IMAGE_TAG=<n>` overrides the image tag.
 
 ### GitOps via ArgoCD
 

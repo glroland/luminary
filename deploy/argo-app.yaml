@@ -13,7 +13,7 @@ spec:
     path: deploy/helm/luminary
     helm:
       valueFiles:
-        - values.yaml
+        - values-ocp.yaml
   destination:
     server: https://kubernetes.default.svc
     namespace: luminary

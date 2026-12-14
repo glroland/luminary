@@ -151,8 +151,21 @@ env:
   # Makefile default is lower -- see LUMINARY_MAX_CONCURRENCY there).
   maxConcurrency: "8"
 route:
-  enabled: true
+  # OpenShift Route; see values-ocp.yaml. Needs route.openshift.io/v1.
+  enabled: false
   host: ""
+ingress:
+  # Kubernetes Ingress, for clusters without OpenShift Routes (e.g. k3s with
+  # its bundled Traefik). Mutually exclusive in practice with route above.
+  enabled: false
+  # Empty = the cluster's default IngressClass (traefik on k3s).
+  className: ""
+  # Empty = match any host.
+  host: ""
+  annotations: {}
+  tls:
+    enabled: false
+    secretName: ""
 
 # OpenShift AI's MLflow only accepts kubernetes-namespaced auth
 # (env.mlflowTrackingAuth) from service accounts bound to its integration

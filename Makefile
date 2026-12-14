@@ -389,10 +389,12 @@ endif
 ## --- Helm -----------------------------------------------------------------
 
 helm-lint:
-	helm lint deploy/helm/luminary
+	helm lint deploy/helm/luminary -f deploy/helm/luminary/values-ocp.yaml
+	helm lint deploy/helm/luminary -f deploy/helm/luminary/values-k3s.yaml
 
 helm-template:
-	helm template luminary deploy/helm/luminary
+	helm template luminary deploy/helm/luminary -f deploy/helm/luminary/values-ocp.yaml
+	helm template luminary deploy/helm/luminary -f deploy/helm/luminary/values-k3s.yaml
 
 ## --- Housekeeping ----------------------------------------------------------
 

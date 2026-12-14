@@ -1,0 +1,123 @@
+# OpenShift values (the only values file besides values-k3s.yaml; each is
+# complete on its own). Used by deploy/argo-app.yaml:
+#   helm upgrade --install luminary deploy/helm/luminary -f deploy/helm/luminary/values-ocp.yaml
+
+# Values shared across the api and web subcharts (charts/api, charts/web) --
+# Helm passes everything under "global:" down into every subchart's own
+# .Values.global automatically, which is how both charts agree on naming,
+# the shared image registry/tag, and the api's port (the web subchart needs
+# the latter to build its nginx proxy target) without referencing each
+# other directly.
+global:
+  nameOverride: ""
+  fullnameOverride: ""
+  # Port the api container listens on and the api Service/Route expose --
+  # shared because the web subchart's nginx proxy target needs it too.
+  apiPort: 8080
+  # Shared registry/org path and tag for both the api and web images --
+  # the Jenkinsfile pushes both as "<repository>/luminary-api:$BUILD_NUMBER"
+  # and "<repository>/luminary-web:$BUILD_NUMBER", so both components always
+  # come from the same registry and build.
+  image:
+    repository: registry.home.glroland.com/luminary
+    tag: "31"
+  # Base64-encoded .dockerconfigjson for pulling the api/web images above --
+  # same registry credential used by both, hence shared here rather than
+  # duplicated per component. Note this value is plaintext-equivalent
+  # (base64, not encrypted) once committed to source control -- consider
+  # moving it to a values file kept out of git (--values on the CLI,
+  # excluded via .gitignore) or managing this Secret out-of-band instead.
+  imagePullSecretDockerConfigJson: ewogICJhdXRocyI6IHsKICAgICJyZWdpc3RyeS5ob21lLmdscm9sYW5kLmNvbSI6IHsKICAgICAgImF1dGgiOiAiYkhWdGFXNWhjbmtyYjJOd09qZEJRVGxRUjBWTFNVMUxOVWhYVWpBNFFVNUVXbGcwTWtzeE9USklVRVZCT0V0Rk9WTTJSVTFGUlZKUlJUbFVVVFpLTTBSU1dGWllRVUl3U1VKVVRUaz0iLAogICAgICAiZW1haWwiOiAiIgogICAgfQogIH0KfQ==
+
+# Everything below is passed straight through to the matching subchart
+# (charts/api, charts/web) as its own root values -- see each subchart's
+# values.yaml for defaults/documentation of these fields.
+api:
+  image:
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 2000m
+      memory: 6Gi
+    limits:
+      cpu: 12000m
+      memory: 48Gi
+  persistence:
+    enabled: true
+    size: 5Gi
+    storageClassName: ""
+    accessMode: ReadWriteOnce
+  env:
+    corsOrigins: "*"
+    # Authentication/authorization (docs/security.md). Guest mode on: visitors
+    # browse read-only without signing in; only the admin password unlocks
+    # changes and the Manage page. Secret made by deploy/create-secrets.sh.
+    auth:
+      enabled: true
+      guestMode: true
+      credentialsSecret: luminary-auth-credentials
+    photosUri: "smb://data.home.glroland.com/photo"
+    database:
+      host: db.home.glroland.com
+      port: 5432
+      # The database name itself comes from databaseCredentialsSecret's
+      # "database" key below, not a plain value here -- see that key's
+      # comment.
+    # Created by deploy/create-secrets.sh. Keys: database, username,
+    # password -- keep all three in sync with that script's prompts.
+    databaseCredentialsSecret: luminary-db-credentials
+    # Created by deploy/create-secrets.sh -- keep this name in sync
+    # with that script's PHOTOS_SECRET_NAME.
+    photosCredentialsSecret: luminary-photos-credentials
+    openaiBaseUrl: "https://gemma-4-kserve-workload-svc.sandbox.svc.cluster.local:8000/v1"
+    openaiModel: "gemma-4"
+    # Created by deploy/create-secrets.sh -- keep this name in sync
+    # with that script's OPENAI_SECRET_NAME.
+    openaiApiKeySecret: luminary-openai-credentials
+    openaiStreaming: false
+    # MLflow tracing (tracing.py): this cluster's OpenShift AI MLflow. The
+    # pod's service account ("luminary", see api.mlflowIntegration below)
+    # authenticates with kubernetes-namespaced auth.
+    mlflowTrackingUri: "https://rh-ai.apps.ocp.home.glroland.com/mlflow"
+    mlflowWorkspace: "luminary"
+    mlflowExperimentName: "luminary"
+    mlflowTrackingAuth: "kubernetes-namespaced"
+    # The in-cluster KServe service above presents a cert that doesn't
+    # validate against the pod's trust store, so verification is off here.
+    openaiVerifySsl: false
+    # Left at the app's own default (BAAI/bge-large-en-v1.5, a local model
+    # run in-process -- unrelated to the gemma-4 chat endpoint above, see
+    # embeddings.py's module docstring for why). Its weights must already
+    # be baked into the api image (api/Containerfile's
+    # LUMINARY_EMBEDDING_MODEL build-arg) -- override both together.
+    embeddingModel: ""
+    embeddingDevice: cpu
+    florenceModel: microsoft/Florence-2-base
+    florenceDevice: cpu
+    faceDetectionThreshold: "0.8"
+    faceMinSize: "150"
+  route:
+    enabled: true
+    host: ""
+  # RoleBinding to OpenShift AI's MLflow integration ClusterRole for the
+  # chart's ServiceAccount (must match the "luminary" ServiceAccount).
+  mlflowIntegration:
+    serviceAccounts:
+      - luminary
+
+web:
+  image:
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  port: 8080
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+  route:
+    enabled: true
+    host: ""

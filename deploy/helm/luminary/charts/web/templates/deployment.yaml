@@ -17,6 +17,7 @@ spec:
         app.kubernetes.io/name: {{ include "web.appName" . }}
         app.kubernetes.io/component: web
     spec:
+      serviceAccountName: {{ include "web.serviceAccountName" . }}
       imagePullSecrets:
         - name: {{ include "web.pullSecretName" . }}
       containers:
