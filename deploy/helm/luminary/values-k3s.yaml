@@ -58,14 +58,15 @@ api:
       guestMode: true
       credentialsSecret: luminary-auth-credentials
       # Single sign-on through Keycloak (docs/security.md, "Single sign-on").
-      # To switch on, once the Keycloak client exists, set mode: oidc and
-      # oidc.issuer/clientId, and put its secret in the credentials Secret
-      # (deploy/create-secrets.sh). Until then the shared passwords apply.
-      mode: ""
+      # The shared passwords are not used in this mode. Needs the Keycloak
+      # client (see that doc) and its secret in the credentials Secret
+      # (deploy/create-secrets.sh, choose "oidc") before the api pod will
+      # let anyone in. Set mode: "" to go back to the shared passwords.
+      mode: oidc
       publicUrl: https://evolved.home.glroland.com/luminary
       oidc:
-        issuer: ""     # https://evolved.home.glroland.com/sso/realms/<realm>
-        clientId: ""   # e.g. luminary
+        issuer: https://evolved.home.glroland.com/sso/realms/glroland.com
+        clientId: luminary
     photosUri: "smb://data.home.glroland.com/photo"
     database:
       host: evolved.home.glroland.com
