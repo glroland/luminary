@@ -71,7 +71,8 @@ export PGPASSWORD
 
 PSQL=(psql -h "$HOST" -p "$PORT" -U postgres -d postgres -v ON_ERROR_STOP=1 -X -q -v "db=$DB")
 
-EXISTS="$("${PSQL[@]}" -tA -c "SELECT 1 FROM pg_database WHERE datname = :'db'")" \
+# SQL goes in on stdin, not -c: psql only expands :'db' / :"db" variables there.
+EXISTS="$("${PSQL[@]}" -tA <<< "SELECT 1 FROM pg_database WHERE datname = :'db'")" \
     || { echo "error: cannot connect to ${HOST}" >&2; exit 1; }
 
 if [ -n "$EXISTS" ]; then
@@ -82,11 +83,11 @@ if [ -n "$EXISTS" ]; then
     read -r -p "This will DROP database \"$DB\" on ${HOST}. Type its name to confirm: " CONFIRM
     [ "$CONFIRM" = "$DB" ] || { echo "aborted" >&2; exit 1; }
     echo "Dropping ${DB} ..."
-    "${PSQL[@]}" -c "DROP DATABASE :\"db\" WITH (FORCE)" || exit 1
+    "${PSQL[@]}" <<< 'DROP DATABASE :"db" WITH (FORCE)' || exit 1
 fi
 
 echo "Creating ${DB} ..."
-"${PSQL[@]}" -c "CREATE DATABASE :\"db\"" || exit 1
+"${PSQL[@]}" <<< 'CREATE DATABASE :"db"' || exit 1
 
 echo "Restoring ${DUMP} into ${DB} on ${HOST} ..."
 if ! pg_restore -h "$HOST" -p "$PORT" -U postgres -d "$DB" --exit-on-error "${NOOWNER[@]}" "$DUMP"; then
