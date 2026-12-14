@@ -927,7 +927,7 @@ helm upgrade --install luminary deploy/helm/luminary \
 
 The same chart runs on k3s. There is no shared `values.yaml`: each platform
 has one complete file, `values-ocp.yaml` (Routes, big resources, the KServe
-chat endpoint; what ArgoCD uses) and `values-k3s.yaml` (a plain-HTTP `Ingress`
+chat endpoint; what ArgoCD uses) and `values-k3s.yaml` (an HTTPS `Ingress` (websecure + TLS secret `luminary-web-tls`)
 for the web component on k3s's bundled Traefik, smaller resources; set
 `web.ingress.host`). Only web is exposed; its nginx proxies `/api/*`, as
 behind the Route.

@@ -35,6 +35,9 @@ ingress:
   # Empty = match any host.
   host: ""
   annotations: {}
+  # HTTPS. secretName = a kubernetes.io/tls Secret in this namespace (made by
+  # hand or by cert-manager via an annotation above); empty = Traefik's
+  # default certificate.
   tls:
     enabled: false
     secretName: ""

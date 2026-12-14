@@ -1,4 +1,4 @@
-# k3s values (bundled Traefik, plain HTTP); complete on its own.
+# k3s values (bundled Traefik, HTTPS); complete on its own.
 #   helm upgrade --install luminary deploy/helm/luminary --namespace luminary \
 #     --create-namespace -f deploy/helm/luminary/values-k3s.yaml
 # Only web is exposed: its nginx proxies /api/* (incl. /api/remote/*).
@@ -113,4 +113,12 @@ web:
     className: ""   # default IngressClass = traefik
     host: ""        # empty = any host
     annotations:
-      traefik.ingress.kubernetes.io/router.entrypoints: web   # plain HTTP
+      traefik.ingress.kubernetes.io/router.entrypoints: websecure   # HTTPS only
+      traefik.ingress.kubernetes.io/router.tls: "true"
+      # With cert-manager, uncomment to have it issue the certificate:
+      # cert-manager.io/cluster-issuer: <issuer>
+    tls:
+      enabled: true
+      # kubernetes.io/tls Secret; if it doesn't exist Traefik serves its
+      # default certificate. Needs ingress.host set for cert-manager.
+      secretName: luminary-web-tls
