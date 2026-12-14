@@ -64,7 +64,7 @@ def login(body: LoginRequest, request: Request, response: Response) -> SessionIn
         httponly=True,
         samesite="strict",
         secure=auth.cookie_secure(request),
-        path="/",
+        path=auth.cookie_path(request),
     )
     logger.info("Signed in as %s", principal.role)
     return _info(principal)
@@ -72,7 +72,7 @@ def login(body: LoginRequest, request: Request, response: Response) -> SessionIn
 
 @router.post("/auth/logout", response_model=SessionInfo)
 def logout(request: Request, response: Response) -> SessionInfo:
-    response.delete_cookie(auth.SESSION_COOKIE, path="/", httponly=True, samesite="strict")
+    response.delete_cookie(auth.SESSION_COOKIE, path=auth.cookie_path(request), httponly=True, samesite="strict")
     # What the caller is now: nobody, or an anonymous guest if those are allowed.
     if not get_auth_enabled():
         return _info(auth.ADMIN_WHEN_DISABLED)

@@ -6,6 +6,8 @@
     <!-- /display#token=... links carry a credential; keep them out of search indexes and Referer headers. -->
     <meta name="robots" content="noindex" />
     <meta name="referrer" content="no-referrer" />
+    <!-- Mount prefix; nginx rewrites content per request (see src/basePath.js). Keep "/" here for dev/tests. -->
+    <meta name="luminary-base" content="/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Luminary</title>
   </head>

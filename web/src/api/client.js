@@ -1,4 +1,6 @@
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
+import { appBase } from "../basePath.js";
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || `${appBase()}/api`;
 
 // Called when the API says the session has ended (401), so the app can ask
 // who the user is again (auth.jsx). Not called for the login attempt itself.

@@ -518,3 +518,18 @@ def test_editor_ranks_between_guest_and_admin():
     assert not auth.role_allows(auth.GUEST, auth.EDITOR)
     assert not auth.role_allows(auth.EDITOR, auth.ADMIN)
     assert auth.role_allows(auth.ADMIN, auth.EDITOR)
+
+
+def test_cookie_path_follows_forwarded_prefix(guest_mode_client):
+    response = guest_mode_client.post(
+        "/api/auth/login", json={"password": ADMIN_PW}, headers={"X-Forwarded-Prefix": "/luminary"}
+    )
+    assert "path=/luminary" in response.headers["set-cookie"].lower()
+
+
+def test_cookie_path_ignores_a_malformed_prefix(guest_mode_client):
+    response = guest_mode_client.post(
+        "/api/auth/login", json={"password": ADMIN_PW}, headers={"X-Forwarded-Prefix": "/x;Domain=evil"}
+    )
+    assert "path=/;" in response.headers["set-cookie"].lower() or "path=/" in response.headers["set-cookie"].lower()
+    assert "evil" not in response.headers["set-cookie"].lower()

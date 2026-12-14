@@ -3,6 +3,9 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  // Relative asset URLs (./assets/...), so the bundle works under any path
+  // prefix without a rebuild; see src/basePath.js for the rest.
+  base: "./",
   build: {
     outDir: "dist",
   },

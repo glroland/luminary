@@ -12,5 +12,7 @@ COPY --from=build /app/dist /usr/share/nginx/html
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 
 ENV API_PROXY_TARGET=http://luminary-api:8080
+# Mount prefix used when the proxy sends no X-Forwarded-Prefix ("" = root).
+ENV APP_BASE_PATH=""
 
 EXPOSE 8080

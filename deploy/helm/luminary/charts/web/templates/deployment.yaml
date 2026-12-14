@@ -29,6 +29,9 @@ spec:
           env:
             - name: API_PROXY_TARGET
               value: "http://{{ include "web.apiFullname" . }}:{{ .Values.global.apiPort }}"
+            # Mount prefix used only when the proxy sends no X-Forwarded-Prefix.
+            - name: APP_BASE_PATH
+              value: {{ .Values.basePath | trimSuffix "/" | quote }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           readinessProbe:

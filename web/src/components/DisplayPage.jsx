@@ -11,6 +11,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 // `?token=`. The link is still a credential -- whoever holds it can see the
 // album until the token is regenerated/deleted.
 
+import { appBase } from "../basePath.js";
+
 export const DISPLAY_PATH = "/display";
 const RETRY_SECONDS = 30;
 const MAX_BACKOFF_SECONDS = 300;
@@ -19,7 +21,7 @@ const CURSOR_IDLE_MS = 3000;
 const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
 export function displayUrl(token, origin = window.location.origin) {
-  return `${origin}${DISPLAY_PATH}#token=${encodeURIComponent(token)}`;
+  return `${origin}${appBase()}${DISPLAY_PATH}#token=${encodeURIComponent(token)}`;
 }
 
 export function readToken(hash = window.location.hash) {

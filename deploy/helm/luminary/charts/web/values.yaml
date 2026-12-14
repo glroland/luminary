@@ -15,6 +15,10 @@ image:
   pullPolicy: IfNotPresent
 replicaCount: 1
 port: 8080
+# Public path prefix the app is served under, e.g. "/luminary". Empty = root.
+# A proxy that strips the prefix and sends X-Forwarded-Prefix needs nothing
+# here (the header wins); this is the fallback for when it doesn't.
+basePath: ""
 resources:
   requests:
     cpu: 50m

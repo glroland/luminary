@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import threading
 import time
 from collections import deque
@@ -291,6 +292,15 @@ def read_session(token: Optional[str], now: Optional[float] = None) -> Optional[
         )
     except (ValueError, TypeError):
         return None
+
+
+def cookie_path(request: Request) -> str:
+    """Path for the session cookie: the public mount prefix when a proxy
+    publishes the app under one (X-Forwarded-Prefix, set by the web nginx),
+    else "/". Scoping it keeps the cookie from being sent to the other apps
+    on the same host. Anything but a plain path is ignored."""
+    prefix = request.headers.get("x-forwarded-prefix", "").split(",")[0].strip().rstrip("/")
+    return prefix if re.fullmatch(r"(/[A-Za-z0-9._~-]+)+", prefix) else "/"
 
 
 def cookie_secure(request: Request) -> bool:

@@ -6,6 +6,20 @@ map $http_x_forwarded_proto $forwarded_proto {
     ""      $scheme;
 }
 
+# Mount prefix when a proxy publishes this app under a path (e.g. /luminary):
+# the proxy strips it before forwarding but says what it was in
+# X-Forwarded-Prefix. Only a plain path is accepted (it ends up in HTML and in
+# a header to the API); anything else is ignored. APP_BASE_PATH (Helm
+# web.basePath) is the fallback when the proxy sends nothing.
+map $http_x_forwarded_prefix $header_prefix {
+    default "";
+    "~^(?<p>/[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*)/*$" $p;
+}
+map $header_prefix $app_prefix {
+    default $header_prefix;
+    ""      "${APP_BASE_PATH}";
+}
+
 server {
     listen       8080;
     server_name  _;
@@ -19,9 +33,27 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header X-Forwarded-Prefix $app_prefix;
+    }
+
+    # `/display/` would make the bundle's relative ./assets/ URLs resolve one
+    # level too deep; send it to the canonical form (the #token fragment survives).
+    location ~ ^/display/+$ {
+        absolute_redirect off;
+        return 301 $app_prefix/display;
+    }
+
+    # Hashed bundle files: a missing one is a 404, never index.html.
+    location /assets/ {
+        try_files $uri =404;
     }
 
     location / {
+        # Tell the page where it is mounted (web/src/basePath.js).
+        sub_filter '<meta name="luminary-base" content="/" />' '<meta name="luminary-base" content="$app_prefix/" />';
+        sub_filter_once on;
+        # index.html differs per mount prefix, so it must not be cached shared.
+        add_header Cache-Control "no-cache" always;
         try_files $uri $uri/ /index.html;
     }
 }

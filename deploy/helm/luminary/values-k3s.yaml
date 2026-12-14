@@ -99,6 +99,8 @@ web:
     pullPolicy: IfNotPresent
   replicaCount: 1
   port: 8080
+  # Public prefix fallback; the edge nginx also sends X-Forwarded-Prefix.
+  basePath: ""
   resources:
     requests:
       cpu: 50m
@@ -111,7 +113,7 @@ web:
   ingress:
     enabled: true
     className: ""   # default IngressClass = traefik
-    host: ""        # empty = any host
+    host: luminary.evolved.home.glroland.com   # nginx edge forwards https://evolved.home.glroland.com/luminary/ here
     annotations:
       traefik.ingress.kubernetes.io/router.entrypoints: websecure   # HTTPS only
       traefik.ingress.kubernetes.io/router.tls: "true"

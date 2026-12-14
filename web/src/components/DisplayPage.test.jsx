@@ -130,3 +130,15 @@ describe("DisplayPage", () => {
     expect(request).toHaveBeenCalled();
   });
 });
+
+describe("mount prefix", () => {
+  afterEach(() => document.querySelector('meta[name="luminary-base"]')?.remove());
+
+  it("puts the public prefix in the shareable link", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "luminary-base";
+    meta.content = "/luminary/";
+    document.head.appendChild(meta);
+    expect(displayUrl(TOKEN, "https://x.test")).toBe(`https://x.test/luminary/display#token=${TOKEN}`);
+  });
+});
