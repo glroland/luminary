@@ -507,11 +507,63 @@ def _env_flag(name: str, default: bool) -> bool:
     return value.strip().lower() in ("1", "true", "yes", "on", "enabled")
 
 
+AUTH_MODES = ("off", "password", "oidc")
+
+
+def get_auth_mode() -> str:
+    """How callers sign in: `off` (every request is an admin -- the local
+    default), `password` (the shared passwords) or `oidc` (Keycloak SSO;
+    the passwords are ignored). When LUMINARY_AUTH_MODE is unset it follows
+    the older LUMINARY_AUTH_ENABLED flag (on = password). An unknown value
+    raises rather than silently running with the wrong protection."""
+    value = os.environ.get("LUMINARY_AUTH_MODE", "").strip().lower()
+    if not value:
+        return "password" if _env_flag("LUMINARY_AUTH_ENABLED", False) else "off"
+    if value not in AUTH_MODES:
+        raise RuntimeError(f"LUMINARY_AUTH_MODE must be one of {', '.join(AUTH_MODES)} (got {value!r})")
+    return value
+
+
 def get_auth_enabled() -> bool:
     """Whether the API enforces roles at all. Off (the default) means every
     request is treated as an admin -- local development. The Helm chart
     turns it on."""
-    return _env_flag("LUMINARY_AUTH_ENABLED", False)
+    return get_auth_mode() != "off"
+
+
+# --- OIDC (Keycloak) sign-in, used when LUMINARY_AUTH_MODE=oidc -----------
+
+
+def get_oidc_issuer() -> Optional[str]:
+    """The realm URL, e.g. https://evolved.home.glroland.com/sso/realms/home.
+    Its /.well-known/openid-configuration is discovered from it."""
+    value = os.environ.get("LUMINARY_OIDC_ISSUER", "").strip().rstrip("/")
+    return value or None
+
+
+def get_oidc_client_id() -> Optional[str]:
+    return os.environ.get("LUMINARY_OIDC_CLIENT_ID", "").strip() or None
+
+
+def get_oidc_client_secret() -> Optional[str]:
+    return os.environ.get("LUMINARY_OIDC_CLIENT_SECRET") or None
+
+
+def get_oidc_scopes() -> str:
+    return os.environ.get("LUMINARY_OIDC_SCOPES", "").strip() or "openid profile"
+
+
+def get_oidc_groups_claim() -> str:
+    """The ID-token claim holding the user's groups (Keycloak's
+    group-membership mapper; its default values are full paths, "/name")."""
+    return os.environ.get("LUMINARY_OIDC_GROUPS_CLAIM", "").strip() or "groups"
+
+
+def get_oidc_group(role: str) -> str:
+    """The group that grants `role` ("admin" | "editor" | "guest"), compared
+    exactly against the claim's values."""
+    defaults = {"admin": "/luminary-admins", "editor": "/luminary-editors", "guest": "/luminary-guests"}
+    return os.environ.get(f"LUMINARY_OIDC_{role.upper()}_GROUP", "").strip() or defaults[role]
 
 
 def get_guest_mode_enabled() -> bool:

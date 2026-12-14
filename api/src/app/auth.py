@@ -31,6 +31,11 @@ from fastapi import HTTPException, Request
 from .config import (
     get_admin_password,
     get_auth_enabled,
+    get_auth_mode,
+    get_oidc_client_id,
+    get_oidc_client_secret,
+    get_oidc_group,
+    get_oidc_issuer,
     get_editor_password,
     get_guest_mode_enabled,
     get_guest_password,
@@ -89,8 +94,12 @@ ANONYMOUS_GUEST = Principal(subject="anonymous", role=GUEST, provider="anonymous
 def validate_config() -> None:
     """Called at startup. With auth on, refuse to start rather than run with
     an empty password or an unusable session secret."""
-    if not get_auth_enabled():
-        logger.warning("Authentication is DISABLED (LUMINARY_AUTH_ENABLED): every request is an admin")
+    mode = get_auth_mode()
+    if mode == "off":
+        logger.warning("Authentication is DISABLED (LUMINARY_AUTH_MODE=off): every request is an admin")
+        return
+    if mode == "oidc":
+        _validate_oidc()
         return
     admin_password = get_admin_password()
     guest_password = get_guest_password()
@@ -115,6 +124,38 @@ def validate_config() -> None:
         "on" if get_guest_mode_enabled() else "off",
         "set" if guest_password else "not set",
         "set" if editor_password else "not set",
+    )
+
+
+def _validate_oidc() -> None:
+    secret = get_session_secret()
+    if not secret or len(secret) < MIN_SESSION_SECRET_LENGTH:
+        raise RuntimeError(
+            f"LUMINARY_AUTH_MODE=oidc but LUMINARY_SESSION_SECRET is not set "
+            f"(at least {MIN_SESSION_SECRET_LENGTH} characters required)"
+        )
+    missing = [
+        name
+        for name, value in (
+            ("LUMINARY_OIDC_ISSUER", get_oidc_issuer()),
+            ("LUMINARY_OIDC_CLIENT_ID", get_oidc_client_id()),
+            ("LUMINARY_OIDC_CLIENT_SECRET", get_oidc_client_secret()),
+        )
+        if not value
+    ]
+    if missing:
+        raise RuntimeError("LUMINARY_AUTH_MODE=oidc but not set: " + ", ".join(missing))
+    issuer = get_oidc_issuer()
+    if not issuer.startswith("https://") and not issuer.startswith("http://localhost"):
+        raise RuntimeError("LUMINARY_OIDC_ISSUER must be an https:// URL")
+    groups = [get_oidc_group(role) for role in ("admin", "editor", "guest")]
+    if len(set(groups)) != len(groups):
+        raise RuntimeError("The OIDC admin, editor and guest groups must all differ")
+    logger.info(
+        "Authentication enabled: OIDC via %s (client %s); guest mode %s; the shared passwords are ignored",
+        issuer,
+        get_oidc_client_id(),
+        "on" if get_guest_mode_enabled() else "off",
     )
 
 

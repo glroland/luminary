@@ -1,6 +1,7 @@
 """Authentication and authorization (docs/security.md)."""
 
 import json
+import os
 
 import pytest
 
@@ -533,3 +534,78 @@ def test_cookie_path_ignores_a_malformed_prefix(guest_mode_client):
     )
     assert "path=/;" in response.headers["set-cookie"].lower() or "path=/" in response.headers["set-cookie"].lower()
     assert "evil" not in response.headers["set-cookie"].lower()
+
+
+# --- LUMINARY_AUTH_MODE / OIDC config (no database needed) ---------------------
+
+
+def _clear_auth_env(monkeypatch):
+    for name in (
+        "LUMINARY_AUTH_MODE", "LUMINARY_AUTH_ENABLED", "LUMINARY_OIDC_ISSUER", "LUMINARY_OIDC_CLIENT_ID",
+        "LUMINARY_OIDC_CLIENT_SECRET", "LUMINARY_OIDC_ADMIN_GROUP", "LUMINARY_OIDC_EDITOR_GROUP",
+        "LUMINARY_OIDC_GUEST_GROUP", "LUMINARY_ADMIN_PASSWORD", "LUMINARY_SESSION_SECRET",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _oidc_env(monkeypatch):
+    _clear_auth_env(monkeypatch)
+    monkeypatch.setenv("LUMINARY_AUTH_MODE", "oidc")
+    monkeypatch.setenv("LUMINARY_OIDC_ISSUER", "https://sso.test/realms/home")
+    monkeypatch.setenv("LUMINARY_OIDC_CLIENT_ID", "luminary")
+    monkeypatch.setenv("LUMINARY_OIDC_CLIENT_SECRET", "s3cret")
+    monkeypatch.setenv("LUMINARY_SESSION_SECRET", "x" * 40)
+
+
+def test_auth_mode_follows_the_legacy_flag_when_unset(monkeypatch):
+    from app import config
+
+    _clear_auth_env(monkeypatch)
+    assert config.get_auth_mode() == "off" and not config.get_auth_enabled()
+    monkeypatch.setenv("LUMINARY_AUTH_ENABLED", "true")
+    assert config.get_auth_mode() == "password" and config.get_auth_enabled()
+    monkeypatch.setenv("LUMINARY_AUTH_MODE", "oidc")
+    assert config.get_auth_mode() == "oidc"
+    monkeypatch.setenv("LUMINARY_AUTH_MODE", "off")
+    assert not config.get_auth_enabled()
+
+
+def test_unknown_auth_mode_is_refused(monkeypatch):
+    from app import config
+
+    _clear_auth_env(monkeypatch)
+    monkeypatch.setenv("LUMINARY_AUTH_MODE", "sso")
+    with pytest.raises(RuntimeError, match="LUMINARY_AUTH_MODE"):
+        config.get_auth_mode()
+
+
+def test_oidc_config_validates(monkeypatch):
+    _oidc_env(monkeypatch)
+    auth.validate_config()  # complete: starts
+
+
+@pytest.mark.parametrize(
+    "missing", ["LUMINARY_OIDC_ISSUER", "LUMINARY_OIDC_CLIENT_ID", "LUMINARY_OIDC_CLIENT_SECRET", "LUMINARY_SESSION_SECRET"]
+)
+def test_oidc_config_refuses_to_start_when_incomplete(monkeypatch, missing):
+    _oidc_env(monkeypatch)
+    monkeypatch.delenv(missing)
+    with pytest.raises(RuntimeError, match=missing):
+        auth.validate_config()
+
+
+def test_oidc_config_rejects_plain_http_issuer_and_clashing_groups(monkeypatch):
+    _oidc_env(monkeypatch)
+    monkeypatch.setenv("LUMINARY_OIDC_ISSUER", "http://sso.test/realms/home")
+    with pytest.raises(RuntimeError, match="https"):
+        auth.validate_config()
+    _oidc_env(monkeypatch)
+    monkeypatch.setenv("LUMINARY_OIDC_EDITOR_GROUP", "/luminary-admins")
+    with pytest.raises(RuntimeError, match="differ"):
+        auth.validate_config()
+
+
+def test_oidc_mode_does_not_need_the_shared_passwords(monkeypatch):
+    _oidc_env(monkeypatch)
+    assert "LUMINARY_ADMIN_PASSWORD" not in os.environ
+    auth.validate_config()
