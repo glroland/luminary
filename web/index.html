@@ -3,9 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- /display#token=... links carry a credential; keep them out of search indexes and Referer headers. -->
+    <!-- /display#token=... links carry a credential; keep them out of search indexes. The referrer policy
+         sends the origin only (never a path or fragment), because OpenStreetMap's tile servers
+         reject requests with no Referer (403 "Blocked"), which broke every map. -->
     <meta name="robots" content="noindex" />
-    <meta name="referrer" content="no-referrer" />
+    <meta name="referrer" content="strict-origin" />
     <!-- Mount prefix; nginx rewrites content per request (see src/basePath.js). Keep "/" here for dev/tests. -->
     <meta name="luminary-base" content="/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
