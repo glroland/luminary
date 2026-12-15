@@ -179,12 +179,12 @@ describe("authentication in the GUI", () => {
     const SSO_OUT = { ...SIGNED_OUT, methods: ["oidc"] };
     const SSO_EDITOR = { ...EDITOR, guest_mode: false, methods: ["oidc"], signed_in: true, display_name: "Lee R" };
 
-    it("offers only an SSO button (no password box) and redirects through the API", async () => {
+    it("redirects to the SSO login on its own, with no password box", async () => {
       vi.spyOn(client, "fetchSession").mockResolvedValue(SSO_OUT);
       const redirect = vi.spyOn(client, "redirectTo").mockImplementation(() => {});
       renderApp();
 
-      fireEvent.click(await screen.findByRole("button", { name: "Sign in with SSO" }));
+      await screen.findByRole("button", { name: "Sign in with SSO" });
       expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
       expect(redirect).toHaveBeenCalledTimes(1);
       expect(redirect.mock.calls[0][0]).toMatch(/^\/api\/auth\/oidc\/login\?return_to=/);
