@@ -190,3 +190,15 @@ def test_session_reports_methods_and_whether_a_real_user_is_signed_in(idp, monke
     _finish(idp)
     signed_in = idp["client"].get("/api/auth/session").json()
     assert signed_in["signed_in"] is True and signed_in["role"] == "editor" and signed_in["display_name"] == "lee"
+
+
+def test_refusal_logs_what_the_groups_claim_held(idp, caplog):
+    idp["claims"] = {"groups": ["luminary-admins"]}  # no leading slash: "Full group path" was off
+    with caplog.at_level("WARNING", logger="app.oidc"):
+        assert _finish(idp).status_code == 403
+    assert "'luminary-admins'" in caplog.text and "/luminary-admins" in caplog.text
+    caplog.clear()
+    idp["claims"] = {"groups": None}
+    with caplog.at_level("WARNING", logger="app.oidc"):
+        assert _finish(idp).status_code == 403
+    assert "MISSING" in caplog.text

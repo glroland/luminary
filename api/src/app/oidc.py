@@ -268,7 +268,17 @@ def complete(request, code: str, state: str) -> tuple[auth.Principal, str]:
     role = role_for(claims)
     name = str(claims.get("name") or claims.get("preferred_username") or claims.get("email") or claims["sub"])
     if role is None:
-        logger.warning("OIDC user %s is in none of the Luminary groups; refused", claims.get("preferred_username") or claims["sub"])
+        claim = get_oidc_groups_claim()
+        logger.warning(
+            "OIDC user %s is in none of the Luminary groups; refused. Token claim %r: %s; expected one of %s. "
+            "Other claims in the token: %s",
+            claims.get("preferred_username") or claims["sub"],
+            claim,
+            repr(claims[claim])[:300] if claim in claims else "MISSING from the ID token (check the Group Membership mapper: "
+            "claim name, Add to ID token)",
+            [get_oidc_group(r) for r in _ROLES],
+            sorted(k for k in claims if k not in ("exp", "iat", "auth_time", "jti", "nonce", "sid", "at_hash", "acr")),
+        )
         raise OidcError("Your account is not authorised to use Luminary. Ask an administrator to add you to a Luminary group.", 403)
     logger.info("OIDC sign-in: %s as %s", claims.get("preferred_username") or claims["sub"], role)
     return auth.Principal(subject=str(claims["sub"]), role=role, provider="oidc", display_name=name), saved["return_to"]

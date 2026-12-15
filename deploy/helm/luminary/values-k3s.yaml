@@ -67,6 +67,11 @@ api:
       oidc:
         issuer: https://evolved.home.glroland.com/sso/realms/glroland.com
         clientId: luminary-prod
+        # The realm's Group Membership mapper has "Full group path" off, so the
+        # token carries bare names ("luminary-admins"), not "/luminary-admins".
+        adminGroup: luminary-admins
+        editorGroup: luminary-editors
+        guestGroup: luminary-guests
     photosUri: "smb://data.home.glroland.com/photo"
     database:
       host: evolved.home.glroland.com
