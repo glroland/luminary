@@ -381,7 +381,10 @@ _EXACT_MATCH_SCORE = 1.0
 
 _SEARCH_NOTE = (
     "Matches go into the search list, which the user sees in the gallery under \"Search Results\", "
-    "best score first. You are told how many matched and their scores, not every file."
+    "best score first. You are told how many matched and their scores, not every file. "
+    "One search usually answers the request: once the list holds what was asked for, stop and "
+    "reply. Don't repeat a search with other wording, or add more matches \"just in case\", unless "
+    "the user asks for more."
 )
 
 _MODE_PROPERTY = {
@@ -390,7 +393,7 @@ _MODE_PROPERTY = {
     "description": (
         'What to do with the search list. "new" (default): replace it with these matches. '
         '"filter": keep only the photos already in the list that also match (to narrow a previous '
-        'search). "add": add these matches to the list, from the whole library. "filter_add": an '
+        'search). "add": add these matches to the list, from the whole library; only when the user asks for "or" / "also" / "more". "filter_add": an '
         '"or" for the previous "filter": also keep the photos that "filter" dropped if these match '
         "(only among the photos the list held before it). When one request has several conditions "
         '("Alice at the beach"), the first search is "new" and every later one is "filter". For '
@@ -928,8 +931,19 @@ def _apply_search(turn: _Turn, mode: str, photos: list[dict], what: str) -> str:
             # Still a search, with an empty result: the gallery shows it.
             turn.set_search_list([])
             return f"No photos matched {what}. The search list is empty."
-        among = f"None of the {_count(len(current))} in the search list matched" if mode == "filter" else "No photos matched"
-        return f"{among} {what}. The search list was left unchanged.\n" + _search_list_text(turn, preview=False)
+        if mode == "filter":
+            # The model's usual next move is a "new" search, which throws away
+            # the very condition it was narrowing (a tag, a person) and returns
+            # unrelated photos. Say what to do instead.
+            return (
+                f"None of the {_count(len(current))} in the search list matched {what}. "
+                "The search list was left unchanged. The query may just be worded differently "
+                'from the descriptions: try one more "filter" with other words for the same thing. '
+                'Do not search again with mode "new": that would drop the photos the earlier '
+                "search found, which are the ones the user asked about. If it still matches nothing, "
+                "tell the user none of those photos match.\n" + _search_list_text(turn, preview=False)
+            )
+        return f"No photos matched {what}. The search list was left unchanged.\n" + _search_list_text(turn, preview=False)
 
     if mode == "filter":
         # In both searches' results: as good a match as the weaker of the two.
