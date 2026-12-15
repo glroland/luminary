@@ -14,6 +14,10 @@
 #   RELEASE     Helm release name (default: luminary)
 #   IMAGE_TAG   overrides global.image.tag from values-k3s.yaml
 #   HELM_ARGS   extra args for helm, e.g. HELM_ARGS="--dry-run"
+#   TIMEOUT     how long to wait for each Deployment's pods (default: 10m)
+#
+# After the Helm upgrade it shows pod changes live until both Deployments have
+# rolled out, and exits non-zero (with pod details) if one doesn't.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,6 +26,7 @@ CHART_DIR="${SCRIPT_DIR}/helm/luminary"
 VALUES_FILE="${CHART_DIR}/values-k3s.yaml"
 NAMESPACE="${NAMESPACE:-luminary}"
 RELEASE="${RELEASE:-luminary}"
+TIMEOUT="${TIMEOUT:-10m}"
 KUBECONFIG_REL="home-utils/evolved/k3s/kubeconfigs/evolved"
 
 find_kubeconfig() {
@@ -92,5 +97,49 @@ helm upgrade --install "${RELEASE}" "${CHART_DIR}" \
   -f "${VALUES_FILE}" \
   ${extra[@]+"${extra[@]}"}   # bash 3.2 (macOS) + set -u: empty array is "unbound"
 
+# A dry run changes nothing, so there is nothing to wait for.
+case " ${HELM_ARGS:-} " in
+  *" --dry-run"*) exit 0 ;;
+esac
+
+deployments="$(kubectl get deployments --namespace "${NAMESPACE}" \
+  -l "app.kubernetes.io/instance=${RELEASE}" -o name)"
+if [ -z "${deployments}" ]; then
+  echo "error: no Deployments found for release '${RELEASE}' in '${NAMESPACE}'" >&2
+  exit 1
+fi
+
+echo
+echo "Waiting for pods to start (up to ${TIMEOUT} per Deployment)..."
+kubectl get pods --namespace "${NAMESPACE}" --watch &
+watch_pid=$!
+stop_watch() {
+  kill "${watch_pid}" 2>/dev/null || true
+  wait "${watch_pid}" 2>/dev/null || true
+}
+trap stop_watch EXIT
+
+failed=()
+for deployment in ${deployments}; do
+  kubectl rollout status "${deployment}" --namespace "${NAMESPACE}" \
+    --timeout="${TIMEOUT}" || failed+=("${deployment}")
+done
+stop_watch
+trap - EXIT
+
 echo
 kubectl get pods,svc,ingress --namespace "${NAMESPACE}"
+
+if [ "${#failed[@]}" -gt 0 ]; then
+  echo >&2
+  echo "error: rollout did not finish: ${failed[*]}" >&2
+  kubectl describe pods --namespace "${NAMESPACE}" >&2 || true
+  for deployment in "${failed[@]}"; do
+    echo >&2
+    echo "--- last log lines: ${deployment} ---" >&2
+    kubectl logs "${deployment}" --namespace "${NAMESPACE}" --tail=50 >&2 || true
+  done
+  exit 1
+fi
+echo
+echo "All pods are up."
