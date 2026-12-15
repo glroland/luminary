@@ -26,6 +26,18 @@ resources:
   limits:
     cpu: 250m
     memory: 256Mi
+# nginx's thumbnail cache (proxy_cache, capped at 2g by web/nginx.conf.template).
+# Off: it lives on the container's own filesystem and starts empty after every
+# restart. On: a PVC keeps it across restarts.
+persistence:
+  enabled: false
+  size: 5Gi
+  storageClassName: ""
+  accessMode: ReadWriteOnce
+  # nginx-unprivileged runs as uid 101. Set this (101) where the storage class
+  # doesn't hand out a writable directory by itself; leave empty on OpenShift,
+  # whose SCC assigns the group.
+  fsGroup: null
 route:
   # OpenShift Route; see values-ocp.yaml. Needs route.openshift.io/v1.
   enabled: false

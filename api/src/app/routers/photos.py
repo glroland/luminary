@@ -174,21 +174,25 @@ def get_photo_thumbnail(photo_id: str, request: Request) -> Response:
     # that passes `?v=` (the photo's checksum, plus `r` for rotation) is
     # naming the exact content, so a change means a new URL and the copy can
     # be kept for a year without asking. `private`: these are behind auth.
-    etag = storage.get_thumbnail_etag(photo_id)
-    if not etag:
-        raise HTTPException(status_code=404, detail="Thumbnail not found")
     if request.query_params.get("v"):
         cache_control = "private, max-age=31536000, immutable"
     else:
         cache_control = "private, max-age=3600"
-    headers = {"ETag": f'"{etag}"', "Cache-Control": cache_control}
-    candidates = {t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")}
-    if f'"{etag}"' in candidates or "*" in candidates:
-        return Response(status_code=304, headers=headers)
-    rendered = storage.get_rotated_thumbnail(photo_id)
+    candidates = {t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")} - {""}
+    if candidates:
+        # A revalidation: the tag alone (no blob read) usually settles it.
+        etag = storage.get_thumbnail_etag(photo_id)
+        if not etag:
+            raise HTTPException(status_code=404, detail="Thumbnail not found")
+        headers = {"ETag": f'"{etag}"', "Cache-Control": cache_control}
+        if f'"{etag}"' in candidates or "*" in candidates:
+            return Response(status_code=304, headers=headers)
+    # No copy to validate (or it's stale): tag and bytes in one query.
+    rendered = storage.get_thumbnail_for_display(photo_id)
     if not rendered:
         raise HTTPException(status_code=404, detail="Thumbnail not found")
-    thumbnail, content_type = rendered
+    etag, thumbnail, content_type = rendered
+    headers = {"ETag": f'"{etag}"', "Cache-Control": cache_control}
     return Response(content=thumbnail, media_type=content_type, headers=headers)
 
 

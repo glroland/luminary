@@ -118,6 +118,14 @@ web:
   # Traefik does not pass it on from an untrusted proxy, so the web
   # container never sees it; this fallback is what actually applies.
   basePath: /luminary
+  # Keep nginx's thumbnail cache across restarts (k3s's default local-path
+  # storage class).
+  persistence:
+    enabled: true
+    size: 5Gi
+    storageClassName: ""
+    accessMode: ReadWriteOnce
+    fsGroup: 101
   resources:
     requests:
       cpu: 50m

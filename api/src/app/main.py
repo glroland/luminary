@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 
 from . import auth, backend_connection, jobs
 from .config import get_cors_origins, get_photos_uri, redact_uri
-from .database import init_db, start_backfill
+from .database import close_pool, init_db, start_backfill
 from .logging_config import configure_logging
 from .tracing import configure_tracing
 from . import trips as trips_module
@@ -36,6 +36,7 @@ async def lifespan(app: FastAPI):
     configure_tracing()
     yield
     backend_connection.stop()
+    close_pool()
     logger.info("Shutting down Luminary API")
 
 

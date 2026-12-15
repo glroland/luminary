@@ -260,17 +260,24 @@ def get_thumbnail_etag(photo_id: str) -> Optional[str]:
         return row["etag"] if row else None
 
 
-def get_rotated_thumbnail(photo_id: str) -> Optional[tuple[bytes, str]]:
-    """The photo's thumbnail as it should be displayed -- the stored (upright)
-    one turned by the photo's rotation -- as `(bytes, content_type)`."""
+def get_thumbnail_for_display(photo_id: str) -> Optional[tuple[str, bytes, str]]:
+    """`(etag, bytes, content_type)` for a photo's thumbnail as it should be
+    displayed, from a single query -- the etag (same value as
+    `get_thumbnail_etag`) comes back with the blob, so a request that has no
+    cached copy to validate costs one round trip, not two."""
     with get_connection() as conn:
-        row = conn.execute("SELECT thumbnail, rotation FROM photos WHERE id = %s", (photo_id,)).fetchone()
-    if not row or not row["thumbnail"]:
+        row = conn.execute(
+            "SELECT thumbnail, rotation, md5(thumbnail) || '-' || rotation AS etag "
+            "FROM photos WHERE id = %s AND thumbnail IS NOT NULL",
+            (photo_id,),
+        ).fetchone()
+    if not row:
         return None
     thumbnail = bytes(row["thumbnail"])
     if not row["rotation"]:
-        return thumbnail, "image/jpeg"
-    return render_rotated(thumbnail, row["rotation"])
+        return row["etag"], thumbnail, "image/jpeg"
+    rotated, content_type = render_rotated(thumbnail, row["rotation"])
+    return row["etag"], rotated, content_type
 
 
 # --- Rotation ---------------------------------------------------------------

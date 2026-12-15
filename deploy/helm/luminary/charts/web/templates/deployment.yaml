@@ -7,6 +7,13 @@ metadata:
     app.kubernetes.io/component: web
 spec:
   replicas: {{ .Values.replicaCount }}
+  {{- if .Values.persistence.enabled }}
+  # The cache volume is ReadWriteOnce: the old pod must let go of it before
+  # the new one starts (a rolling update could leave the new pod waiting on
+  # another node forever).
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ include "web.appName" . }}
@@ -17,6 +24,10 @@ spec:
         app.kubernetes.io/name: {{ include "web.appName" . }}
         app.kubernetes.io/component: web
     spec:
+      {{- if and .Values.persistence.enabled .Values.persistence.fsGroup }}
+      securityContext:
+        fsGroup: {{ .Values.persistence.fsGroup }}
+      {{- end }}
       serviceAccountName: {{ include "web.serviceAccountName" . }}
       imagePullSecrets:
         - name: {{ include "web.pullSecretName" . }}
@@ -34,6 +45,12 @@ spec:
               value: {{ .Values.basePath | trimSuffix "/" | quote }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+          {{- if .Values.persistence.enabled }}
+          volumeMounts:
+            # nginx's proxy_cache_path for thumbnails (web/nginx.conf.template).
+            - name: thumbnail-cache
+              mountPath: /var/cache/nginx/thumbnails
+          {{- end }}
           readinessProbe:
             httpGet:
               path: /
@@ -42,3 +59,9 @@ spec:
             httpGet:
               path: /
               port: {{ .Values.port }}
+      {{- if .Values.persistence.enabled }}
+      volumes:
+        - name: thumbnail-cache
+          persistentVolumeClaim:
+            claimName: {{ include "web.fullname" . }}-thumbnail-cache
+      {{- end }}

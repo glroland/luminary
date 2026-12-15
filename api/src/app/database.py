@@ -6,11 +6,15 @@ import psycopg
 from pgvector.psycopg import register_vector
 from psycopg.rows import dict_row
 from psycopg.types import TypeInfo
+from psycopg_pool import ConnectionPool
 
 from .config import (
     get_database_host,
     get_database_name,
     get_database_password,
+    get_database_pool_max,
+    get_database_pool_min,
+    get_database_pool_timeout,
     get_database_port,
     get_database_user,
 )
@@ -18,17 +22,97 @@ from .config import (
 logger = logging.getLogger(__name__)
 
 
+_pool = None
+_pool_key = None
+_pool_lock = threading.Lock()
+
+
+def _configure_connection(conn) -> None:
+    # Registers pgvector's vector type adapter (embeddings.py's Vector <->
+    # photo_embeddings.embedding) -- once per *physical* connection now that
+    # connections are pooled, not once per operation. Guarded on whether the
+    # `vector` type actually exists in this database: without this check,
+    # register_vector() itself raises on a database where the pgvector
+    # extension was never installed (see init_db()'s own best-effort attempt
+    # to create it, and db/create_extensions.sql) -- every *other* table/
+    # column in this app must keep working either way, so this never becomes
+    # a reason a connection fails.
+    if TypeInfo.fetch(conn, "vector") is not None:
+        register_vector(conn)
+    # Leave the connection idle (TypeInfo.fetch opened a transaction).
+    conn.commit()
+
+
+def _get_pool() -> ConnectionPool:
+    """The process-wide connection pool, built on first use.
+
+    A fresh `psycopg.connect()` per operation cost a TCP connect plus SCRAM
+    password hashing (CPU on *this* side too) every time -- a gallery scroll
+    asks for dozens of thumbnails at once, which pegged uvicorn. The pool is
+    keyed on the connection parameters, which config.py reads lazily per call
+    so tests can point at another database; when they change, the old pool is
+    closed and a new one opened.
+    """
+    global _pool, _pool_key
+    key = (
+        get_database_host(),
+        get_database_port(),
+        get_database_name(),
+        get_database_user(),
+        get_database_password(),
+    )
+    pool = _pool
+    if pool is not None and _pool_key == key:
+        return pool
+    with _pool_lock:
+        if _pool is not None and _pool_key == key:
+            return _pool
+        old = _pool
+        # open=False then open(), and no wait: a database that is briefly
+        # down at startup must not fail here; getconn() reports it (after
+        # its timeout) to the request that needed it.
+        pool = ConnectionPool(
+            kwargs={
+                "host": key[0],
+                "port": key[1],
+                "dbname": key[2],
+                "user": key[3],
+                "password": key[4],
+                "row_factory": dict_row,
+            },
+            min_size=get_database_pool_min(),
+            max_size=get_database_pool_max(),
+            timeout=get_database_pool_timeout(),
+            configure=_configure_connection,
+            # A connection the server or a firewall dropped while idle is
+            # replaced instead of handed to a request.
+            check=ConnectionPool.check_connection,
+            open=False,
+        )
+        pool.open()
+        _pool, _pool_key = pool, key
+        if old is not None:
+            old.close(timeout=0)
+        return pool
+
+
+def close_pool() -> None:
+    global _pool, _pool_key
+    with _pool_lock:
+        pool, _pool, _pool_key = _pool, None, None
+    if pool is not None:
+        pool.close(timeout=0)
+
+
 @contextmanager
 def get_connection():
+    """A pooled connection for one operation, with the contract the unpooled
+    version had: callers commit explicitly, and anything left uncommitted is
+    rolled back when the block ends (never committed for them); the
+    connection then goes back to the pool clean."""
+    pool = _get_pool()
     try:
-        conn = psycopg.connect(
-            host=get_database_host(),
-            port=get_database_port(),
-            dbname=get_database_name(),
-            user=get_database_user(),
-            password=get_database_password(),
-            row_factory=dict_row,
-        )
+        conn = pool.getconn()
     except psycopg.Error:
         logger.exception(
             "Failed to connect to database at %s:%s/%s",
@@ -38,26 +122,21 @@ def get_connection():
         )
         raise
 
-    # Registers pgvector's vector type adapter (embeddings.py's Vector <->
-    # photo_embeddings.embedding) on *this* connection --
-    # get_connection() opens a fresh one per operation (no pooling), so
-    # this has to happen every time, not once at startup. Guarded on
-    # whether the `vector` type actually exists in this database: without
-    # this check, register_vector() itself raises on a database where the
-    # pgvector extension was never installed (see init_db()'s own
-    # best-effort attempt to create it, and db/create_extensions.sql) --
-    # every *other* table/column in this app must keep working either
-    # way, so this never becomes a reason get_connection() itself fails.
-    if TypeInfo.fetch(conn, "vector") is not None:
-        register_vector(conn)
-
     try:
         yield conn
     except psycopg.Error:
         logger.exception("Database error")
         raise
     finally:
-        conn.close()
+        try:
+            # No-op on an idle connection; discards an open or failed
+            # transaction. (Without it the pool logs a warning for every
+            # read, since a SELECT opens a transaction.)
+            if not conn.closed:
+                conn.rollback()
+        except psycopg.Error:
+            pass
+        pool.putconn(conn)
 
 
 def init_db() -> None:

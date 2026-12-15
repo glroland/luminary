@@ -143,6 +143,7 @@ Configuration (environment variables):
 | `LUMINARY_PHOTOS_KEEPALIVE_SECONDS` | `60` | SMB only: how often the session is checked/kept alive (`0` = off) |
 | `LUMINARY_DATABASE_HOST`   | `localhost`         | Postgres host — see "Database" below  |
 | `LUMINARY_DATABASE_PORT`   | `5432`              | Postgres port                          |
+| `LUMINARY_DATABASE_POOL_MIN` / `_POOL_MAX` / `_POOL_TIMEOUT` | `2` / `32` / `30` | Connection pool size, and seconds a request waits for a free connection. Keep `_POOL_MAX` below Postgres's `max_connections` |
 | `LUMINARY_DATABASE_NAME`   | `luminary`          | Postgres database name                |
 | `LUMINARY_DATABASE_USER`   | `luminary`          | Postgres role                          |
 | `LUMINARY_DATABASE_PASSWORD` | *(none — required)* | Postgres role's password          |

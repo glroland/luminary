@@ -27,12 +27,69 @@ map $http_x_forwarded_host $forwarded_host {
     ""      $host;
 }
 
+# 1 when a thumbnail URL has no `?v=` (its content can change under it).
+map $arg_v $thumbnail_uncacheable {
+    default 0;
+    ""      1;
+}
+
+# Thumbnails are immutable per URL (the API names the content in `?v=`), so
+# nginx keeps them and a scroll through photos it has already served never
+# reaches the API's database. Sized for a big library: ~320px JPEGs.
+proxy_cache_path /var/cache/nginx/thumbnails levels=1:2 keys_zone=thumbnails:20m
+                 max_size=2g inactive=30d use_temp_path=off;
+
 server {
     listen       8080;
     server_name  _;
 
     root   /usr/share/nginx/html;
     index  index.html;
+
+    # Only thumbnails requested with `?v=` (the content-addressed form the web
+    # app always uses) are cached; anything else goes to the API as before.
+    # A cache hit would skip the API's own auth check, so every request first
+    # asks the API whether the caller may read at all (`auth_request` -> the
+    # internal /_auth_probe, which forwards the session cookie): a 401/403
+    # from it is returned instead of the cached image.
+    location ~ ^/api/photos/[^/]+/thumbnail$ {
+        auth_request /_auth_probe;
+
+        proxy_pass ${API_PROXY_TARGET};
+        proxy_cache thumbnails;
+        # Host-independent key; the session cookie is deliberately not in it
+        # (the probe above is what gates access, and the bytes are the same
+        # for every reader).
+        proxy_cache_key "$uri$is_args$args";
+        proxy_cache_valid 200 30d;
+        # No `?v=` means a mutable URL: don't store or serve from the cache.
+        proxy_cache_bypass $thumbnail_uncacheable;
+        proxy_no_cache $thumbnail_uncacheable;
+        proxy_cache_lock on;
+        proxy_cache_use_stale error timeout updating;
+        # The API's `private` Cache-Control is for browsers; nginx must still
+        # be allowed to store the response.
+        proxy_ignore_headers Cache-Control Expires Set-Cookie;
+        proxy_hide_header Set-Cookie;
+        add_header X-Cache-Status $upstream_cache_status always;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header X-Forwarded-Prefix $app_prefix;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
+    }
+
+    location = /_auth_probe {
+        internal;
+        proxy_pass ${API_PROXY_TARGET}/api/about;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header X-Forwarded-Prefix $app_prefix;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
+    }
 
     location /api/ {
         proxy_pass ${API_PROXY_TARGET}/api/;

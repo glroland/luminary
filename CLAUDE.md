@@ -323,8 +323,16 @@ Postgres) lives in `storage.py`/`sync.py`:
   steps only when status is `connecting`/`error` — nothing in a normal open.
   `conftest.py` resets the state per test, stubs the probe and doesn't start
   the thread; `test_backend_connection.py` drives it directly.
-- `database.py` opens a fresh `psycopg` connection per operation (no
-  pooling), row factory set to `psycopg.rows.dict_row` so query results
+- `database.py` hands out a connection per operation from a process-wide
+  `psycopg_pool.ConnectionPool` (`LUMINARY_DATABASE_POOL_MIN`/`_MAX`/`_TIMEOUT`;
+  a fresh connect per request pegged uvicorn on gallery scrolls, SCRAM hashing
+  included). `get_connection()` keeps the old contract: callers commit
+  explicitly, anything uncommitted is rolled back before the connection returns
+  to the pool. Per-connection state (pgvector's adapter) is set in the pool's
+  `configure` callback; **never use session-level state** (`SET`, session
+  advisory locks, temp tables) -- it would leak to the next caller (the trips
+  lock is `pg_advisory_xact_lock` for this reason). The pool is keyed on the
+  connection parameters so tests that change them get a new one. Row factory set to `psycopg.rows.dict_row` so query results
   come back as plain dicts (matching `storage.py`/`sync.py`'s `dict(row)`
   calls, carried over from the pre-Postgres `sqlite3.Row` behavior);
   `init_db()` creates the `photos`/`faces` tables if missing. `init_db()` is
@@ -1592,6 +1600,15 @@ cached) is also per-pod, in-memory state — same caveat.
 
 ## Container builds and proxying
 
+- **Thumbnail cache** (`web/nginx.conf.template`): `/api/photos/{id}/thumbnail?v=...`
+  is cached by nginx (`proxy_cache`, 30 days, the URL is the key; no `?v=` = not
+  cached). A cache hit skips the API, so each request first runs `auth_request`
+  against `GET /api/about` (`USER` policy, no DB) -- keep that probe pointing at
+  a cheap route that refuses unauthenticated callers. `/api/remote/*` is untouched.
+  The cache directory is `/var/cache/nginx/thumbnails`; the web chart's
+  `persistence` (a PVC, on in `values-k3s.yaml`, off by default/OpenShift) mounts
+  it so the cache survives restarts, and switches the web Deployment to
+  `Recreate` (RWO volume). The `fsGroup: 101` there is for nginx-unprivileged.
 - `web/Containerfile` is a multi-stage build: Vite build stage, then an
   unprivileged nginx image serves the static bundle. `nginx.conf.template` is
   `envsubst`'d at container start using `API_PROXY_TARGET`, so the same image

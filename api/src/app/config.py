@@ -54,6 +54,24 @@ def get_database_port() -> int:
     return int(os.environ.get("LUMINARY_DATABASE_PORT", "5432"))
 
 
+def get_database_pool_min() -> int:
+    """Connections the API keeps open to Postgres (database.py's pool)."""
+    return max(0, int(os.environ.get("LUMINARY_DATABASE_POOL_MIN", "2")))
+
+
+def get_database_pool_max() -> int:
+    """Most connections the API opens at once. Request threads (up to 40 in
+    Starlette's pool) and a running job's workers share these; one that finds
+    none free waits up to the timeout, so keep this below the server's
+    max_connections."""
+    return max(1, int(os.environ.get("LUMINARY_DATABASE_POOL_MAX", "32")))
+
+
+def get_database_pool_timeout() -> float:
+    """Seconds a request waits for a free pooled connection before failing."""
+    return float(os.environ.get("LUMINARY_DATABASE_POOL_TIMEOUT", "30"))
+
+
 def get_database_name() -> str:
     return os.environ.get("LUMINARY_DATABASE_NAME", "luminary")
 
