@@ -42,7 +42,7 @@ The fake semantic search is a crude word-overlap score: these evals judge
   of each result) and its reply.
 - **Prompt lint** of the tool descriptions, and which tools no case used.
 
-Reports are saved to `results/` (git-ignored) as `.md` and `.json`; the
+Reports are saved to `target/eval-results/` (git-ignored; removed by `make clean`) as `.md` and `.json`; the
 header records the model, git sha and a hash of the tool definitions so two
 reports are comparable.
 

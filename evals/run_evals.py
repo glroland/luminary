@@ -389,7 +389,7 @@ def main() -> int:
     ap.add_argument("--cases", nargs="*", help="only cases whose id contains one of these")
     ap.add_argument("--streaming", action="store_true", help="ask the model for a streamed reply (LUMINARY_OPENAI_STREAMING)")
     ap.add_argument("--min-accuracy", type=float, help="exit 1 if accuracy (0-1) is below this")
-    ap.add_argument("--out-dir", default=str(HERE / "results"))
+    ap.add_argument("--out-dir", default=str(ROOT / "target" / "eval-results"))
     ap.add_argument("--no-save", action="store_true")
     ap.add_argument("--list", action="store_true", help="list the cases and exit")
     ap.add_argument("--selftest", action="store_true", help="check the harness against scripted mock models")
