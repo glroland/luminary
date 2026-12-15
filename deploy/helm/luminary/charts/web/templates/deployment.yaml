@@ -13,6 +13,11 @@ spec:
   # another node forever).
   strategy:
     type: Recreate
+    # Explicit null: an existing Deployment carries the API server's default
+    # rollingUpdate block, and a server-side apply that only changes `type`
+    # leaves it behind, which the API rejects ("may not be specified when
+    # strategy type is Recreate").
+    rollingUpdate: null
   {{- end }}
   selector:
     matchLabels:
