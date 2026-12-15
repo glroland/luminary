@@ -421,9 +421,12 @@ _SEMANTIC_SEARCH_TOOL = _tool(
     "the scene or activity only and leave out names of people, places and dates: search for those "
     'with their own tools and use mode "filter" for the semantic search ("Alice at a concert": '
     'search Alice, then semantic "concert" with mode "filter"). '
-    "This is the slowest and least exact search: when a tag, album, trip, individual, date or place "
-    "covers what was asked, search by that instead (list_tags shows the tags). A query that is "
-    "just a tag's name searches by the tag. "
+    "This is the slowest and least exact search, so it comes last: the user's own tags are exact. "
+    "For a subject, event or occasion (\"beach\", \"concert\", \"birthday\", \"Christmas\"), call "
+    "list_tags first and, if a tag covers it, use search_photos_by_tag instead. Likewise use the "
+    "album, trip, individual, date or place search when one covers what was asked. Use this search "
+    "only for what no tag covers, or with mode \"filter\" to narrow a tag's photos by what they show. "
+    "A query that is just a tag's name searches by the tag. "
     + _SEARCH_NOTE,
     {
         "query": {"type": "string", "description": "A description of the photos to find."},
@@ -445,8 +448,9 @@ _TEXT_SEARCH_TOOL = _tool(
     "Find photos in the user's library by plain text match (case-insensitive) across everything "
     "known about them: file name and folder path, description, location, names of people tagged in "
     "the photo, and tags. Every word given must appear somewhere. Use for specific names, places or "
-    'words, e.g. "Alice", "Boone" or "Grandfather Mountain". When the user refers to a file or '
-    'folder name (e.g. "IMG_1234" or "the vacation/2019 folder"), set path_only. ' + _SEARCH_NOTE,
+    'words, e.g. "Alice", "Boone" or "Grandfather Mountain". For a subject, event or occasion '
+    "(\"beach\", \"birthday\"), look at the tags first (list_tags, search_photos_by_tag). When the user "
+    'refers to a file or folder name (e.g. "IMG_1234" or "the vacation/2019 folder"), set path_only. ' + _SEARCH_NOTE,
     {
         "text": {"type": "string", "description": "The word(s) to look for."},
         "path_only": {
@@ -495,16 +499,20 @@ _INDIVIDUAL_SEARCH_TOOL = _tool(
 
 _LIST_TAGS_TOOL = _tool(
     "list_tags",
-    "List the tags used in the user's library, with how many photos carry each. Use to answer what "
-    "tags exist, or to find the right tag before calling search_photos_by_tag.",
+    "List the tags used in the user's library, with how many photos carry each. Call this first "
+    "when the user asks for photos of a subject, event or occasion, to see whether a tag covers it "
+    "(then search_photos_by_tag). Also use to answer what tags exist.",
     {},
     [],
 )
 
 _TAG_SEARCH_TOOL = _tool(
     "search_photos_by_tag",
-    "Find the photos carrying a tag. Use when the user asks for photos by tag, e.g. "
-    '"photos tagged favorites". ' + _SEARCH_NOTE,
+    "Find the photos carrying a tag. Prefer this to the semantic and text searches whenever a tag "
+    "could cover what the user asked for: a subject, event or occasion such as \"beach\", "
+    '"concert" or "Christmas" (a "Beach" tag for "beach photos"), not only when they say "tagged" '
+    '("photos tagged favorites"). If you don\'t know the tags, call list_tags first. To combine '
+    'it with other conditions, search the tag, then the others with mode "filter". ' + _SEARCH_NOTE,
     {"name": {"type": "string", "description": "The tag's name, or part of it."}, "mode": _MODE_PROPERTY},
     ["name"],
 )

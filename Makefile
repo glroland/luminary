@@ -171,12 +171,14 @@ LUMINARY_TEST_DATABASE_ENV = LUMINARY_DATABASE_HOST=$(LUMINARY_DATABASE_HOST) \
         db db-recreate db-drop db-update db-create \
         helm-lint helm-template \
         openapi openapi-check openapi-slideshow \
+        eval-chat eval-chat-help eval-selftest \
         clean
 
 help:
 	@echo "Available targets:"
 	@echo "  install         Install dependencies for both api and web, and download the models (install-models)"
 	@echo "  install-models  Download the ML models into target/model-cache (run-api uses them; LUMINARY_USE_MODEL_CACHE=0 to opt out)"
+	@echo "  eval-chat       Score a model's chat tool use against evals/ (BASE_URL= MODEL= required; eval-chat-help for details)"
 	@echo "  test            Run tests for both api and web"
 	@echo "  lint            Run lint checks for web"
 	@echo "  run-api         Run the API locally with uvicorn (reload)"
@@ -228,6 +230,30 @@ test-api:
 # (api/eval_search.py). Usage: make eval-search QUERIES=queries.json
 eval-search:
 	$(LUMINARY_DATABASE_ENV) $(MODEL_CACHE_ENV) PYTHONPATH=api/src $(VENV_DIR)/bin/python api/eval_search.py $(QUERIES)
+
+# Runs the chat-tool evals (evals/) against an OpenAI-compatible endpoint and
+# prints an accuracy score plus a pass/fail report. No database needed.
+# Usage: make eval-chat BASE_URL=http://host:8000/v1 MODEL=name [RUNS=3]
+eval-chat:
+	@if [ -z "$(BASE_URL)" ] || [ -z "$(MODEL)" ]; then \
+	  echo "error: BASE_URL and MODEL must both be set." >&2; \
+	  echo >&2; $(MAKE) --no-print-directory eval-chat-help >&2; exit 2; \
+	fi
+	PYTHONPATH=api/src $(VENV_DIR)/bin/python evals/run_evals.py --base-url "$(BASE_URL)" --model "$(MODEL)" --runs $(or $(RUNS),1) $(if $(API_KEY),--api-key "$(API_KEY)")
+
+eval-chat-help:
+	@echo "make eval-chat BASE_URL=<endpoint> MODEL=<name> [RUNS=n] [API_KEY=key]"
+	@echo "  Runs the chat evals (evals/) against an OpenAI-compatible model and prints"
+	@echo "  an accuracy score, a pass/fail report and the reason for each failure."
+	@echo "  BASE_URL  required  e.g. http://host:8000/v1"
+	@echo "  MODEL     required  model name the endpoint serves"
+	@echo "  RUNS      optional  runs per case (default 1; use 3+ to spot flaky cases)"
+	@echo "  API_KEY   optional  default: \$$LUMINARY_OPENAI_API_KEY, else a placeholder"
+	@echo "  More options (subsets, workers, CI threshold): evals/README.md"
+
+# Checks the eval harness itself against scripted mock models.
+eval-selftest:
+	PYTHONPATH=api/src $(VENV_DIR)/bin/python evals/run_evals.py --selftest
 
 openapi:
 	PYTHONPATH=api/src $(VENV_DIR)/bin/python api/export_openapi.py

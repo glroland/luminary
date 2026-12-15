@@ -63,6 +63,8 @@ make db          # provisions the Postgres database + role + tables (db/)
 make db-recreate # drops and recreates them
 make db-drop     # drops them
 make db-update   # applies db/update.sql's schema change in place, then clears it (no drop/rebuild)
+make eval-chat BASE_URL=... MODEL=... # evals/: scripts chat requests against a model endpoint, scores tool choice (tag-first etc.); change a chat tool description or the model -> rerun
+make eval-selftest # checks the eval harness against scripted mock models
 make openapi     # regenerates docs/openapi.json from the FastAPI app (commit it)
 make openapi-check # fails if docs/openapi.json is stale or the slideshow API changed
 make openapi-slideshow # rewrites the frozen slideshow spec -- only when explicitly asked
