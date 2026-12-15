@@ -21,7 +21,7 @@ global:
   # come from the same registry and build.
   image:
     repository: registry.home.glroland.com/luminary
-    tag: "32"
+    tag: "33"
   # Base64-encoded .dockerconfigjson for pulling the api/web images above --
   # same registry credential used by both, hence shared here rather than
   # duplicated per component. Note this value is plaintext-equivalent
@@ -109,8 +109,10 @@ web:
     pullPolicy: IfNotPresent
   replicaCount: 1
   port: 8080
-  # Public prefix fallback; the edge nginx also sends X-Forwarded-Prefix.
-  basePath: ""
+  # Public path prefix. The edge nginx sends X-Forwarded-Prefix, but k3s's
+  # Traefik does not pass it on from an untrusted proxy, so the web
+  # container never sees it; this fallback is what actually applies.
+  basePath: /luminary
   resources:
     requests:
       cpu: 50m
