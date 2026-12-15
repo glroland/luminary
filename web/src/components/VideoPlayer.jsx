@@ -24,7 +24,7 @@ export default function VideoPlayer({ photo, onReady }) {
   if (failed) {
     return (
       <div className="video-player video-player-unsupported" role="alert">
-        <img src={thumbnailUrl(photo.id)} alt={photo.filename} />
+        <img src={thumbnailUrl(photo.id, photo.rotation, photo.checksum)} alt={photo.filename} />
         <div className="video-player-unsupported-message">
           <p>This browser can&rsquo;t play this video format.</p>
           <a href={originalUrl(photo.id)} download={photo.filename.split("/").pop()}>
@@ -41,7 +41,7 @@ export default function VideoPlayer({ photo, onReady }) {
       controls
       playsInline
       preload="metadata"
-      poster={thumbnailUrl(photo.id)}
+      poster={thumbnailUrl(photo.id, photo.rotation, photo.checksum)}
       src={originalUrl(photo.id)}
       aria-label={photo.filename}
       onLoadedMetadata={() => onReady?.()}

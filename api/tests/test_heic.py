@@ -60,4 +60,8 @@ def test_thumbnail_etag_revalidation(client, tmp_path):
     etag = first.headers["etag"]
     second = client.get(url, headers={"If-None-Match": etag})
     assert second.status_code == 304
+    assert "immutable" not in first.headers["cache-control"]
+    versioned = client.get(url + "?v=abc")
+    assert "immutable" in versioned.headers["cache-control"]
+    assert "private" in versioned.headers["cache-control"]
     assert client.get(url, headers={"If-None-Match": '"other"'}).status_code == 200

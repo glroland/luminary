@@ -169,13 +169,19 @@ def _original_range_response(photo: dict, range_header: str) -> Response:
 
 @router.get("/photos/{photo_id}/thumbnail")
 def get_photo_thumbnail(photo_id: str, request: Request) -> Response:
-    # Short max-age plus an ETag: the browser reuses its copy for an hour
-    # without asking, then revalidates with If-None-Match and gets a 304
-    # (no blob read) unless a re-sync actually changed the thumbnail.
+    # An ETag always, so a revalidation with If-None-Match gets a 304 (no blob
+    # read). Without `?v=` the browser reuses its copy for an hour. A client
+    # that passes `?v=` (the photo's checksum, plus `r` for rotation) is
+    # naming the exact content, so a change means a new URL and the copy can
+    # be kept for a year without asking. `private`: these are behind auth.
     etag = storage.get_thumbnail_etag(photo_id)
     if not etag:
         raise HTTPException(status_code=404, detail="Thumbnail not found")
-    headers = {"ETag": f'"{etag}"', "Cache-Control": "public, max-age=3600"}
+    if request.query_params.get("v"):
+        cache_control = "private, max-age=31536000, immutable"
+    else:
+        cache_control = "private, max-age=3600"
+    headers = {"ETag": f'"{etag}"', "Cache-Control": cache_control}
     candidates = {t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")}
     if f'"{etag}"' in candidates or "*" in candidates:
         return Response(status_code=304, headers=headers)

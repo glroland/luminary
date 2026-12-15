@@ -161,7 +161,7 @@ export default function FacesPage({ individuals, photos, onBack, onOpenPhoto, re
                               onClick={() => onOpenPhoto(photo)}
                               title={photo.filename}
                             >
-                              <img src={thumbnailUrl(photo.id, photo.rotation)} alt={photo.filename} loading="lazy" />
+                              <img src={thumbnailUrl(photo.id, photo.rotation, photo.checksum)} alt={photo.filename} loading="lazy" />
                             </button>
                           ))}
                         </div>

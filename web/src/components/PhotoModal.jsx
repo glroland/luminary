@@ -814,7 +814,7 @@ export default function PhotoModal({
                   aria-label={`View ${candidate.filename}`}
                   aria-current={candidate.id === photo.id ? "true" : undefined}
                 >
-                  <img src={thumbnailUrl(candidate.id, candidate.rotation)} alt="" loading="lazy" />
+                  <img src={thumbnailUrl(candidate.id, candidate.rotation, candidate.checksum)} alt="" loading="lazy" />
                 </button>
               ))}
             </div>

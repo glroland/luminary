@@ -242,7 +242,7 @@ export default function AlbumsPage({
                                     onClick={() => photo && onOpenPhoto(photo)}
                                     title={photo?.filename ?? photoId}
                                   >
-                                    <img src={thumbnailUrl(photoId, photo?.rotation)} alt={photo?.filename ?? ""} />
+                                    <img src={thumbnailUrl(photoId, photo?.rotation, photo?.checksum)} alt={photo?.filename ?? ""} />
                                   </button>
                                   <button
                                     type="button"

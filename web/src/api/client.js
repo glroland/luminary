@@ -523,11 +523,15 @@ export async function downloadTagCsv(tag) {
   await downloadCsv(`/tags/${tag.id}/photos/csv`, `${slug}.csv`);
 }
 
-// `rotation` (photos.rotation) is only a cache key: the thumbnail is served
-// with a one-hour max-age, so without it a freshly turned photo would keep
-// showing the old angle until that expired. The API ignores it.
-export function thumbnailUrl(photoId, rotation = 0) {
-  return `${API_BASE}/photos/${photoId}/thumbnail${rotation ? `?r=${rotation}` : ""}`;
+// `rotation` (photos.rotation) and `version` (photos.checksum) are only cache
+// keys; the API ignores them. A URL with a `version` is served as immutable
+// for a year, so anything that changes the thumbnail (a turn, a re-sync that
+// changed the file) must change the URL. Without one it's cached for an hour.
+export function thumbnailUrl(photoId, rotation = 0, version = null) {
+  const params = [];
+  if (rotation) params.push(`r=${rotation}`);
+  if (version) params.push(`v=${encodeURIComponent(String(version).slice(0, 16))}`);
+  return `${API_BASE}/photos/${photoId}/thumbnail${params.length ? `?${params.join("&")}` : ""}`;
 }
 
 // Turn a still photo to `rotation` degrees clockwise (a multiple of 45, any
