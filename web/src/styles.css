@@ -291,6 +291,13 @@ textarea {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
   gap: 5px;
+  /* Every tile carries a (hidden) tooltip positioned 10px beyond its right
+     edge until the first hover flips it. visibility: hidden still counts
+     toward scrollable overflow, so the rightmost column's tooltips made the
+     page scroll sideways into empty space. clip (not hidden) keeps the
+     section headers' position: sticky working. */
+  overflow-x: clip;
+  overflow-clip-margin: 6px; /* room for the hover frame (3px outline + 1px offset) */
 }
 
 /* The infinite-scroll trigger (PhotoGrid.jsx's IntersectionObserver
