@@ -60,6 +60,11 @@ def _plan(prompt: str, policy: str) -> list[tuple[str, dict]]:
     for needle, tool in (("what tags", "list_tags"), ("who is in", "list_individuals"), ("what albums", "list_albums"), ("travelled", "list_trips")):
         if needle in lowered:
             return [(tool, {})]
+    if policy == "good" and "bobby" in lowered:
+        steps = [("list_individuals", {}), ("search_photos_by_individual", {"name": "Bob"})]
+        if "alice" in lowered:
+            steps.append(("search_photos_by_individual", {"name": "Alice", "mode": "filter"}))
+        return steps
     for person in fixtures.PEOPLE:
         if person.casefold() in lowered:
             return [("search_photos_by_individual", {"name": person})]

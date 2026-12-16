@@ -235,14 +235,18 @@ def list_trip_names():
 
 
 def search_photos_by_individual(name, limit=500, photo_ids=None):
+    """`name` may be a list of alternative names: each resolved on its own, unioned."""
     groups = {g for _, g in PEOPLE.values() if g}
-    people = _match(list(PEOPLE), name)
-    if not people:
-        group = _match(sorted(groups), name)
-        people = [n for n, (_, g) in PEOPLE.items() if g in group]
-        matched = group
-    else:
-        matched = people
+    people, matched = [], []
+    for candidate in [name] if isinstance(name, str) else name:
+        found = _match(list(PEOPLE), candidate)
+        if found:
+            hits, label = found, found
+        else:
+            label = _match(sorted(groups), candidate)
+            hits = [n for n, (_, g) in PEOPLE.items() if g in label]
+        people += [n for n in hits if n not in people]
+        matched += [n for n in label if n not in matched]
     if not matched:
         return [], []
     photos = [p for p in _restrict(PHOTOS, photo_ids) if set(p["people"]) & set(people)]

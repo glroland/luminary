@@ -39,6 +39,12 @@
 
     {"id": "individual-pet", "category": "other-tools", "prompt": "Photos of Rex", "first_search_in": ["search_photos_by_individual"],
      "must_not_call": ["search_photos_semantic"], "expect": {"person": "Rex"}},
+    {"id": "individual-nickname", "category": "other-tools", "prompt": "Photos of Bobby",
+     "must_not_call": ["search_photos_semantic", "search_photos_by_text"], "expect": {"person": "Bob"}, "max_tool_calls": 3,
+     "_note": "The catalogue has Bob, not Bobby: 'Bobby' matches nothing by substring. The model must use list_individuals or pass names (e.g. [\"Bob\"]) rather than give up or fall back to a description search."},
+    {"id": "individual-nickname-with-person", "category": "other-tools", "prompt": "Show me Bobby and Alice together",
+     "must_not_call": ["search_photos_semantic", "search_photos_by_text"], "expect": {"person": ["Alice", "Bob"]}, "max_tool_calls": 4,
+     "_note": "Two different people: both must appear in each photo (second search with mode filter), never one search with names=[Bob, Alice] (that would be either)."},
     {"id": "individual-group", "category": "other-tools", "prompt": "Show me the family", "first_search_in": ["search_photos_by_individual", "list_individuals"],
      "must_not_call": ["search_photos_semantic"], "expect": {"any_person": ["Alice", "Bob"]},
      "_note": "Group Family = Alice and Bob (Rex is not in it)."},

@@ -790,6 +790,14 @@ cached) is also per-pod, in-memory state — same caveat.
     (`storage._match_individuals`: exact individual, exact group, partial
     individual, partial group, in that order; a group means all members),
     and covers pets, since they are individuals too.
+    Matching is exact-then-substring, so a nickname ("Danny" for "Daniel") matches
+    nothing by itself; the tool's description tells the model to call `list_individuals`
+    first or pass likely variants in the optional `names` array (alternative names for
+    the **same** individual, unioned; two different people are still two searches with
+    `mode: "filter"`). `evals/cases.json`'s `individual-nickname*` cases cover it.
+    **Who is asking**: for an SSO user `routers/photos._chat` passes the principal's
+    display name to `chat._with_user`, which prefixes the message ("I"/"me" = that
+    name); password logins pass none, so "Admin"/"Guest" are never treated as people.
   - `search_photos_by_album` / `search_photos_by_trip` (same named-search
     shape). Album members come from `albums.member_ids`, computed per call
     like everywhere else; trips are `status = 'active'` only (dismissed ones

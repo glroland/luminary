@@ -272,7 +272,7 @@ def purge_database() -> None:
 def chat_about_library(body: ChatRequest, request: Request):
     """Chat with no photo open: the model has its photo-search tools, but
     no image to look at."""
-    return _chat(None, None, body, "the library", auth.current_principal(request).role)
+    return _chat(None, None, body, "the library", auth.current_principal(request))
 
 
 @router.post("/photos/{photo_id}/chat")
@@ -296,7 +296,7 @@ def chat_about_photo(photo_id: str, body: ChatRequest, request: Request):
     if original_bytes is None:
         raise HTTPException(status_code=404, detail="Photo not found")
 
-    return _chat(original_bytes, photo["content_type"], body, f"photo {photo_id}", auth.current_principal(request).role)
+    return _chat(original_bytes, photo["content_type"], body, f"photo {photo_id}", auth.current_principal(request))
 
 
 # How long the chat stream may go quiet before a blank line is sent. A slow
@@ -329,10 +329,14 @@ def _with_keepalive(events):
         executor.shutdown(wait=False)
 
 
-def _chat(photo_bytes, content_type, body: ChatRequest, subject: str, role: str):
+def _chat(photo_bytes, content_type, body: ChatRequest, subject: str, principal: auth.Principal):
     """Shared by both chat routes. `photo_bytes`/`content_type` are None
     when no photo is open; `subject` only labels log lines. `role` is the
-    caller's, from their session -- it decides which chat tools run."""
+    caller's, from their session -- it decides which chat tools run. Their
+    name is passed along only for an SSO user (the shared passwords' "Admin"/
+    "Guest" aren't people), so "me" in a request can be resolved."""
+    role = principal.role
+    user_name = principal.display_name if principal.provider == "oidc" else None
     history = [turn.model_dump() for turn in body.history]
     # The search list as the web UI last received it -- the server keeps no
     # conversation state, so this is how a follow-up message can narrow or
@@ -350,7 +354,7 @@ def _chat(photo_bytes, content_type, body: ChatRequest, subject: str, role: str)
     # subclass the openai SDK raises when parsing a non-conforming response
     # from a self-hosted server -- a backend failure, not a bad request.
     try:
-        events = iter(chat.ask_events(photo_bytes, content_type, body.message, history, search_list, role=role, timezone=body.timezone))
+        events = iter(chat.ask_events(photo_bytes, content_type, body.message, history, search_list, role=role, timezone=body.timezone, user_name=user_name))
         first = next(events, None)
     except chat.ChatNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc))

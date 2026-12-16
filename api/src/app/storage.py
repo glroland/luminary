@@ -686,15 +686,24 @@ def _match_individuals(conn, name: str) -> tuple[list[str], list[str]]:
 
 
 def search_photos_by_individual(
-    name: str, limit: int = SEARCH_RESULTS_LIMIT, photo_ids: Optional[list[str]] = None
+    name: "str | list[str]", limit: int = SEARCH_RESULTS_LIMIT, photo_ids: Optional[list[str]] = None
 ) -> tuple[list[str], list[dict]]:
     """Photos with a face tagged (manually or automatically) to the
     individual(s) `name` refers to -- a person, a pet, or a whole
-    individual group (see _match_individuals). Returns (what was matched,
-    the photos, newest first); both empty when nothing matches. Backs
-    chat.py's search_photos_by_individual tool."""
+    individual group (see _match_individuals). `name` may be a list of
+    alternative names for the same individual ("Danny", "Daniel"): each is
+    resolved on its own and the individuals are unioned, so a nickname that
+    matches nothing doesn't matter as long as another spelling does.
+    Returns (what was matched, the photos, newest first); both empty when
+    nothing matches. Backs chat.py's search_photos_by_individual tool."""
+    names = [name] if isinstance(name, str) else list(name)
     with get_connection() as conn:
-        matched, individual_ids = _match_individuals(conn, name)
+        matched: list[str] = []
+        individual_ids: list[str] = []
+        for candidate in names:
+            found, ids = _match_individuals(conn, candidate)
+            matched += [m for m in found if m not in matched]
+            individual_ids += [i for i in ids if i not in individual_ids]
         if not matched:
             return [], []
         rows = conn.execute(

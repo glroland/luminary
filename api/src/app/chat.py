@@ -149,6 +149,7 @@ def ask(
     search_list: Optional[list[dict]] = None,
     role: Optional[str] = None,
     timezone: Optional[str] = None,
+    user_name: Optional[str] = None,
 ) -> ChatReply:
     """Send one chat message, returning the full reply at once.
     `photo_bytes`/`content_type` are the open photo, or None when none is.
@@ -157,7 +158,7 @@ def ask(
     turn left it ({"id", "filename", "score"} entries; see _Turn), which
     this turn's tools can filter, add to or truncate."""
     reply = ChatReply(text="")
-    for event in _ask_openai_events(photo_bytes, content_type, message, history, search_list, stream=False, role=role, timezone=timezone):
+    for event in _ask_openai_events(photo_bytes, content_type, message, history, search_list, stream=False, role=role, timezone=timezone, user_name=user_name):
         if "text" in event:
             reply.text += event["text"]
         elif "boxes" in event:
@@ -183,6 +184,7 @@ def ask_events(
     search_list: Optional[list[dict]] = None,
     role: Optional[str] = None,
     timezone: Optional[str] = None,
+    user_name: Optional[str] = None,
 ):
     """What the chat routes call: one chat message as an iterator of
     events, each a dict with exactly one key --
@@ -202,7 +204,7 @@ def ask_events(
     first read -- see _ask_openai_events."""
     return _ask_openai_events(
         photo_bytes, content_type, message, history, search_list, stream=should_stream(), role=role,
-        timezone=timezone,
+        timezone=timezone, user_name=user_name,
     )
 
 
@@ -214,10 +216,11 @@ def ask_stream(
     search_list: Optional[list[dict]] = None,
     role: Optional[str] = None,
     timezone: Optional[str] = None,
+    user_name: Optional[str] = None,
 ):
     """ask_events() with the reply always streamed token by token,
     whatever LUMINARY_OPENAI_STREAMING says."""
-    return _ask_openai_events(photo_bytes, content_type, message, history, search_list, stream=True, role=role, timezone=timezone)
+    return _ask_openai_events(photo_bytes, content_type, message, history, search_list, stream=True, role=role, timezone=timezone, user_name=user_name)
 
 
 # --- The chat model: an OpenAI-compatible multimodal endpoint ---------------
@@ -298,12 +301,29 @@ def _with_current_time(message: str, timezone: Optional[str] = None) -> str:
     return f"[Current date and time: {now.strftime('%A, %Y-%m-%d %H:%M %Z').strip()}]\n{message}"
 
 
+def _with_user(message: str, user_name: Optional[str] = None) -> str:
+    """Prefix the message with who is asking, so "me", "I" and "my" in a
+    request ("photos of Danny and me") can be resolved -- typically to the
+    individual of the same name (list_individuals / search_photos_by_individual).
+    Only a real person's name from SSO is passed in (see routers/photos.py);
+    it is flattened to one short line, since it comes from an identity
+    provider's claim and must not be able to add instructions."""
+    name = " ".join((user_name or "").split())[:80]
+    if not name:
+        return message
+    return (
+        f"[The person asking is {name}. \"I\", \"me\" and \"my\" in their message mean "
+        f"{name}; look for an individual with that name.]\n{message}"
+    )
+
+
 def _prepare_openai_call(
     photo_bytes: Optional[bytes],
     content_type: Optional[str],
     message: str,
     history: list[dict],
     timezone: Optional[str] = None,
+    user_name: Optional[str] = None,
 ):
     """Shared setup for both the blocking and streaming openai calls: validate
     config, build the client and the messages payload. Raises
@@ -324,7 +344,7 @@ def _prepare_openai_call(
     client = build_openai_client(OpenAI, api_key)
 
     messages = [{"role": turn["role"], "content": turn["text"]} for turn in history]
-    message = _with_current_time(message, timezone)
+    message = _with_user(_with_current_time(message, timezone), user_name)
     if photo_bytes is None:
         messages.append({"role": "user", "content": message})
         return client, model, messages
@@ -490,11 +510,23 @@ _INDIVIDUAL_SEARCH_TOOL = _tool(
     "search_photos_by_individual",
     "Find the photos an individual (a person or a pet) is tagged in, or any member of an "
     "individual group. Use when the user asks for photos of someone by name, e.g. \"photos of "
-    "Alice\", \"photos of Rex\" or \"photos of the kids\" when there is a group by that name. For "
-    "photos with two individuals together, search one, then the other with mode \"filter\". "
+    "Alice\", \"photos of Rex\" or \"photos of the kids\" when there is a group by that name. "
+    "Names are matched against what is catalogued, so a nickname or short form (Danny for "
+    "Daniel, Bob for Robert) finds nothing unless the catalogue uses it: when the name isn't "
+    "obviously a full or partial name, call list_individuals first and use the catalogued name, "
+    "or pass the likely variants in \"names\". If it finds no one, call list_individuals and "
+    "retry with the closest name rather than giving up. For photos with two different "
+    "individuals together, search one, then the other with mode \"filter\" (never put two "
+    "people in \"names\"). "
     + _SEARCH_NOTE,
     {
         "name": {"type": "string", "description": "The individual's or group's name, or part of it."},
+        "names": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Optional: other names or spellings of the SAME individual (e.g. \"Daniel\", "
+            "\"Dan\" when asked for \"Danny\"). Photos of any of them are found. Never different people.",
+        },
         "mode": _MODE_PROPERTY,
     },
     ["name"],
@@ -1060,7 +1092,16 @@ def _tool_hint(turn: _Turn, tool: str, text: str) -> str:
     return text if _tool_permitted(tool, turn) else ""
 
 
-def _named_search(arguments: dict, turn: _Turn, search, kind: str, list_tool: str) -> str:
+def _alternative_names(arguments: dict) -> list[str]:
+    """The optional `names` argument: non-empty strings only, capped so a
+    model can't turn it into a scan of the catalogue."""
+    value = arguments.get("names")
+    if not isinstance(value, list):
+        return []
+    return [v.strip() for v in value if isinstance(v, str) and v.strip()][:8]
+
+
+def _named_search(arguments: dict, turn: _Turn, search, kind: str, list_tool: str, alternatives: bool = False) -> str:
     """Shared by search_photos_by_individual/_by_tag: `search` is the
     storage function, returning (names matched, photos)."""
     name = _text_argument(arguments, "name")
@@ -1072,16 +1113,20 @@ def _named_search(arguments: dict, turn: _Turn, search, kind: str, list_tool: st
     problem = _mode_problem(turn, mode)
     if problem:
         return problem
-    matched, photos = search(name, **_restriction(turn, mode))
+    names = [name]
+    if alternatives:
+        names += [n for n in _alternative_names(arguments) if n.casefold() != name.casefold()]
+    matched, photos = search(names if len(names) > 1 else name, **_restriction(turn, mode))
     if not matched:
         # Not recorded as a search: nothing was looked for, so the search
         # list (and the user's gallery) is left alone.
-        return f'There is no {kind} matching "{name}".' + _tool_hint(turn, list_tool, f" Call {list_tool} to see the ones that exist.")
+        quoted = " or ".join(f'"{n}"' for n in names)
+        return f"There is no {kind} matching {quoted}." + _tool_hint(turn, list_tool, f" Call {list_tool} to see the ones that exist.")
     return _apply_search(turn, mode, photos, f"the {kind} {', '.join(matched)}")
 
 
 def _tool_search_by_individual(arguments: dict, turn: _Turn) -> str:
-    return _named_search(arguments, turn, storage.search_photos_by_individual, "individual", "list_individuals")
+    return _named_search(arguments, turn, storage.search_photos_by_individual, "individual", "list_individuals", alternatives=True)
 
 
 def _tool_search_by_tag(arguments: dict, turn: _Turn) -> str:
@@ -1289,6 +1334,7 @@ def _ask_openai_events(
     stream: bool,
     role: Optional[str] = None,
     timezone: Optional[str] = None,
+    user_name: Optional[str] = None,
 ):
     """The chat loop behind ask(), ask_events() and ask_stream(): returns
     an iterator of ask_events()'s events. `stream` is whether the model's
@@ -1299,7 +1345,7 @@ def _ask_openai_events(
     # first iterated (which, for an HTTP caller, would be after the
     # streaming response has already started and the status code can no
     # longer be changed).
-    client, model, messages = _prepare_openai_call(photo_bytes, content_type, message, history, timezone)
+    client, model, messages = _prepare_openai_call(photo_bytes, content_type, message, history, timezone, user_name)
 
     def generate():
         # One trace per turn: this span, a child per model round and a
