@@ -31,7 +31,7 @@ describe("PhotoChat", () => {
       expect(screen.getByText("It's a red square.")).toBeInTheDocument();
     });
 
-    expect(chatMock).toHaveBeenCalledWith("1", "Where was this taken?", [], expect.any(Function), null, expect.any(Function));
+    expect(chatMock).toHaveBeenCalledWith("1", "Where was this taken?", [], expect.any(Function), null, expect.any(Function), expect.any(Function));
   });
 
   it("has no backend checkbox -- the model decides when to search for an object", () => {
@@ -64,6 +64,7 @@ describe("PhotoChat", () => {
       ],
       expect.any(Function),
       null,
+      expect.any(Function),
       expect.any(Function),
     );
   });
@@ -231,7 +232,7 @@ describe("PhotoChat", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => expect(screen.getByText("Found 3.")).toBeInTheDocument());
-    expect(chatMock).toHaveBeenCalledWith(null, "find beach photos", [], expect.any(Function), previous, expect.any(Function));
+    expect(chatMock).toHaveBeenCalledWith(null, "find beach photos", [], expect.any(Function), previous, expect.any(Function), expect.any(Function));
     expect(onSearchResults).toHaveBeenCalledWith(found);
   });
 
@@ -287,5 +288,27 @@ describe("PhotoChat", () => {
     expect(describeToolCall({ name: "search_photos_by_album", arguments: { name: "Summer" } })).toBe(
       "Searching the album “Summer”",
     );
+  });
+
+  it("hands each search-list change up as it arrives; only the first replaces the view", async () => {
+    const first = [{ id: "a", filename: "a.jpg", score: 0.9 }, { id: "b", filename: "b.jpg", score: 0.6 }];
+    const narrowed = [first[0]];
+    vi.spyOn(client, "chatAboutPhoto").mockImplementation(async (...args) => {
+      const onSearch = args[6];
+      onSearch(first);
+      onSearch(narrowed);
+      return { reply: "Done.", boxes: [], searchResults: narrowed };
+    });
+    const onSearchResults = vi.fn();
+
+    render(<PhotoChat photoId={null} onSearchResults={onSearchResults} />);
+    fireEvent.change(screen.getByLabelText(/chat message/i), { target: { value: "beach, then dogs" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => expect(screen.getByText("Done.")).toBeInTheDocument());
+    expect(onSearchResults.mock.calls).toEqual([
+      [first, { update: false }],
+      [narrowed, { update: true }],
+    ]);
   });
 });

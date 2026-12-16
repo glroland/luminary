@@ -166,6 +166,15 @@ export default function PhotoChat({ photoId, searchList = null, onBoxesChange, o
       });
     }
 
+    // The list is applied as each event arrives, so the gallery narrows while
+    // the model is still working. The first event of a turn switches the
+    // gallery to the results; later ones update it in place.
+    let appliedLive = false;
+    function handleLiveSearch(entries) {
+      onSearchResults?.(entries, { update: appliedLive });
+      appliedLive = true;
+    }
+
     try {
       const { reply, boxes, searchResults } = await chatAboutPhoto(
         photoId,
@@ -174,6 +183,7 @@ export default function PhotoChat({ photoId, searchList = null, onBoxesChange, o
         handleChunk,
         searchList,
         handleTool,
+        handleLiveSearch,
       );
       if (!receivedChunk) {
         // A reply that came whole (a plain JSON response): no chunks
@@ -181,7 +191,8 @@ export default function PhotoChat({ photoId, searchList = null, onBoxesChange, o
         setMessages((current) => [...current, { role: "assistant", text: reply }]);
       }
       onBoxesChange?.(boxes);
-      if (searchResults) onSearchResults?.(searchResults);
+      // A whole (non-streamed) reply never fired the live callback.
+      if (searchResults && !appliedLive) onSearchResults?.(searchResults);
     } catch (err) {
       setError(err.message);
     } finally {

@@ -244,6 +244,9 @@ export default function App() {
   // sidebar's "Search Results" row can bring it back after browsing away.
   const [searchResults, setSearchResults] = useState(null);
   const [lastSearchResults, setLastSearchResults] = useState(null);
+  const searchSeqRef = useRef(0);
+  const searchResultsShownRef = useRef(false);
+  searchResultsShownRef.current = searchResults !== null;
   // Bumped by resetGrid() whenever the filter/sort/search changes, and
   // used as PhotoGrid's `key` -- remounting it is what sends its
   // infinite-scroll window (see PhotoGrid.jsx) back to the first batch.
@@ -655,7 +658,9 @@ export default function App() {
   // If any id is missing the loaded list is stale (photos re-indexed with new
   // ids, a sync from another tab, ...): reload it once and look again, rather
   // than silently showing fewer photos than the chat just announced.
-  async function handleSearchResults(entries) {
+  async function handleSearchResults(entries, { update = false } = {}) {
+    // Replies can overlap a slow photo-list reload; only the newest applies.
+    const seq = ++searchSeqRef.current;
     let loaded = photos;
     if (entries.some((entry) => !loaded.some((photo) => photo.id === entry.id))) {
       try {
@@ -674,8 +679,14 @@ export default function App() {
         `Search returned ${entries.length} photos but only ${results.length} are in the photo list`,
       );
     }
+    if (seq !== searchSeqRef.current) return;
     setLastSearchResults(results);
-    showSearchResults(results);
+    // A later event of the same turn (the model narrowed or extended the
+    // list): swap the list in place, keeping scroll position, the open
+    // photo and the grid's window. Only if the results are still showing --
+    // someone who clicked away mid-turn isn't pulled back.
+    if (!update) showSearchResults(results);
+    else if (searchResultsShownRef.current) setSearchResults(results);
   }
 
   // The same list in the shape the chat API takes it back in: sent with

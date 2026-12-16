@@ -120,7 +120,7 @@ function browserTimezone() {
   }
 }
 
-export async function chatAboutPhoto(photoId, message, history, onChunk, searchList = null, onTool = null) {
+export async function chatAboutPhoto(photoId, message, history, onChunk, searchList = null, onTool = null, onSearchResults = null) {
   let response;
   try {
     response = await fetch(`${API_BASE}${photoId ? `/photos/${photoId}/chat` : "/chat"}`, {
@@ -164,7 +164,12 @@ export async function chatAboutPhoto(photoId, message, history, onChunk, searchL
     // ("running") and again when that call finishes ("done").
     if (event.tool) onTool?.(event.tool);
     if (Array.isArray(event.boxes)) boxes = event.boxes;
-    if (Array.isArray(event.search_results)) searchResults = event.search_results;
+    if (Array.isArray(event.search_results)) {
+      searchResults = event.search_results;
+      // Sent after every tool round that changed the list, so a caller can
+      // show the narrowing as it happens rather than only the final list.
+      onSearchResults?.(searchResults);
+    }
   }
 
   for (;;) {
