@@ -606,7 +606,7 @@ def search_photos_by_text(
 
 
 def list_individual_names() -> list[dict]:
-    """Every catalogued individual as {"name", "kind", "group",
+    """Every catalogued individual as {"id", "name", "kind", "group",
     "photo_count"} -- `kind` is "person" or "pet", `group` the name of its
     individual group or None, and the count is photos with at least one
     face tagged to them, manually or automatically -- by name. Backs
@@ -614,7 +614,7 @@ def list_individual_names() -> list[dict]:
     with get_connection() as conn:
         rows = conn.execute(
             """
-            SELECT i.name, i.kind, g.name AS "group", COUNT(DISTINCT f.photo_id) AS photo_count
+            SELECT i.id, i.name, i.kind, g.name AS "group", COUNT(DISTINCT f.photo_id) AS photo_count
             FROM individuals i
             LEFT JOIN individual_groups g ON g.id = i.group_id
             LEFT JOIN faces f ON f.person_id = i.id
@@ -626,12 +626,12 @@ def list_individual_names() -> list[dict]:
 
 
 def list_tag_names() -> list[dict]:
-    """Every tag as {"name", "photo_count"}, by name. Backs chat.py's
+    """Every tag as {"id", "name", "photo_count"}, by name. Backs chat.py's
     list_tags tool."""
     with get_connection() as conn:
         rows = conn.execute(
             """
-            SELECT t.name, COUNT(pt.photo_id) AS photo_count
+            SELECT t.id, t.name, COUNT(pt.photo_id) AS photo_count
             FROM tags t
             LEFT JOIN photo_tags pt ON pt.tag_id = t.id
             GROUP BY t.id, t.name
@@ -773,10 +773,13 @@ def _photos_by_ids(conn, ids: list[str], limit: int, photo_ids: Optional[list[st
 
 
 def list_album_names() -> list[dict]:
-    """Every album as {"name", "photo_count"}, by name -- the count computed
+    """Every album as {"id", "name", "photo_count"}, by name -- the count computed
     now, like the album's members (see albums.member_ids). Backs chat.py's
     list_albums tool."""
-    return [{"name": album["name"], "photo_count": album["photo_count"]} for album in albums.list_albums()]
+    return [
+        {"id": album["id"], "name": album["name"], "photo_count": album["photo_count"]}
+        for album in albums.list_albums()
+    ]
 
 
 def search_photos_by_album(
@@ -805,13 +808,13 @@ _ACTIVE_TRIP = "status = 'active'"
 
 
 def list_trip_names() -> list[dict]:
-    """Every active trip as {"name", "kind", "start", "end", "photo_count"}
+    """Every active trip as {"id", "name", "kind", "start", "end", "photo_count"}
     (`kind` "trip" or "outing"; start/end are dates, YYYY-MM-DD, or None),
     oldest first. Backs chat.py's list_trips tool."""
     with get_connection() as conn:
         rows = conn.execute(
             f"""
-            SELECT t.name, t.kind, left(t.start_at, 10) AS start, left(t.end_at, 10) AS "end",
+            SELECT t.id, t.name, t.kind, left(t.start_at, 10) AS start, left(t.end_at, 10) AS "end",
                    COUNT(tp.photo_id) AS photo_count
             FROM trips t LEFT JOIN trip_photos tp ON tp.trip_id = t.id
             WHERE t.{_ACTIVE_TRIP}

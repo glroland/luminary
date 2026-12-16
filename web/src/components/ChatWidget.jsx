@@ -19,7 +19,7 @@ import PhotoChat from "./PhotoChat.jsx";
 //
 // PhotoChat stays mounted while the popup is closed (the popup is only
 // hidden), so closing and reopening it doesn't lose the conversation.
-export default function ChatWidget({ photo, searchList, onBoxesChange, onSearchResults }) {
+export default function ChatWidget({ photo, searchList, onBoxesChange, onSearchResults, onNavigate }) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -39,7 +39,7 @@ export default function ChatWidget({ photo, searchList, onBoxesChange, onSearchR
         <PhotoChat
           photoId={photo?.id ?? null}
           searchList={searchList}
-          onBoxesChange={onBoxesChange} onSearchResults={onSearchResults}
+          onBoxesChange={onBoxesChange} onSearchResults={onSearchResults} onNavigate={onNavigate}
         />
       </section>
 

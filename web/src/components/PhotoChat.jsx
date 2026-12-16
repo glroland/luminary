@@ -88,7 +88,7 @@ function toHistory(messages) {
   return history;
 }
 
-export default function PhotoChat({ photoId, searchList = null, onBoxesChange, onSearchResults }) {
+export default function PhotoChat({ photoId, searchList = null, onBoxesChange, onSearchResults, onNavigate }) {
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState("");
   const [isSending, setIsSending] = useState(false);
@@ -232,7 +232,7 @@ export default function PhotoChat({ photoId, searchList = null, onBoxesChange, o
               </div>
             ) : (
               <div key={index} className={`photo-chat-message photo-chat-message-${message.role}`}>
-                {message.role === "assistant" ? <ChatMarkdown text={message.text} /> : message.text}
+                {message.role === "assistant" ? <ChatMarkdown text={message.text} onNavigate={onNavigate} /> : message.text}
               </div>
             ),
           )

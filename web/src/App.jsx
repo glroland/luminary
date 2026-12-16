@@ -630,6 +630,24 @@ export default function App() {
     handleSelectPhoto(photo);
   }
 
+  // A link in a chat reply: show everything in that trip/tag/individual/
+  // album, exactly as picking it in the sidebar does (every other filter
+  // cleared, any open photo closed).
+  function handleChatNavigate(kind, id) {
+    setSelectedDirectory(null);
+    setSelectedDate(null);
+    setSelectedLocation(null);
+    setSelectedType(null);
+    setSearchResults(null);
+    setSelectedPhoto(null);
+    setSelectedIndividual(kind === "individual" ? id : null);
+    setSelectedTag(kind === "tag" ? id : null);
+    setSelectedAlbum(kind === "album" ? id : null);
+    setSelectedTrip(kind === "trip" ? id : null);
+    setView("gallery");
+    resetGrid();
+  }
+
   // Shows `results` as the gallery's "Search Results": every other filter
   // is cleared (same "selecting one filter clears the others" rule the
   // sidebar sections follow) and any open photo is closed, since the
@@ -1240,6 +1258,7 @@ export default function App() {
         searchList={chatSearchList}
         onBoxesChange={setChatBoxes}
         onSearchResults={handleSearchResults}
+        onNavigate={handleChatNavigate}
       />
     </div>
   );

@@ -1608,6 +1608,16 @@ textarea {
   border-radius: 4px;
 }
 
+.photo-chat-message-assistant .chat-link {
+  font: inherit;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
 .photo-chat-form {
   display: flex;
   gap: 0.5rem;

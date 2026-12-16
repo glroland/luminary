@@ -1120,7 +1120,7 @@ def test_individual_listing_and_search(client, tmp_path):
     _tag_face("f3", ids["two.jpg"], alice["id"])
     _tag_face("f4", ids["three.jpg"], alice_jones["id"])
 
-    assert storage.list_individual_names() == [
+    assert _without_ids(storage.list_individual_names()) == [
         {"name": "Alice", "kind": "person", "group": None, "photo_count": 2},
         {"name": "Alice Jones", "kind": "person", "group": None, "photo_count": 1},
         {"name": "Bob", "kind": "person", "group": None, "photo_count": 0},
@@ -1165,7 +1165,7 @@ def test_tag_listing_and_search(client, tmp_path):
     tags.tag_photo(ids["two.jpg"], favorites["id"])
     tags.tag_photo(ids["three.jpg"], trips["id"])
 
-    assert storage.list_tag_names() == [
+    assert _without_ids(storage.list_tag_names()) == [
         {"name": "Favorites", "photo_count": 2},
         {"name": "Road trips", "photo_count": 1},
         {"name": "unused", "photo_count": 0},
@@ -1633,6 +1633,19 @@ def test_openai_verify_ssl_flag(monkeypatch, raw, expected):
     assert ("http_client" in captured) is (not expected)
 
 
+def _without_ids(entries):
+    assert all(entry["id"] for entry in entries)
+    return [{key: value for key, value in entry.items() if key != "id"} for entry in entries]
+
+
+def test_list_tools_link_each_name_to_its_id(monkeypatch):
+    monkeypatch.setattr(storage, "list_trip_names", lambda: [
+        {"id": "t1", "name": "Bermuda (2023)", "kind": "trip", "start": "2023-06-01", "end": "2023-06-02", "photo_count": 2}
+    ])
+    _, calls = _ask_with_tool_calls(monkeypatch, _FakeToolCall("c1", "list_trips", "{}"))
+    assert "- [Bermuda (2023)](luminary:trip/t1) (trip," in calls[1]["messages"][-1]["content"]
+
+
 def test_list_individuals_tells_the_model_kind_and_group(monkeypatch):
     entries = [
         {"name": "Alice", "kind": "person", "group": "Family", "photo_count": 2},
@@ -1719,7 +1732,7 @@ def test_individual_search_matches_pets_and_groups(client, tmp_path):
     _tag_face("f2", ids["two.jpg"], bob["id"])
     _tag_face("f3", ids["three.jpg"], rex["id"])
 
-    assert storage.list_individual_names() == [
+    assert _without_ids(storage.list_individual_names()) == [
         {"name": "Alice", "kind": "person", "group": "Family", "photo_count": 1},
         {"name": "Bob", "kind": "person", "group": "Family", "photo_count": 1},
         {"name": "Family Friend", "kind": "person", "group": None, "photo_count": 0},
@@ -1750,7 +1763,7 @@ def test_album_listing_and_search(client, tmp_path):
     albums.add_photos(summer["id"], [ids["one.jpg"]])
     albums.create_album("Empty")
 
-    assert storage.list_album_names() == [
+    assert _without_ids(storage.list_album_names()) == [
         {"name": "Empty", "photo_count": 0},
         {"name": "Summer", "photo_count": 2},
     ]

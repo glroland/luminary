@@ -501,7 +501,8 @@ _LIST_INDIVIDUALS_TOOL = _tool(
     "List the individuals catalogued in the user's library -- people and pets -- with whether each "
     "is a person or a pet, the group they belong to (if any, e.g. a family), and how many photos "
     "each is tagged in. Use to answer who is in the library, or to find the right name (or group "
-    "name) before calling search_photos_by_individual.",
+    "name) before calling search_photos_by_individual. "
+    " Each name is a Markdown link: when you mention one in your reply, copy the link exactly as written so the user can click it to open those photos.",
     {},
     [],
 )
@@ -536,7 +537,8 @@ _LIST_TAGS_TOOL = _tool(
     "list_tags",
     "List the tags used in the user's library, with how many photos carry each. Call this first "
     "when the user asks for photos of a subject, event or occasion, to see whether a tag covers it "
-    "(then search_photos_by_tag). Also use to answer what tags exist.",
+    "(then search_photos_by_tag). Also use to answer what tags exist. "
+    " Each name is a Markdown link: when you mention one in your reply, copy the link exactly as written so the user can click it to open those photos.",
     {},
     [],
 )
@@ -555,7 +557,8 @@ _TAG_SEARCH_TOOL = _tool(
 _LIST_ALBUMS_TOOL = _tool(
     "list_albums",
     "List the user's photo albums, with how many photos each holds. Use to answer what albums "
-    "exist, or to find the right name before calling search_photos_by_album.",
+    "exist, or to find the right name before calling search_photos_by_album. "
+    " Each name is a Markdown link: when you mention one in your reply, copy the link exactly as written so the user can click it to open those photos.",
     {},
     [],
 )
@@ -573,7 +576,8 @@ _LIST_TRIPS_TOOL = _tool(
     "list_trips",
     "List the trips (and day outings) found in the user's library: each one's name, dates and "
     "photo count, oldest first. Use to answer where or when the user travelled, or to find the "
-    "right name before calling search_photos_by_trip.",
+    "right name before calling search_photos_by_trip. "
+    " Each name is a Markdown link: when you mention one in your reply, copy the link exactly as written so the user can click it to open those photos.",
     {},
     [],
 )
@@ -1041,13 +1045,21 @@ def _tool_search_by_text(arguments: dict, turn: _Turn) -> str:
     return _apply_search(turn, mode, photos, f'the {"file name/path" if path_only else "text"} "{text}"')
 
 
-def _name_list_text(entries: list[dict], kind: str) -> str:
+def _link(kind: str, entry: dict) -> str:
+    """The entry's name as a Markdown link the chat window turns into a
+    button that opens it in the gallery (ChatMarkdown.jsx). Plain name when
+    the entry has no id."""
+    name = str(entry["name"]).replace("[", "(").replace("]", ")")
+    return f"[{name}](luminary:{kind}/{entry['id']})" if entry.get("id") else name
+
+
+def _name_list_text(entries: list[dict], kind: str, link_kind: str) -> str:
     """Text for the list_individuals/list_tags tools. The whole list goes to
     the model -- unlike a photo search there's no gallery view of it, so
     the model's answer is the only way the user sees it."""
     if not entries:
         return f"There are no {kind} in the library yet."
-    lines = [f"- {entry['name']} ({entry['photo_count']} photo{'' if entry['photo_count'] == 1 else 's'})" for entry in entries]
+    lines = [f"- {_link(link_kind, entry)} ({entry['photo_count']} photo{'' if entry['photo_count'] == 1 else 's'})" for entry in entries]
     return f"{len(entries)} {kind}:\n" + "\n".join(lines)
 
 
@@ -1061,12 +1073,12 @@ def _tool_list_individuals(arguments: dict, turn: _Turn) -> str:
         if entry.get("group"):
             facts.append(f"group {entry['group']}")
         facts.append(_count(entry["photo_count"]))
-        lines.append(f"- {entry['name']} ({', '.join(facts)})")
+        lines.append(f"- {_link('individual', entry)} ({', '.join(facts)})")
     return f"{len(entries)} individuals:\n" + "\n".join(lines)
 
 
 def _tool_list_albums(arguments: dict, turn: _Turn) -> str:
-    return _name_list_text(storage.list_album_names(), "albums")
+    return _name_list_text(storage.list_album_names(), "albums", "album")
 
 
 def _tool_list_trips(arguments: dict, turn: _Turn) -> str:
@@ -1078,12 +1090,12 @@ def _tool_list_trips(arguments: dict, turn: _Turn) -> str:
         start, end = entry.get("start"), entry.get("end")
         when = start if start == end or not end else f"{start} to {end}"
         kind = "day outing" if entry.get("kind") == "outing" else "trip"
-        lines.append(f"- {entry['name']} ({kind}, {when or 'undated'}, {_count(entry['photo_count'])})")
+        lines.append(f"- {_link('trip', entry)} ({kind}, {when or 'undated'}, {_count(entry['photo_count'])})")
     return f"{len(entries)} trips and outings:\n" + "\n".join(lines)
 
 
 def _tool_list_tags(arguments: dict, turn: _Turn) -> str:
-    return _name_list_text(storage.list_tag_names(), "tags")
+    return _name_list_text(storage.list_tag_names(), "tags", "tag")
 
 
 def _tool_hint(turn: _Turn, tool: str, text: str) -> str:
