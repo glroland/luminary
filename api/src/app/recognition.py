@@ -136,6 +136,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
+import numpy as np
 from PIL import Image, ImageOps
 
 from . import enrich, face_detection, jobs, people, pet_embedding, storage
@@ -143,6 +144,7 @@ from .config import (
     get_face_match_threshold,
     get_face_reject_threshold,
     get_max_concurrency,
+    get_pet_embedding_model,
     get_pet_match_threshold,
     get_pet_reject_threshold,
 )
@@ -235,13 +237,47 @@ def _threshold_variable(kind: str) -> str:
     return "LUMINARY_PET_MATCH_THRESHOLD" if kind == "pet" else "LUMINARY_FACE_MATCH_THRESHOLD"
 
 
-def _cosine_similarity(a: list[float], b: list[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b))
-    norm_a = sum(x * x for x in a) ** 0.5
-    norm_b = sum(y * y for y in b) ** 0.5
+def _cosine_similarity(a, b) -> float:
+    a = np.asarray(a, dtype=np.float64)
+    b = np.asarray(b, dtype=np.float64)
+    norm_a = np.linalg.norm(a)
+    norm_b = np.linalg.norm(b)
     if norm_a == 0 or norm_b == 0:
         return 0.0
-    return dot / (norm_a * norm_b)
+    return float(a @ b / (norm_a * norm_b))
+
+
+def _reference_matrix(references: dict[str, list[float]]) -> tuple[list[str], np.ndarray]:
+    """(person ids, one L2-normalised row per person) -- built once per
+    pass so scoring a candidate is a single matrix-vector product."""
+    ids = list(references)
+    matrix = np.asarray([references[person_id] for person_id in ids], dtype=np.float64)
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    norms[norms == 0] = 1.0
+    return ids, matrix / norms
+
+
+def _rank_references(embedding, ids: list[str], matrix: np.ndarray) -> list[tuple[str, float]]:
+    """(person id, cosine similarity) best first. A zero vector scores 0,
+    like _cosine_similarity."""
+    vector = np.asarray(embedding, dtype=np.float64)
+    norm = np.linalg.norm(vector)
+    scores = matrix @ (vector / norm) if norm else np.zeros(len(ids))
+    order = np.argsort(-scores, kind="stable")
+    return [(ids[i], float(scores[i])) for i in order]
+
+
+def _embedder_id(kind: str) -> str:
+    """Names the embedder behind a cached `faces.embedding`; a different id
+    means the cache is stale and is recomputed."""
+    return f"dinov2:{get_pet_embedding_model()}" if kind == "pet" else "facenet:vggface2"
+
+
+def _cached_embedding(face: dict, embedder_id: str) -> Optional[np.ndarray]:
+    raw = face.get("embedding")
+    if not raw or face.get("embedding_model") != embedder_id:
+        return None
+    return np.frombuffer(bytes(raw), dtype=np.float32)
 
 
 def _mean_embedding(embeddings: list[list[float]]) -> list[float]:
@@ -478,7 +514,8 @@ def _candidate_faces(kind: str = "person") -> list[dict]:
         # face by the pet model) would be matched against the wrong
         # references. `kind` rides along so the crop gets a pet's margin.
         rows = conn.execute(
-            "SELECT id, photo_id, x1, y1, x2, y2, kind FROM faces WHERE person_id IS NULL AND kind = %s",
+            "SELECT id, photo_id, x1, y1, x2, y2, kind, embedding, embedding_model FROM faces "
+            "WHERE person_id IS NULL AND kind = %s",
             (kind,),
         ).fetchall()
         return [dict(row) for row in rows]
@@ -503,6 +540,7 @@ def _process_photo_faces(
     rejections: Optional[dict[str, list[dict]]] = None,
     reject_threshold: float = 0.7,
     kind: str = "person",
+    reference_matrix: Optional[tuple[list[str], np.ndarray]] = None,
 ) -> tuple[int, Optional[tuple[float, str, str, str]]]:
     """Runs on the executor thread: reads `photo_id`'s original once (even
     if it has several candidate faces), then embeds+matches each face in
@@ -526,32 +564,48 @@ def _process_photo_faces(
         return 0, None  # deleted since the candidate list was built
     photo_filename = photo["filename"]
 
-    try:
-        original_bytes = storage.read_original_bytes(dict(photo))
-    except Exception:
-        logger.warning("Could not read original for photo %s from the photos backend", photo_id, exc_info=True)
-        return 0, None
-    if not original_bytes:
-        return 0, None
+    # The original is read lazily, at most once: a face whose embedding is
+    # cached (faces.embedding) needs it only if it turns out to match, to
+    # crop the thumbnail that gets stored with the tag. That is the whole
+    # point of the cache -- an unmatched face costs no I/O on later runs.
+    original_state: dict = {}
+
+    def original() -> Optional[bytes]:
+        if "bytes" not in original_state:
+            try:
+                original_state["bytes"] = storage.read_original_bytes(dict(photo))
+            except Exception:
+                logger.warning(
+                    "Could not read original for photo %s from the photos backend", photo_id, exc_info=True
+                )
+                original_state["bytes"] = None
+        return original_state["bytes"]
+
+    ids, matrix = reference_matrix if reference_matrix is not None else _reference_matrix(references)
+    embedder_id = _embedder_id(kind)
+    new_embeddings: list[tuple[bytes, str, str]] = []
 
     matched = 0
     best_unmatched: Optional[tuple[float, str, str, str]] = None
     for face in faces:
-        thumbnail = people.crop_face_thumbnail(original_bytes, face)
-        if not thumbnail:
-            continue
-        try:
-            image = Image.open(io.BytesIO(thumbnail))
-        except Exception:
-            logger.warning("Could not decode a cropped candidate face; skipping it", exc_info=True)
-            continue
-        embedding = _embed_for(kind, image)
+        thumbnail: Optional[bytes] = None
+        embedding = _cached_embedding(face, embedder_id)
+        if embedding is None:
+            original_bytes = original()
+            if not original_bytes:
+                continue
+            thumbnail = people.crop_face_thumbnail(original_bytes, face)
+            if not thumbnail:
+                continue
+            try:
+                image = Image.open(io.BytesIO(thumbnail))
+            except Exception:
+                logger.warning("Could not decode a cropped candidate face; skipping it", exc_info=True)
+                continue
+            embedding = np.asarray(_embed_for(kind, image), dtype=np.float32)
+            new_embeddings.append((embedding.tobytes(), embedder_id, face["id"]))
 
-        ranked = sorted(
-            ((person_id, _cosine_similarity(embedding, reference)) for person_id, reference in references.items()),
-            key=lambda item: item[1],
-            reverse=True,
-        )
+        ranked = _rank_references(embedding, ids, matrix)
 
         # Best person at or above the threshold not ruled out by one of
         # their rejected faces (face_rejections). A veto falls through to
@@ -606,6 +660,12 @@ def _process_photo_faces(
                 best_unmatched = (top_score, top_person_id, face["id"], photo_filename)
             continue
 
+        if thumbnail is None:
+            original_bytes = original()
+            thumbnail = people.crop_face_thumbnail(original_bytes, face) if original_bytes else None
+            if not thumbnail:
+                continue
+
         # The `AND person_id IS NULL` guard (and checking rowcount rather
         # than assuming success) means a face tagged by something else
         # between _candidate_faces() building the list and now is left
@@ -623,6 +683,15 @@ def _process_photo_faces(
                     (thumbnail, best_person_id),
                 )
                 matched += 1
+            conn.commit()
+
+    if new_embeddings:
+        # Persist what this pass embedded, matched or not (the cache).
+        with get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    "UPDATE faces SET embedding = %s, embedding_model = %s WHERE id = %s", new_embeddings
+                )
             conn.commit()
 
     if matched:
@@ -894,6 +963,7 @@ async def _match_kind(
     total_matched = 0
     global_best_unmatched: Optional[tuple[float, str, str, str]] = None
     semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
+    reference_matrix = _reference_matrix(references)
 
     async def handle(photo_id: str, faces: list[dict]) -> None:
         nonlocal total_matched, global_best_unmatched
@@ -911,6 +981,7 @@ async def _match_kind(
                 rejections,
                 reject_threshold,
                 kind,
+                reference_matrix,
             )
         total_matched += matched
         is_new_best = global_best_unmatched is None or (

@@ -637,3 +637,87 @@ def test_veto_falls_through_to_the_next_best_individual(client, tmp_path, monkey
     _incremental_refresh_and_wait()
     face = client.get(f"/api/photos/{photos['b.jpg']}/faces").json()["faces"][0]
     assert face["person_id"] == bob
+
+
+# --- embedding cache (faces.embedding) -------------------------------------
+
+
+def _count_embeds_and_reads(monkeypatch):
+    from app import storage
+
+    calls = {"embed": 0, "read": 0}
+    real_read = storage.read_original_bytes
+
+    def counting_embed(image):
+        calls["embed"] += 1
+        return _solid_color_embed(image)
+
+    def counting_read(photo):
+        calls["read"] += 1
+        return real_read(photo)
+
+    monkeypatch.setattr(recognition, "_embed", counting_embed)
+    monkeypatch.setattr(storage, "read_original_bytes", counting_read)
+    return calls
+
+
+def test_refresh_caches_an_unmatched_faces_embedding_and_skips_it_next_time(client, tmp_path, monkeypatch):
+    photos, face_a, face_b = _sync_two_photos(client, tmp_path, monkeypatch, "red", "blue")
+    person_id = client.post("/api/individuals", json={"name": "Alice"}).json()["id"]
+    client.post(f"/api/faces/{face_a['id']}/tag", json={"person_id": person_id})
+    # tag_face's crop finished (TestClient runs the background task); count from here.
+    calls = _count_embeds_and_reads(monkeypatch)
+
+    assert _incremental_refresh_and_wait()["matched"] == 0
+    assert calls["embed"] >= 2  # the reference, and the unmatched candidate
+    with get_connection() as conn:
+        row = conn.execute("SELECT embedding, embedding_model FROM faces WHERE id = %s", (face_b["id"],)).fetchone()
+    assert row["embedding"] is not None and row["embedding_model"] == recognition._embedder_id("person")
+
+    embeds_after_first, reads_after_first = calls["embed"], calls["read"]
+    assert _incremental_refresh_and_wait()["matched"] == 0
+    # Only the reference is re-embedded; the cached candidate costs no model call and no original read.
+    assert calls["embed"] == embeds_after_first + 1
+    assert calls["read"] == reads_after_first
+
+
+def test_a_cached_face_that_now_matches_is_tagged_with_a_thumbnail(client, tmp_path, monkeypatch):
+    photos, face_a, face_b = _sync_two_photos(client, tmp_path, monkeypatch, "red", "blue")
+    person_id = client.post("/api/individuals", json={"name": "Alice"}).json()["id"]
+    client.post(f"/api/faces/{face_a['id']}/tag", json={"person_id": person_id})
+    assert _incremental_refresh_and_wait()["matched"] == 0
+
+    calls = _count_embeds_and_reads(monkeypatch)
+    monkeypatch.setattr(recognition, "_match_threshold", lambda kind: -1.0)
+    monkeypatch.setattr(recognition, "_reject_threshold", lambda kind: 2.0)
+    assert _incremental_refresh_and_wait()["matched"] == 1
+
+    tagged = client.get(f"/api/photos/{photos['b.jpg']}/faces").json()["faces"][0]
+    assert tagged["person_id"] == person_id and tagged["tag_source"] == "auto"
+    assert client.get(f"/api/faces/{face_b['id']}/thumbnail").status_code == 200
+    assert calls["embed"] == 1  # just the reference; the candidate came from the cache
+
+
+def test_a_cached_embedding_from_another_embedder_is_recomputed(client, tmp_path, monkeypatch):
+    photos, face_a, face_b = _sync_two_photos(client, tmp_path, monkeypatch, "red", "blue")
+    person_id = client.post("/api/individuals", json={"name": "Alice"}).json()["id"]
+    client.post(f"/api/faces/{face_a['id']}/tag", json={"person_id": person_id})
+    assert _incremental_refresh_and_wait()["matched"] == 0
+
+    calls = _count_embeds_and_reads(monkeypatch)
+    monkeypatch.setattr(recognition, "_embedder_id", lambda kind: "some-other-model")
+    assert _incremental_refresh_and_wait()["matched"] == 0
+    assert calls["embed"] == 2  # reference + the candidate, recomputed
+    with get_connection() as conn:
+        row = conn.execute("SELECT embedding_model FROM faces WHERE id = %s", (face_b["id"],)).fetchone()
+    assert row["embedding_model"] == "some-other-model"
+
+
+def test_rank_references_matches_the_pure_python_cosine():
+    refs = {"a": [1.0, 0.0, 0.0], "b": [0.0, 2.0, 0.0], "c": [1.0, 1.0, 0.0]}
+    ids, matrix = recognition._reference_matrix(refs)
+    ranked = recognition._rank_references([1.0, 0.5, 0.0], ids, matrix)
+    assert [person for person, _ in ranked] == ["c", "a", "b"]
+    for person, score in ranked:
+        assert score == pytest.approx(recognition._cosine_similarity([1.0, 0.5, 0.0], refs[person]))
+    assert recognition._rank_references([0.0, 0.0, 0.0], ids, matrix)[0][1] == 0.0

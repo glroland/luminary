@@ -1225,6 +1225,17 @@ cached) is also per-pod, in-memory state — same caveat.
   suppress genuine similarity scores across the board, not just for one
   photo.
 
+  **Embedding cache.** `faces.embedding`/`embedding_model` hold each candidate's
+  embedding (float32 bytes) once computed, so a later refresh compares vectors
+  instead of re-reading the original and re-running the model for every
+  still-unmatched face; the original is read lazily, only for an uncached face or
+  to crop the thumbnail of a face that matches. `_embedder_id(kind)` is stored
+  with it and a mismatch recomputes. Re-detection gives new face ids, so stale
+  embeddings go with the old rows. References and rejections are still embedded
+  each run. Scoring is numpy (`_reference_matrix`/`_rank_references`).
+  `POST /faces/{id}/tag` does only the DB write inline; the crop and description
+  rewrite run as a background task (`people.finish_tag`).
+
   `_backfill_missing_reference_thumbnails()` (called at the top of
   `_run_refresh`, before `_reference_embeddings()`) exists because of a
   second instance of the exact "`ALTER TABLE ADD COLUMN` never backfills

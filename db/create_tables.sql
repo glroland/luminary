@@ -416,6 +416,11 @@ ALTER TABLE faces ADD COLUMN IF NOT EXISTS detection_confidence DOUBLE PRECISION
 -- pre-existing row correctly reads 'person'.
 ALTER TABLE faces ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'person';
 ALTER TABLE faces ADD COLUMN IF NOT EXISTS species TEXT;
+-- recognition.py's cache of this box's embedding (float32 bytes, one
+-- vector) and the embedder that produced it. NULL until a refresh embeds
+-- it; lets later refreshes compare vectors instead of re-reading originals.
+ALTER TABLE faces ADD COLUMN IF NOT EXISTS embedding BYTEA;
+ALTER TABLE faces ADD COLUMN IF NOT EXISTS embedding_model TEXT;
 
 -- Backfill: any face tagged before tag_source existed was necessarily
 -- tagged via the manual tag_face endpoint (recognition.py's auto-tagging
@@ -429,6 +434,13 @@ UPDATE faces SET tag_source = 'manual' WHERE person_id IS NOT NULL AND tag_sourc
 
 CREATE INDEX IF NOT EXISTS idx_faces_photo_id ON faces (photo_id);
 CREATE INDEX IF NOT EXISTS idx_faces_person_id ON faces (person_id);
+-- recognition's reference-embedding query and thumbnail backfill.
+CREATE INDEX IF NOT EXISTS idx_faces_manual_tagged ON faces (kind)
+    WHERE tag_source = 'manual' AND person_id IS NOT NULL;
+-- Partial indexes behind people.list_unmatched_photo_ids().
+CREATE INDEX IF NOT EXISTS idx_faces_person_photo ON faces (photo_id) WHERE kind = 'person';
+CREATE INDEX IF NOT EXISTS idx_faces_tagged_person_photo ON faces (photo_id)
+    WHERE kind = 'person' AND person_id IS NOT NULL;
 
 -- Backfill for photos.face_detection_done, now that `faces` exists: a
 -- photo that already has at least one detected face on record clearly

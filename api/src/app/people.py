@@ -80,8 +80,9 @@ def list_unmatched_photo_ids() -> list[str]:
     Unmatched" entry under "By Individual". Pets don't count either way."""
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT photo_id FROM faces WHERE kind = 'person' "
-            "GROUP BY photo_id HAVING COUNT(person_id) = 0"
+            "SELECT DISTINCT f.photo_id FROM faces f WHERE f.kind = 'person' AND NOT EXISTS ("
+            "SELECT 1 FROM faces t WHERE t.photo_id = f.photo_id AND t.kind = 'person' "
+            "AND t.person_id IS NOT NULL)"
         ).fetchall()
         return [row["photo_id"] for row in rows]
 
@@ -421,32 +422,70 @@ def crop_face_thumbnail(original_bytes: bytes, box: dict) -> Optional[bytes]:
     return buffer.getvalue()
 
 
-def tag_face(face_id: str, person_id: str) -> Optional[dict]:
-    """Assign `person_id` to face `face_id`, and best-effort store the
-    cropped face region both on the face itself (`thumbnail`, for the
-    management page's per-individual face list) and as that individual's
-    representative thumbnail. Returns the updated face row, or None if the
-    face or the individual doesn't exist.
+def _crop_for_face(face: dict) -> Optional[bytes]:
+    """Crop `face`'s box out of its photo's original. None if the original
+    can't be read or decoded (logged); never raises."""
+    with get_connection() as conn:
+        photo = conn.execute("SELECT filename FROM photos WHERE id = %s", (face["photo_id"],)).fetchone()
+    if not photo:
+        return None
+    try:
+        original_bytes = storage.read_original_bytes(dict(photo))
+    except Exception:
+        logger.warning("Could not read original for face %s from the photos backend", face["id"], exc_info=True)
+        return None
+    return crop_face_thumbnail(original_bytes, face) if original_bytes else None
 
-    Reads face+photo metadata in one connection, then reads the original
-    off the (possibly slow/network) photos backend with no database
-    connection held, then writes the update in a second connection --
-    mirrors storage.py's "fresh connection per operation" pattern rather
-    than holding one open across that I/O.
 
-    `faces.thumbnail` is always overwritten with this call's result,
-    including to NULL if cropping fails -- a stale thumbnail from a
-    previous (possibly different) tagging of this same face must not
-    survive. `individuals.representative_thumbnail` is gentler: only
-    overwritten when this call's crop actually succeeds, so a transient
-    failure here doesn't blank out that person's avatar elsewhere.
+def finish_tag(face_id: str, person_id: str) -> None:
+    """The slow half of `tag_face(..., defer_slow_work=True)`: store the face
+    crop (on the face, and as the individual's representative thumbnail --
+    only when the crop succeeds, so a transient failure doesn't blank that
+    person's avatar) and regenerate the photo's description. Best-effort,
+    never raises. Skips quietly if the face was re-tagged or untagged in the
+    meantime, so a stale task can't overwrite newer state."""
+    try:
+        with get_connection() as conn:
+            face = conn.execute(
+                "SELECT id, photo_id, x1, y1, x2, y2, person_id FROM faces WHERE id = %s", (face_id,)
+            ).fetchone()
+        if not face or face["person_id"] != person_id:
+            return
+        thumbnail = _crop_for_face(dict(face))
+        if thumbnail:
+            with get_connection() as conn:
+                updated = conn.execute(
+                    "UPDATE faces SET thumbnail = %s WHERE id = %s AND person_id = %s",
+                    (thumbnail, face_id, person_id),
+                )
+                if updated.rowcount:
+                    conn.execute(
+                        "UPDATE individuals SET representative_thumbnail = %s WHERE id = %s",
+                        (thumbnail, person_id),
+                    )
+                conn.commit()
+        enrich.enrich_description(face["photo_id"])
+    except Exception:
+        logger.warning("Deferred work after tagging face %s failed", face_id, exc_info=True)
+
+
+def tag_face(face_id: str, person_id: str, defer_slow_work: bool = False) -> Optional[dict]:
+    """Assign `person_id` to face `face_id`. Returns the updated face row
+    (plus `photo_id`), or None if the face or the individual doesn't exist.
+
+    With `defer_slow_work=False` (the default) this also crops the face out
+    of the original (stored as `faces.thumbnail` and as the individual's
+    representative thumbnail) and regenerates photos.description before
+    returning. With `defer_slow_work=True` only the cheap database write
+    happens here -- `faces.thumbnail` is cleared so a stale crop from an
+    earlier tagging never survives -- and the caller must run
+    `finish_tag(face_id, person_id)` afterwards (routers/faces.py does, as a
+    background task). Reading the original off the photos backend and the
+    LLM + embedding calls are what made tagging slow on a large library.
 
     Always sets `tag_source = 'manual'` (and clears `match_confidence`),
     even if the face was previously auto-tagged by recognition.py -- a
     manual tag always wins over, and replaces, an auto one.
-
-    Regenerates photos.description (enrich.py, see this module's
-    docstring) for the face's photo before returning.
 
     Raises KindMismatch if the face's kind (person/pet) differs from the
     individual's."""
@@ -463,17 +502,10 @@ def tag_face(face_id: str, person_id: str) -> Optional[dict]:
         # <-> "pet". Checked before any I/O or write.
         if face["kind"] != individual["kind"]:
             raise KindMismatch(f"A {face['kind']} face can't be tagged to a {individual['kind']}")
-        photo = conn.execute("SELECT filename FROM photos WHERE id = %s", (face["photo_id"],)).fetchone()
 
     thumbnail = None
-    if photo:
-        try:
-            original_bytes = storage.read_original_bytes(dict(photo))
-        except Exception:
-            logger.warning("Could not read original for face %s from the photos backend", face_id, exc_info=True)
-            original_bytes = None
-        if original_bytes:
-            thumbnail = crop_face_thumbnail(original_bytes, dict(face))
+    if not defer_slow_work:
+        thumbnail = _crop_for_face(dict(face))
 
     with get_connection() as conn:
         # Manually tagging a face to someone overrides an earlier "not
@@ -497,10 +529,12 @@ def tag_face(face_id: str, person_id: str) -> Optional[dict]:
             )
         conn.commit()
 
-    enrich.enrich_description(face["photo_id"])
+    if not defer_slow_work:
+        enrich.enrich_description(face["photo_id"])
 
     return {
         "id": face["id"],
+        "photo_id": face["photo_id"],
         "x1": face["x1"],
         "y1": face["y1"],
         "x2": face["x2"],

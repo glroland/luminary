@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
 
 from .. import people, recognition
 from ..models import FaceBox, FaceRefreshStatus, TagFaceRequest
@@ -33,13 +33,17 @@ def get_refresh_status() -> dict:
 
 
 @router.post("/faces/{face_id}/tag", response_model=FaceBox)
-def tag_face(face_id: str, body: TagFaceRequest) -> dict:
+def tag_face(face_id: str, body: TagFaceRequest, background_tasks: BackgroundTasks) -> dict:
+    # The tag itself is a quick DB write; the crop (reads the original off
+    # the photos backend) and the description rewrite (LLM + embeddings)
+    # run after the response is sent.
     try:
-        face = people.tag_face(face_id, body.person_id)
+        face = people.tag_face(face_id, body.person_id, defer_slow_work=True)
     except people.KindMismatch as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     if not face:
         raise HTTPException(status_code=404, detail="Face or individual not found")
+    background_tasks.add_task(people.finish_tag, face_id, body.person_id)
     return face
 
 

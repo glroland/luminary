@@ -465,8 +465,25 @@ def init_db() -> None:
         # for a pet and NULL for a person. See db/create_tables.sql.
         conn.execute("ALTER TABLE faces ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'person'")
         conn.execute("ALTER TABLE faces ADD COLUMN IF NOT EXISTS species TEXT")
+        # recognition.py's cache of this box's embedding (float32 bytes) and
+        # which embedder produced it; NULL until a refresh has embedded it.
+        conn.execute("ALTER TABLE faces ADD COLUMN IF NOT EXISTS embedding BYTEA")
+        conn.execute("ALTER TABLE faces ADD COLUMN IF NOT EXISTS embedding_model TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_faces_photo_id ON faces (photo_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_faces_person_id ON faces (person_id)")
+        # recognition's reference-embedding query and thumbnail backfill.
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_faces_manual_tagged ON faces (kind) "
+            "WHERE tag_source = 'manual' AND person_id IS NOT NULL"
+        )
+        # Partial indexes behind people.list_unmatched_photo_ids().
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_faces_person_photo ON faces (photo_id) WHERE kind = 'person'"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_faces_tagged_person_photo ON faces (photo_id) "
+            "WHERE kind = 'person' AND person_id IS NOT NULL"
+        )
         # Faces a user untagged after an auto-match (see db/create_tables.sql
         # for the full column rationale). No FK; deleted explicitly.
         conn.execute(
