@@ -102,6 +102,8 @@ def test_anonymous_visitor_is_a_guest_who_can_read(guest_mode_client):
         "authenticated": True,
         "role": "guest",
         "display_name": "Guest",
+        "methods": ["password"],
+        "signed_in": False,
     }
     assert guest_mode_client.get("/api/photos").status_code == 200
     assert guest_mode_client.get("/api/tags").status_code == 200
@@ -409,7 +411,7 @@ def test_tools_offered_to_the_model_are_filtered_by_role(monkeypatch):
 def test_chat_route_passes_the_callers_role_not_the_clients(guest_mode_client, monkeypatch):
     seen = []
 
-    def fake_ask(photo_bytes, content_type, message, history, search_list=None, role=None):
+    def fake_ask(photo_bytes, content_type, message, history, search_list=None, role=None, **_):
         seen.append(role)
         return iter([{"text": "ok"}])
 
