@@ -1,0 +1,8 @@
+# Per-user Xcode state
+xcuserdata/
+*.xcuserstate
+
+# Build output
+build/
+DerivedData/
+.build/
