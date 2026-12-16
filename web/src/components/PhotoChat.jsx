@@ -1,3 +1,4 @@
+import ChatMarkdown from "./ChatMarkdown.jsx";
 import { useEffect, useRef, useState } from "react";
 import { chatAboutPhoto } from "../api/client.js";
 
@@ -231,7 +232,7 @@ export default function PhotoChat({ photoId, searchList = null, onBoxesChange, o
               </div>
             ) : (
               <div key={index} className={`photo-chat-message photo-chat-message-${message.role}`}>
-                {message.text}
+                {message.role === "assistant" ? <ChatMarkdown text={message.text} /> : message.text}
               </div>
             ),
           )
