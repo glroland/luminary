@@ -66,6 +66,10 @@ env:
   # below; s3://, smb://, https://, etc. point at an external backend
   # instead (set persistence.enabled=false in that case).
   photosUri: /data/photos
+  # Optional: mount this directory of the node's own filesystem, read-only,
+  # at the same path inside the pod (single-node k3s). Set photosUri to the
+  # same path. Empty = no host mount.
+  photosHostPath: ""
   # --- Database: photo metadata + thumbnails -----------------------------
   # A remote Postgres server that already exists outside this chart/the
   # ArgoCD app it tracks -- this chart never stands up Postgres itself.

@@ -195,6 +195,12 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            {{- if .Values.env.photosHostPath }}
+            # Read-only: the API never writes to the photos backend.
+            - name: photos
+              mountPath: {{ .Values.env.photosHostPath | quote }}
+              readOnly: true
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           # Startup gets its own probe so liveness doesn't start counting
@@ -230,3 +236,9 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- if .Values.env.photosHostPath }}
+        - name: photos
+          hostPath:
+            path: {{ .Values.env.photosHostPath | quote }}
+            type: Directory
+        {{- end }}

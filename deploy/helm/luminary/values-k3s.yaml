@@ -72,7 +72,10 @@ api:
         adminGroup: luminary-admins
         editorGroup: luminary-editors
         guestGroup: luminary-guests
-    photosUri: "smb://data.home.glroland.com/photo"
+    # The photo library is on the k3s node's own filesystem, mounted
+    # read-only into the pod (no SMB).
+    photosUri: /mnt/data/photo
+    photosHostPath: /mnt/data/photo
     database:
       host: evolved.home.glroland.com
       port: 5432
@@ -82,9 +85,8 @@ api:
     # Created by deploy/create-secrets.sh. Keys: database, username,
     # password -- keep all three in sync with that script's prompts.
     databaseCredentialsSecret: luminary-db-credentials
-    # Created by deploy/create-secrets.sh -- keep this name in sync
-    # with that script's PHOTOS_SECRET_NAME.
-    photosCredentialsSecret: luminary-photos-credentials
+    # No photos credentials: the library is a local path, not SMB.
+    photosCredentialsSecret: ""
     openaiBaseUrl: "https://evolved.home.glroland.com/ai/v1"
     openaiModel: "gemma-4"
     # Created by deploy/create-secrets.sh -- keep this name in sync
