@@ -84,7 +84,7 @@ page; do not add either back.
 - `backfill_data()` (see below) runs as the worker's first step, not in the API
   lifespan. A home change (`trips.rebuild_after_home_change`) rebuilds trips
   inline in the request instead of starting a job.
-- Images: `api/Containerfile` (no ffmpeg, no torchvision/facenet-pytorch, models:
+- Images: `api/Containerfile` (no ffmpeg, no facenet-pytorch; torchvision is installed only because timm needs it, pinned to match torch, models:
   Florence-2, embedding, reranker) and `api/Containerfile.worker` (ffmpeg, face
   and pet models, no reranker/uvicorn/mlflow). Requirements are split
   (`requirements.txt` / `requirements-worker.txt`; dev installs both);

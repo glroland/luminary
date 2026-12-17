@@ -45,6 +45,12 @@ mlflow[kubernetes]==3.18.0
 # index before this file. It reads their `==` pins from here: keep each on its
 # own line, starting at column one.
 torch==2.15.0
+# Not used by the API's own code, but timm (Florence-2's vision tower) and
+# sentence-transformers import it. Unpinned, pip fetches a PyPI torchvision
+# built against a different torch than the CPU one above, and importing
+# transformers then dies with "operator torchvision::nms does not exist".
+# Same pin as requirements-worker.txt; Containerfile installs it from the CPU index.
+torchvision==0.29.2
 # Florence-2's model repo ships its own modeling/config code, loaded via
 # trust_remote_code=True -- that code predates later transformers releases
 # and breaks against them (e.g. "'Florence2LanguageConfig' object has no
@@ -57,7 +63,7 @@ accelerate==1.15.0
 timm==1.0.30
 einops==0.8.2
 
-# (The face and pet models -- facenet-pytorch, torchvision -- are the worker's:
+# (The face and pet models -- facenet-pytorch, pet detection -- are the worker's:
 # see requirements-worker.txt. The API never detects or matches faces.)
 
 # photo_embeddings.embedding (embeddings.py) -- a local Hugging Face
