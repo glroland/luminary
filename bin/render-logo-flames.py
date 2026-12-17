@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Renders the burning "Luminary" wordmark shown by the web app and the Android splash.
+"""Renders the burning "Luminary" wordmark shown by the web app and the Android and iOS splashes.
 
 A small fire simulation: heat is fed in along the tops of the wordmark's strokes,
 carried upward through turbulence, cooled, and coloured by temperature, with
@@ -20,6 +20,7 @@ ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONT=ROOT+"/luminary-slideshow-android/app/src/main/res/font/dancing_script_bold.ttf"
 WEB=ROOT+"/web/src/assets"
 ANDROID=ROOT+"/luminary-slideshow-android/app/src/main/res/drawable-nodpi"
+IOS=ROOT+"/luminary-ios/Luminary/Luminary/Resources"
 S=2.5                      # pixels per logo unit
 X0,Y0,UW,UH=72,-24,256,108 # frame rectangle in the web logo's units
 W,H=int(UW*S),int(UH*S)
@@ -136,7 +137,7 @@ small[15].save(WEB+"/logo-flames-still.webp",quality=85,method=6)
 COLS=6
 sheet=Image.new("RGBA",(SW*COLS,SH*(N//COLS)))
 for i,f in enumerate(small): sheet.paste(f,((i%COLS)*SW,(i//COLS)*SH))
-sheet.save(ANDROID+"/logo_flames.webp",quality=72,alpha_quality=80,method=5)
+for folder in (ANDROID,IOS): sheet.save(folder+"/logo_flames.webp",quality=72,alpha_quality=80,method=5)
 
 def preview(f,bg,top_c,bot_c):
     t=np.clip((yy-(24-Y0)*S)/(45*S),0,1)[...,None]
@@ -153,4 +154,4 @@ if len(sys.argv)>1:
     pv.save(sys.argv[1]+"/preview.png")
     d=[np.abs(np.asarray(out[i],float)-np.asarray(out[(i+1)%N],float)).mean() for i in range(N)]
     print("mean step difference",np.mean(d[:-1]),"across the loop seam",d[-1])
-for p in (WEB+"/logo-flames.webp",WEB+"/logo-flames-still.webp",ANDROID+"/logo_flames.webp"): print(p,os.path.getsize(p))
+for p in (WEB+"/logo-flames.webp",WEB+"/logo-flames-still.webp",ANDROID+"/logo_flames.webp",IOS+"/logo_flames.webp"): print(p,os.path.getsize(p))

@@ -1,9 +1,15 @@
 import SwiftUI
 
 @main struct LuminaryApp: App {
+    @State private var model = AppModel()
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView()
+                .environment(model)
+                // The night look is the only one.
+                .preferredColorScheme(.dark)
+                .tint(Theme.accent)
         }
     }
 }

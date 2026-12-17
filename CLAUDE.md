@@ -1617,6 +1617,27 @@ cached) is also per-pod, in-memory state — same caveat.
   below it). Both updaters are pure functions of the previous state (no
   ref tracking an index): React StrictMode runs updaters twice.
 
+## iOS app (`luminary-ios/`)
+
+Native SwiftUI app for iPhone and iPad giving the web app's **guest**
+experience (browse, filter, view; no chat, no editing, no Manage). It talks to
+the same `/api` (never `/api/remote/*`), so an API change to a route it reads
+must keep `API/Models.swift` decoding. Dark theme only.
+
+- Flow: splash (each cold launch) -> server address if none saved ->
+  `GET /api/auth/session` -> sign-in if `authenticated` is false (password, or
+  SSO in a `WKWebView` whose session cookie is copied to
+  `HTTPCookieStorage`) -> gallery. `AppModel.swift` owns this.
+- `Library/` is the port of `App.jsx`/`Sidebar.jsx`'s filtering, trees, sorting
+  and grouping as pure functions (tested in `LuminaryTests`); a new sidebar
+  filter in the web app needs its twin here. Dates are read off the timestamp
+  string (wall clock), never converted to the phone's time zone.
+- Like the web `Logo.jsx`, `Views/Logo.swift` shares the flame frame rectangle
+  with `bin/render-logo-flames.py`, which writes its sprite sheet.
+- `Info.plist` allows plain HTTP, since the server address is user-entered.
+- Tests: `xcodebuild -workspace luminary-ios/Luminary.xcworkspace -scheme
+  Luminary -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test`.
+
 ## Container builds and proxying
 
 - **Thumbnail cache** (`web/nginx.conf.template`): `/api/photos/{id}/thumbnail?v=...`
