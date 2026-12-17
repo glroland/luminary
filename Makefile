@@ -2,6 +2,7 @@ CONTAINER_ENGINE ?= podman
 IMAGE_REGISTRY   ?= registry.home.glroland.com/luminary
 API_IMAGE        ?= $(IMAGE_REGISTRY)/luminary-api
 WEB_IMAGE        ?= $(IMAGE_REGISTRY)/luminary-web
+WORKER_IMAGE     ?= $(IMAGE_REGISTRY)/luminary-worker
 TAG              ?= latest
 
 # All local, gitignored run/build artifacts (venv, pytest cache) live under
@@ -165,8 +166,8 @@ LUMINARY_TEST_DATABASE_ENV = LUMINARY_DATABASE_HOST=$(LUMINARY_DATABASE_HOST) \
         test test-api test-web \
         lint lint-web \
         run-api run-web \
-        build build-api build-web \
-        push push-api push-web \
+        build build-api build-worker build-web run-worker \
+        push push-api push-worker push-web \
         images \
         db db-recreate db-drop db-update db-create \
         helm-lint helm-template \
@@ -183,8 +184,8 @@ help:
 	@echo "  lint            Run lint checks for web"
 	@echo "  run-api         Run the API locally with uvicorn (reload)"
 	@echo "  run-web         Run the web app locally with the Vite dev server"
-	@echo "  build           Build container images for api and web"
-	@echo "  push            Push container images for api and web"
+	@echo "  build           Build container images for api, worker and web"
+	@echo "  push            Push container images for api, worker and web"
 	@echo "  db              Create the luminary-dev/luminary-unittest databases, role, and tables (see db/)"
 	@echo "  db-recreate     Drop and recreate them"
 	@echo "  db-drop         Drop them"
@@ -285,12 +286,22 @@ run-api:
 		LUMINARY_SESSION_SECRET=$(LUMINARY_SESSION_SECRET) \
 		PYTHONPATH=api/src $(VENV_DIR)/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port 8080
 
+# The background jobs, once, against the dev database -- e.g.
+# `make run-worker` (the whole chain), `make run-worker ARGS=sync`,
+# `make run-worker ARGS="faces --full"`. Exits with the worker's exit code.
+run-worker:
+	LUMINARY_PHOTOS_URI=$(LUMINARY_PHOTOS_URI) $(LUMINARY_DATABASE_ENV) $(MODEL_CACHE_ENV) \
+		LUMINARY_OPENAI_BASE_URL=$(LUMINARY_OPENAI_BASE_URL) LUMINARY_OPENAI_MODEL=$(LUMINARY_OPENAI_MODEL) \
+		LUMINARY_FLORENCE_MODEL=$(LUMINARY_FLORENCE_MODEL) LUMINARY_EMBEDDING_MODEL=$(LUMINARY_EMBEDDING_MODEL) \
+		LUMINARY_MAX_CONCURRENCY=$(LUMINARY_MAX_CONCURRENCY) \
+		PYTHONPATH=api/src $(VENV_DIR)/bin/python -m app.worker $(ARGS)
+
 run-web:
 	cd web && npm run dev
 
 ## --- Container images -----------------------------------------------------
 
-build: build-api build-web
+build: build-api build-worker build-web
 
 build-api:
 	$(CONTAINER_ENGINE) build -t $(API_IMAGE):$(TAG) \
@@ -298,15 +309,24 @@ build-api:
 		--build-arg LUMINARY_EMBEDDING_MODEL=$(LUMINARY_EMBEDDING_MODEL) \
 		-f api/Containerfile api
 
+build-worker:
+	$(CONTAINER_ENGINE) build -t $(WORKER_IMAGE):$(TAG) \
+		--build-arg LUMINARY_FLORENCE_MODEL=$(LUMINARY_FLORENCE_MODEL) \
+		--build-arg LUMINARY_EMBEDDING_MODEL=$(LUMINARY_EMBEDDING_MODEL) \
+		-f api/Containerfile.worker api
+
 build-web:
 	$(CONTAINER_ENGINE) build -t $(WEB_IMAGE):$(TAG) -f web/Containerfile web
 
 images: build
 
-push: push-api push-web
+push: push-api push-worker push-web
 
 push-api:
 	$(CONTAINER_ENGINE) push $(API_IMAGE):$(TAG)
+
+push-worker:
+	$(CONTAINER_ENGINE) push $(WORKER_IMAGE):$(TAG)
 
 push-web:
 	$(CONTAINER_ENGINE) push $(WEB_IMAGE):$(TAG)

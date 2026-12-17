@@ -97,20 +97,56 @@ admin-only — see "Authentication" under Configuration and
 | GET    | `/api/photos/{id}/thumbnail`| Thumbnail JPEG (served from Postgres) |
 | GET    | `/api/photos/{id}/original` | Original file, streamed from the photos backend (a video honours `Range`, answering `206`) |
 | DELETE | `/api/photos/{id}`          | Remove a photo from the index only — does not touch the source file |
-| POST   | `/api/sync`                 | Start a background reconciliation of the Postgres index against the configured photos backend (insert rows for new files, update rows for changed files, delete rows for files no longer present) |
-| GET    | `/api/sync/status`          | Progress of the current/last sync: `{status, processed, total, inserted, updated, deleted, failed, error}` |
 | POST   | `/api/chat`                 | Chat with no photo open — same request/response as below; this is how the library is searched |
 | POST   | `/api/photos/{id}/chat`     | Chat with a photo open — `{message, history, search_list}` → a streamed `application/x-ndjson` body of events (tool calls as they happen, the reply, boxes, search results); see "Chat and search" below |
 
-`POST /api/sync` is the only way photos enter the index — point
-`LUMINARY_PHOTOS_URI` at a directory (recursively scanned for files with a
-common image extension: jpg/jpeg/png/gif/webp/bmp/tif/tiff/heic/heif) and
-call this to index what's there. It returns immediately; the reconciliation
-runs in a background thread (concurrently across files, since backends like
-S3/SMB/NFS are network-bound) and `GET /api/sync/status` is polled for
-progress. Only one sync runs at a time — calling `POST /api/sync` while one
-is already in flight just returns its current status rather than starting
-another.
+### The worker: every background job
+
+The API does not run background jobs and keeps no job state, so it can be
+scaled out. (The one exception, for now, is the Manage page's **Identify
+Duplicates**, whose progress and result live in the memory of the API replica
+that ran it.) Everything else runs in a separate, slimmer **worker** container
+(`api/Containerfile.worker`; `make build-worker`) that does its work once and
+exits. Start it from a shell script, by hand or from any scheduler:
+
+```bash
+bin/luminary-worker.sh                  # the whole chain, then exit
+bin/luminary-worker.sh sync             # just the library sync
+bin/luminary-worker.sh sync trips       # several steps, in the order given
+bin/luminary-worker.sh faces --full     # destructive full face refresh
+bin/luminary-worker.sh pets --rescan    # scan every photo for pets again
+bin/luminary-worker.sh --list           # the steps and what they do
+```
+
+Every argument goes to the container unchanged (`podman run luminary-worker
+<args>`); with none it runs the default chain: `backfill` (create missing
+tables/columns, fill derived columns), `sync` (the only way photos enter the
+index: scans `LUMINARY_PHOTOS_URI` for jpg/jpeg/png/gif/webp/bmp/tif/tiff/
+heic/heif, and movies, inserting new files, updating changed ones, dropping
+rows for files that are gone), `locations`, `trips`, `pets`, `faces`
+(incremental matching), `descriptions`. A step that fails stops the chain
+(`--keep-going` runs the rest). `--full` (faces) and `--rescan` (pets) must
+name their step: the destructive full face refresh is never implied by the
+default chain.
+
+`bin/luminary-worker.sh` is configured by environment variables (image,
+container engine, an env file, a read-only photos mount: see the header of the
+script) and passes the container's exit code straight through:
+
+| Exit | Meaning |
+|------|---------|
+| 0    | everything ran and completed |
+| 1    | a step failed outright (the log names it; `--keep-going` still ends with 1) |
+| 2    | bad arguments |
+| 3    | everything ran, but some files could not be processed (named in warnings) |
+| 75   | another worker is already running (a Postgres advisory lock; nothing was done) |
+| 130 / 143 | stopped by SIGINT / SIGTERM; the job stops cleanly at its next checkpoint |
+
+The log goes to stdout/stderr: a line per step start and result with timings,
+a progress line every `LUMINARY_WORKER_PROGRESS_SECONDS` (default 30; 0 =
+off), per-file warnings with the path and traceback, and a final summary.
+Locally, `make run-worker ARGS="sync trips"` runs the same thing against the
+dev database without a container.
 
 ### Data safety
 
@@ -124,7 +160,7 @@ library on NFS/SMB/S3:
   writing.
 - `DELETE /api/photos/{id}` only deletes the Postgres row for that photo.
   If the source file is still there, the next sync re-indexes it.
-- `POST /api/sync` only reads from the backend (`fs.find`/`fs.info`/
+- The worker's `sync` only reads from the backend (`fs.find`/`fs.info`/
   `fs.open(..., "rb")`) to build the index; it never calls a write, delete,
   or directory-creation method on it.
 
@@ -235,7 +271,7 @@ so it accepts any of the following:
 | Explicit local    | `file:///data/photos`                   | Same as above, spelled out               |
 | Amazon S3         | `s3://my-bucket/photos`                 | Credentials via standard AWS env vars/IAM role |
 | SMB/CIFS          | `smb://user:pass@server/share/photos`   | Pure-Python client, no OS-level mount needed |
-| HTTP(S)           | `https://host/photos`                   | Read-only, and `POST /api/sync` needs directory-listing support, which plain HTTP(S) servers generally don't have |
+| HTTP(S)           | `https://host/photos`                   | Read-only, and the worker's `sync` needs directory-listing support, which plain HTTP(S) servers generally don't have |
 
 ### Database
 
@@ -488,7 +524,7 @@ wheels; for `cuda`, build it with
 
 ### Face detection
 
-`POST /api/sync` detects faces in each indexed photo via facenet-pytorch's
+The worker's `sync` detects faces in each indexed photo via facenet-pytorch's
 MTCNN (see `face_detection.py`'s module docstring) — a separate step from
 the manual/automatic face *tagging* covered elsewhere in this README. Two
 tunables:
@@ -570,13 +606,10 @@ Like `latitude`/`longitude` themselves, `location_name` is only
 (re)computed when a photo is newly indexed or its file content changes
 during sync — there's no automatic backfill for photos already indexed
 before a geocoding-related setting (`LUMINARY_GEOCODE_ZOOM`, or the set of
-address fields `geocode.py` looks at) changed. The management page's
-**Refresh Locations** button (`POST /api/locations/refresh`, polled via
-`GET /api/locations/refresh/status`) re-geocodes every photo that already
-has GPS coordinates, picking up that new result — same background-job
-shape as "Refresh Faces"/"Refresh Descriptions" (own thread, progress
-polling, `idle`/`running`/`completed`/`error`), and subject to the same
-one-request-per-second cap against the public Nominatim instance above.
+address fields `geocode.py` looks at) changed. The worker's
+`locations` step (`bin/luminary-worker.sh locations`) re-geocodes every photo
+that already has GPS coordinates, picking up that new result — subject to the
+same one-request-per-second cap against the public Nominatim instance above.
 
 ### Albums
 
@@ -681,10 +714,9 @@ you lived there — add a second one when you move), or enter your own; once
 you have, only those are used. Removing the last one lets detection take over
 again. Changing a home rebuilds trips.
 
-Trips are rebuilt after every sync and Refresh Locations, and on demand with
-the management page's **Rebuild Trips** button (`POST /api/trips/refresh`,
-polled via `GET /api/trips/refresh/status`). Names use the place names from
-geocoding, so they get better after **Refresh Locations**.
+Trips are rebuilt after every sync and `locations` run, by the worker's own
+`trips` step, and immediately (in the request) when a home changes. Names use
+the place names from geocoding, so they get better after a `locations` run.
 
 | Variable                          | Default | Purpose                                                                 |
 |-----------------------------------|---------|-------------------------------------------------------------------------|
@@ -703,8 +735,8 @@ tune them against your own library.
 Cats and dogs are detected while indexing (`pet_detection.py`; turn it off
 with `LUMINARY_PET_DETECTION=0`) and tagged like people — add a *pet* in the
 photo viewer or on the Manage page, then right-click a cyan box. Photos
-indexed before this existed aren't re-scanned by sync; the management page's
-**Scan for Pets** button (`POST /api/pets/refresh`) backfills them. It only
+indexed before this existed aren't re-scanned by sync; the worker's `pets` step
+backfills them. It only
 adds pet boxes — people and their tags are never touched — and re-running it
 does nothing for photos it has already scanned.
 
@@ -763,16 +795,14 @@ No separate configuration beyond `LUMINARY_OPENAI_API_KEY`/`_MODEL`/
 `_BASE_URL` (see "Photo chat" above) — if those aren't set, description
 enrichment just never runs, the same as the openai chat backend itself.
 
-The management page's **Refresh Descriptions** button
-(`POST /api/descriptions/refresh`, polled via
-`GET /api/descriptions/refresh/status`) is the bulk equivalent of the
+The worker's `descriptions` step is the bulk equivalent of the
 individually-triggered recomputation above: it regenerates `description`
 for every photo in the library, not just ones whose underlying facts just
 changed. Use it after changing `enrich.py`'s prompt (e.g. wanting more
 detail than existing rows were generated with) or after configuring the
 `openai` backend for the first time on a library that was synced before
-it was available. Same background-job shape as "Refresh Faces"
-(own thread, progress polling, `idle`/`running`/`completed`/`error`).
+it was available. It rewrites every photo through the LLM, so it
+is the slowest step of the default chain.
 
 ### Similarity search (description embeddings)
 
@@ -996,9 +1026,9 @@ this repository and self-heal any drift.
   Run `npm audit` in `web/` periodically and upgrade when a non-breaking fix
   lands.
 - Photo metadata now lives in Postgres, which multiple API replicas could
-  share, but `api.replicaCount > 1` still isn't supported: `sync.py`'s
-  in-flight progress (`sync.progress`) and background thread are in-memory,
-  per-process state, not backed by the database. Each connection is also a
+  share, and the API no longer runs sync or any other job, but
+  `api.replicaCount > 1` still isn't fully supported: the duplicate search's
+  progress and finished CSV are in-memory, per-replica state. Each connection is also a
   fresh, unpooled Postgres connection per call — fine at this project's
   scale, but a connection pool would be the first thing to add alongside
   multi-replica support.

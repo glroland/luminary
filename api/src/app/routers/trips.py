@@ -11,7 +11,6 @@ from ..models import (
     TripMergeRequest,
     TripPhotoIds,
     TripPhotosRequest,
-    TripRefreshStatus,
     TripSplitRequest,
     TripUpdate,
 )
@@ -38,16 +37,6 @@ def create_trip(body: TripCreate) -> dict:
 def merge_trips(body: TripMergeRequest) -> dict:
     """Merge into whichever of them started first, which keeps its id."""
     return trips.merge_trips(body.trip_ids)
-
-
-@router.post("/trips/refresh", response_model=TripRefreshStatus)
-def refresh_trips() -> dict:
-    return trips.start_refresh()
-
-
-@router.get("/trips/refresh/status", response_model=TripRefreshStatus)
-def get_refresh_status() -> dict:
-    return trips.progress.snapshot()
 
 
 @router.get("/trips/{trip_id}", response_model=Trip)

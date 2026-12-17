@@ -14,7 +14,7 @@ def _insert_photo(photo_id, filename="sample.jpg"):
 
 
 def test_refresh_status_defaults_to_idle(client):
-    status = client.get("/api/descriptions/refresh/status").json()
+    status = enrich.progress.snapshot()
     assert status == {"status": "idle", "processed": 0, "total": 0, "updated": 0, "error": None}
 
 

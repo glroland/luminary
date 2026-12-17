@@ -16,7 +16,7 @@ explicit, direct requirement, not an incidental design choice — treat any
 change that would add a write/delete/mkdir call against that backend as a
 regression to flag, not a reasonable refactor. See storage.py's and sync.py's
 module docstrings and README's "Data safety" section. The only way photos
-enter the index is `POST /api/sync` scanning what's already there.
+enter the index is the worker's `sync` step scanning what's already there.
 
 **Hard invariant: the slideshow API (`/api/remote/*`, contract in
 `docs/slideshow-openapi.json`) does not change.** Its clients (the Android
@@ -32,8 +32,9 @@ response always being JPEG, the meaning of `exclude`/`max_width`/`max_height`/
 token throttle, `web/nginx.conf.template` and the Helm Route. If a task seems to
 need such a change, stop and say so.
 
-Two independently deployable components, each its own container image,
-deployed together via Helm/ArgoCD on OpenShift:
+Three independently deployable pieces, each its own container image (the
+first two deployed together via Helm/ArgoCD on OpenShift; the worker is run
+from a shell script, never by Kubernetes — see "The worker" below):
 
 - **`web/`** — React SPA (Vite). In production, served as a static bundle by
   unprivileged nginx, which also reverse-proxies `/api/*` to the API service
@@ -44,8 +45,54 @@ deployed together via Helm/ArgoCD on OpenShift:
   originals are read from wherever `LUMINARY_PHOTOS_URI` points (a PVC/NFS
   mount in the cluster, or S3/SMB/HTTP) and never written back to.
 
-The two components only know about each other through the `/api` HTTP
-contract — no shared code, no shared types.
+- **worker** (`api/Containerfile.worker`, entrypoint `app/worker.py`) — every
+  long-running background job, run once from the command line and then exit.
+
+`web/` and `api/` only know about each other through the `/api` HTTP
+contract — no shared code, no shared types. The worker shares `api/src/app/`
+with the API (same modules, separate requirements and image).
+
+## The worker (background jobs)
+
+**The API runs no background job and holds no job state** (goal: it scales
+horizontally), with one deliberate exception: the duplicate search
+(`duplicates.py`, Manage page's "Identify Duplicates"), whose progress and
+finished CSV are still in the memory of the replica that ran it. Everything else
+— `backfill`, `sync`, `locations`, `trips`, `pets`, `faces`, `descriptions` — is
+a step of `python -m app.worker [step ...] [--full] [--rescan] [--keep-going]
+[--list]`, run through `bin/luminary-worker.sh` (which runs the image and
+propagates its exit code; any arguments go straight to the container, none =
+the whole chain). There are **no** `/api/sync`, `/api/*/refresh` or
+`/api/*/refresh/status` routes any more, and no Refresh buttons on the Manage
+page; do not add either back.
+
+- Default chain order: `backfill, sync, locations, trips, pets, faces,
+  descriptions` (`worker.DEFAULT_CHAIN`). Sync no longer chains face matching
+  itself (the old `_trigger_face_refresh` is gone); the worker's `faces` step
+  does. `--full` (destructive) and `--rescan` are refused unless `faces`/`pets`
+  is named explicitly. A failed step stops the chain unless `--keep-going`.
+- Exit codes are a contract for schedulers: 0 ok, 1 step failed, 2 usage, 3 done
+  but `sync.failed > 0`, 75 another worker holds the lock, 128+n signal.
+  `tests/test_worker.py` pins them.
+- One worker at a time: a Postgres `pg_try_advisory_lock` on a dedicated
+  connection (not the pool, so the "no session state" rule for the API's pool
+  doesn't apply). Inside the process the job modules are unchanged: `start_*()`
+  claims the in-process `jobs.py` slot, runs in its own thread, and the worker
+  polls `progress.snapshot()` (logging every `LUMINARY_WORKER_PROGRESS_SECONDS`).
+  SIGINT/SIGTERM call `jobs.request_cancel()`; the job stops at its next
+  checkpoint (cancelled sync still skips `_delete_missing`).
+- `backfill_data()` (see below) runs as the worker's first step, not in the API
+  lifespan. A home change (`trips.rebuild_after_home_change`) rebuilds trips
+  inline in the request instead of starting a job.
+- Images: `api/Containerfile` (no ffmpeg, no torchvision/facenet-pytorch, models:
+  Florence-2, embedding, reranker) and `api/Containerfile.worker` (ffmpeg, face
+  and pet models, no reranker/uvicorn/mlflow). Requirements are split
+  (`requirements.txt` / `requirements-worker.txt`; dev installs both);
+  `download_models.py [api|worker|all]` picks the model list. The API still
+  loads torch for semantic search, rerank, `locate_object` and the embedding on
+  tagging — it is slimmer, not torch-free.
+- Tests drive the jobs through the modules (`conftest.py`'s `sync_and_wait` etc.
+  call `start_*()` and poll `progress`), since the routes are gone.
 
 ## Commands
 
@@ -58,7 +105,10 @@ make test-web    # cd web && npm run test
 make lint        # eslint on web/src (no Python linter configured)
 make run-api     # uvicorn --reload on :8080 (PYTHONPATH=api/src)
 make run-web     # vite dev server on :5173, proxies /api -> :8080
-make build       # builds luminary-api and luminary-web container images
+make build       # builds luminary-api, luminary-worker and luminary-web container images
+make build-worker # just the worker image (api/Containerfile.worker)
+make run-worker ARGS="sync trips" # the worker locally, against the dev database (no ARGS = whole chain)
+bin/luminary-worker.sh [step ...] # runs the worker container; exit code = result (see "The worker")
 make db          # provisions the Postgres database + role + tables (db/)
 make db-recreate # drops and recreates them
 make db-drop     # drops them
@@ -339,8 +389,8 @@ Postgres) lives in `storage.py`/`sync.py`:
   schema-only (fast, idempotent DDL) and is the only database work the
   lifespan does before the app starts serving; row-level backfills for
   columns added later (`faces.tag_source`, `photos.face_detection_done`)
-  live in `backfill_data()`, which `main.py`'s lifespan starts on a
-  background thread (`start_backfill()`) and which commits in batches of
+  live in `backfill_data()`, which is the **worker's** first step (the API no
+  longer starts it) and which commits in batches of
   `BACKFILL_BATCH_SIZE`. Don't put a per-row `UPDATE` back in `init_db()`.
   When one ran inline there, a large library's first startup outlasted the
   liveness probe. The pod was killed mid-transaction, the work rolled back,
@@ -354,7 +404,7 @@ Postgres) lives in `storage.py`/`sync.py`:
   a fixed set of image extensions (`sync.IMAGE_EXTENSIONS`) so non-photo
   files in a real, messy library (sidecar files, `.DS_Store`, etc.) don't
   get indexed as broken photos. Read-only like `storage.py` — see
-  `routers/sync.py`'s `POST /api/sync` / `GET /api/sync/status` and the
+  the worker's `sync` step (`worker.py`) and the
   README's "Data safety" section. `filename` (the path relative to the
   photos root) is the correlation key between a discovered file and its DB
   row; a file is "unchanged" if its size matches the DB row, "updated"
@@ -615,9 +665,11 @@ cached) is also per-pod, in-memory state — same caveat.
   stay a synchronous `GET /api/photos/duplicates/csv?mode=exact` — a single
   indexed `GROUP BY`, fast enough. Read-only, Postgres only.
 
-- `jobs.py` is the **single job slot** shared by the seven long-running
-  background jobs (`sync.py`, `recognition.py`, `enrich.py`, `geocode.py`,
-  `pets.py`, `trips.py`, `duplicates.py`).
+- `jobs.py` is the **single job slot** (per process) shared by the seven
+  long-running background jobs (`sync.py`, `recognition.py`, `enrich.py`,
+  `geocode.py`, `pets.py`, `trips.py`, `duplicates.py`). In the worker process
+  it is the in-process guard under the Postgres lock; in the API only
+  `duplicates.py` ever claims it.
   Each `start_*()` calls `jobs.try_claim(kind)` first, which raises
   `jobs.JobBusy` (→ `409` via `main.py`) if *any* job holds the slot, then
   runs through `jobs.run_in_thread`. Cancellation is cooperative:
@@ -631,10 +683,9 @@ cached) is also per-pod, in-memory state — same caveat.
   sync skips `_delete_missing` (never delete rows after a partial scan); a
   cancelled full face refresh leaves un-reached photos' faces/tags alone
   and skips the description re-enrich for photos it had already wiped
-  (Refresh Descriptions fixes those). `sync._trigger_face_refresh` runs
-  after the sync's own `finish()` released the slot, and tolerates `JobBusy`.
-  `GET /api/jobs` (`routers/jobs.py`) returns `{active, cancelling}` plus
-  all seven progress snapshots — the one thing the web UI polls. New
+  (the `descriptions` step fixes those).
+  `GET /api/jobs` (`routers/jobs.py`) returns `{active, cancelling,
+  duplicates}` — only the duplicate search, the one thing the web UI polls. New
   background jobs must claim the slot the same way; `conftest.py` calls
   `jobs.reset()`.
 
@@ -1346,8 +1397,7 @@ cached) is also per-pod, in-memory state — same caveat.
   (always rendered, `aria-expanded`) plus a `position: fixed` panel+
   backdrop that only exist when open (`sidebar-open` class slides it in via
   `transform`; clicking the backdrop closes it). Contains, top to bottom:
-  the Refresh control (`SyncStatus.jsx` — moved here from the header, see
-  below), a directory tree built from `photos` by `buildTree()` (a nested
+  a directory tree built from `photos` by `buildTree()` (a nested
   `{children: {name: node}}` structure derived purely from each photo's
   `filename` — there's no dedicated directory concept in the API) rendered
   via `DirectoryTree.jsx`, and a "Manage" link at the bottom that calls
@@ -1413,47 +1463,22 @@ cached) is also per-pod, in-memory state — same caveat.
   make-a-trip-by-date-range form, and dismissed trips with Restore. It reloads
   when a trips job ends, because detection replaces unconfirmed homes.
 
-- `SyncStatus.jsx` itself is unchanged by the above move: it renders a
-  plain button when idle, or (while a backend sync is running/just
-  finished) a small progress bar polled from `GET /api/sync/status` every
-  second. Clicking it calls `POST /api/sync` and sets local state to show
-  the progress UI immediately — redundant with the fact that the backend
-  response already reports `"running"` synchronously (see `sync.py`'s
-  `try_start()`), but it saves one round-trip before the UI updates. On
-  `"completed"` it refetches the photo list; either terminal state
-  (`"completed"`/`"error"`) is shown briefly then cleared back to the
-  button. `App.jsx` also checks sync status once on mount so a page reload
-  mid-sync resumes polling instead of losing the progress UI.
-- **Job status is server-wide.** `App.jsx` polls `GET /api/jobs` (1s while
-  any job is active or the Manage page is open; once on mount otherwise)
-  and hands the snapshot to `ManagementPage.jsx` as `jobs`; there is no
-  per-job client polling any more, so every browser shows the same running
-  job. `JobControl.jsx` renders one job: start button (disabled while a
-  *different* job runs), or — when its job is the active one — "Cancel"
-  (`POST /api/jobs/cancel`) plus the progress bar, or a disabled
-  "Cancelling" until the server releases the slot, then the start button
-  again. `owns` splits the `faces` kind between the post-sync matching
-  (next to Refresh, `!full`) and the danger-zone Full Face Refresh. "Done"
-  text shows ~2s after the page sees a job end; errors stay until the next
-  run. `App.jsx` reloads the photo list when it sees a sync end.
+- **Job status.** Only the duplicate search is a job the web app starts.
+  `App.jsx` polls `GET /api/jobs` (1s while it runs or the Manage page is open)
+  and hands the snapshot to `ManagementPage.jsx` as `jobs`. `JobControl.jsx`
+  renders it: start button, or "Cancel" (`POST /api/jobs/cancel`) plus the
+  progress bar, then a disabled "Cancelling" until the server releases the slot.
+  "Done" text shows ~2s after the page sees the job end; errors stay until the
+  next run. There is no Refresh/sync button anywhere (the sidebar's old one and
+  `SyncStatus.jsx` are gone): the Manage page just says the other jobs run from
+  `bin/luminary-worker.sh`. Photos indexed by a worker run show up on the next
+  page load.
 - `ManagementPage.jsx` (reached via the sidebar's "Manage" link,
   `view === "manage"` in `App.jsx`) is the individuals catalog's full
-  CRUD surface, plus "Full Face Refresh" (`recognition.py`'s backend — see its
-  CLAUDE.md entry above), "Refresh Descriptions" (`enrich.py`'s backend),
-  and "Refresh Locations" (`geocode.py`'s backend, `POST
-  /api/locations/refresh` — re-geocodes every photo that already has GPS
-  coordinates, since there's no automatic backfill for `location_name`
-  the way there isn't one for `latitude`/`longitude`), and "Scan for Pets"
-  (`pets.py`'s backend, `POST /api/pets/refresh` — the non-destructive pet
-  backfill for photos indexed before pets existed; its progress shows
-  `found`, not `updated`). The buttons
-  live together in the "Refresh metadata" section at the top of the page
-  and share the same status-polling/progress-bar shape (own
-  `*RefreshStatus` state + poll-interval ref per job, reusing
-  `SyncStatus.jsx`'s `.sync-status`/`.sync-progress-track`/
-  `.sync-progress-fill` CSS classes rather than the component itself,
-  since each needs its own button text) -- copy one of the three if a
-  fourth such button is ever added, don't reinvent the polling loop. An
+  CRUD surface, plus the duplicate search (see above), tags, groups, trips
+  homes (`TripsManagement.jsx`, no Rebuild button: the worker's `trips` step does
+  it) and purge. The refresh buttons (sync, descriptions, locations, pets, trips,
+  full face refresh) were removed when those jobs moved to the worker. An
   add-person form, then one `<li>` per
   individual: a chevron toggles its accordion open (lazily fetching
   `GET /api/individuals/{id}/faces` the first time, cached afterward in
@@ -1464,16 +1489,7 @@ cached) is also per-pod, in-memory state — same caveat.
   `TaggedFace.tag_source` drives a small "auto" badge — as a clickable
   thumbnail (`onNavigateToPhoto(face.photo_id)`, bubbling up to `App.jsx`)
   plus a small "×" remove button that untags (`DELETE /api/faces/{id}/tag`)
-  without deleting the underlying detection. "Full Face Refresh" (and the sync-triggered match) polls
-  `GET /api/faces/refresh/status` every second exactly like `SyncStatus.jsx`
-  polls sync status (same shape, reusing its `.sync-status`/
-  `.sync-progress-track`/`.sync-progress-fill` CSS classes rather than the
-  component itself, since the button needs different text); on
-  `"completed"` it calls `reloadAfterRefresh()`, which re-fetches the
-  individuals list and every accordion that's *ever* been expanded this
-  page visit (not just currently-expanded ones — simpler than tracking
-  that precisely, and collapsed-and-never-opened accordions fetch fresh on
-  next expand regardless).
+  without deleting the underlying detection.
 - Tests mock the API client module rather than hitting a real server (see
   `App.test.jsx`) to cover loading, empty, populated, error, and sync-progress
   states; the sync-progress test uses fake timers (`vi.useFakeTimers()` +

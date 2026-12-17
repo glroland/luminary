@@ -70,44 +70,22 @@ describe("App", () => {
     });
   });
 
-  it("starts a sync from the Refresh button and reflects the shared job status through to completion", async () => {
+  it("has no Refresh or sync control on the Manage page: those jobs run in the worker", async () => {
     vi.spyOn(client, "fetchPhotos").mockResolvedValue([]);
-    vi.spyOn(client, "startSync").mockResolvedValue({ status: "running" });
-
-    const syncDone = { status: "completed", processed: 10, total: 10, inserted: 10, updated: 0, deleted: 0, failed: 0, error: null };
-    const jobsMock = vi.spyOn(client, "fetchJobs");
-    jobsMock.mockResolvedValueOnce(IDLE_JOBS); // initial mount check
-    jobsMock.mockResolvedValueOnce(IDLE_JOBS); // Manage page opened
-    jobsMock.mockResolvedValueOnce({ ...IDLE_JOBS, active: "sync", sync: { ...syncDone, status: "running", processed: 4 } });
-    jobsMock.mockResolvedValue({ ...IDLE_JOBS, sync: syncDone });
+    vi.spyOn(client, "fetchJobs").mockResolvedValue(IDLE_JOBS);
 
     render(<App />);
     await waitFor(() => {
       expect(screen.getByText(/no photos yet/i)).toBeInTheDocument();
     });
-
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-
-    // Refresh lives on the Manage page -- navigate there like a user would.
     fireEvent.click(screen.getByRole("button", { name: "Manage" }));
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /^refresh$/i }));
-      await Promise.resolve();
-    });
-    expect(client.startSync).toHaveBeenCalled();
-
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-    expect(screen.getByText(/syncing 40%/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-    // Anchored: the Manage page's own copy also contains "done" ("cannot be undone").
-    expect(screen.getByText(/^done$/i)).toBeInTheDocument();
-    expect(client.fetchPhotos).toHaveBeenCalledTimes(2);
-
-    await act(() => vi.advanceTimersByTimeAsync(2500));
-    expect(screen.getByRole("button", { name: /^refresh$/i })).toBeEnabled();
+    expect(await screen.findByText(/luminary-worker\.sh/)).toBeInTheDocument();
+    for (const name of ["Refresh", "Refresh Descriptions", "Refresh Locations", "Scan for Pets", "Rebuild Trips", "Full Face Refresh"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    // The duplicate search is the one job the page still starts.
+    expect(screen.getByRole("button", { name: "Identify Duplicates" })).toBeEnabled();
   });
 
   it("narrows the grid to an individual's tagged photos when selected in the sidebar", async () => {

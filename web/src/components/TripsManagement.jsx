@@ -11,8 +11,7 @@ import {
 } from "../api/client.js";
 import { formatTripRange } from "../trips.js";
 
-const REBUILD_LATER =
-  "Another job was running, so trips were not rebuilt. Run Rebuild Trips when it has finished.";
+const REBUILD_FAILED = "Trips could not be rebuilt just now; the next worker run rebuilds them.";
 
 function describeHome(home) {
   const place = [home.city, home.state, home.country].filter(Boolean).join(", ");
@@ -94,10 +93,10 @@ function HomeForm({ initial = blank, submitLabel, onSubmit, onCancel }) {
 
 // The Manage page's trips section: where home is (detected, then confirmed
 // or entered by the user -- see trips.py), trips made by hand, and dismissed
-// trips with a way to bring them back. The Rebuild Trips button is passed in as
-// `rebuildControl` (it needs the page's job plumbing). `onTripsChanged` tells App.jsx to reload the
+// trips with a way to bring them back. Trip detection itself runs in the worker
+// (`trips` step); a home change rebuilds inline. `onTripsChanged` tells App.jsx to reload the
 // sidebar's trip list.
-export default function TripsManagement({ jobs, onTripsChanged = () => {}, rebuildControl = null }) {
+export default function TripsManagement({ onTripsChanged = () => {} }) {
   const [homes, setHomes] = useState(null);
   const [dismissed, setDismissed] = useState(null);
   const [error, setError] = useState(null);
@@ -118,15 +117,6 @@ export default function TripsManagement({ jobs, onTripsChanged = () => {}, rebui
 
   useEffect(load, [load]);
 
-  // Detection replaces the detected homes on every run, so look again when a
-  // trips rebuild (ours, a sync's, anyone's) has just ended.
-  const running = jobs?.active === "trips";
-  const wasRunning = useRef(false);
-  useEffect(() => {
-    if (wasRunning.current && !running) load();
-    wasRunning.current = running;
-  }, [running, load]);
-
   // Runs one change, then reloads. Errors show in the section and are
   // rethrown so a form can stay open.
   async function change(action, done) {
@@ -134,7 +124,7 @@ export default function TripsManagement({ jobs, onTripsChanged = () => {}, rebui
     setNotice(null);
     try {
       const result = await action();
-      if (result && result.rebuild_started === false) setNotice(REBUILD_LATER);
+      if (result && result.rebuild_started === false) setNotice(REBUILD_FAILED);
       else if (done) setNotice(done(result));
       load();
       return result;
@@ -159,14 +149,12 @@ export default function TripsManagement({ jobs, onTripsChanged = () => {}, rebui
         </p>
       )}
 
-      {rebuildControl && (
-        <div className="management-refresh-row">
-          <div className="management-refresh-control">{rebuildControl}</div>
-          <p className="management-refresh-description">Finds trips: runs of photos that have both a date and GPS coordinates and were taken away
-            from home. Home is worked out from where most of your days are spent. It also runs after
-            every sync. Photos without a date or location are never placed in a trip automatically.</p>
-        </div>
-      )}
+      <p className="management-refresh-description">
+        Trips are runs of photos that have both a date and GPS coordinates and were taken away from home. Home is
+        worked out from where most of your days are spent. They are found by the worker&apos;s
+        <code> trips</code> step (part of its default run) and rebuilt straight away when you change a home. Photos
+        without a date or location are never placed in a trip automatically.
+      </p>
 
       <h3>Where home is</h3>
       <p className="management-refresh-description">
@@ -197,7 +185,7 @@ export default function TripsManagement({ jobs, onTripsChanged = () => {}, rebui
       ) : homes.length === 0 ? (
         <p className="empty-state">
           No home found yet. Home needs about a month of photos with GPS in one place in a year -- run
-          Rebuild Trips after a sync, or add one below.
+          the worker after a sync, or add one below.
         </p>
       ) : (
         <ul className="trips-homes">

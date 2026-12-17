@@ -44,7 +44,7 @@ def client(tmp_path, monkeypatch):
 
     auth_module.reset_throttle()
 
-    from app import chat, sync
+    from app import chat
     from app.database import get_connection
     from fastapi.testclient import TestClient
 
@@ -71,15 +71,6 @@ def client(tmp_path, monkeypatch):
 
     monkeypatch.setattr(chat, "_load_florence", _unconfigured)
 
-    # A successful sync now also auto-triggers recognition.py's "Refresh
-    # Faces" job (see sync.py's module docstring/_trigger_face_refresh).
-    # Left un-mocked, every sync-exercising test below would also spin up a
-    # real background face-matching run -- slow, and racy against this
-    # fixture's own per-test progress reset/table cleanup just below.
-    # Defaulted to a no-op here; the dedicated test(s) that exercise the
-    # chaining itself (test_sync.py) restore/spy on the real call.
-    monkeypatch.setattr(sync, "_trigger_face_refresh", lambda: None)
-
     # Pet detection (pet_detection.py) would load torchvision's real COCO
     # weights on the first synced photo. Off by default in tests; the ones
     # that exercise it turn it on and fake pet_detection.detect_pets.
@@ -100,14 +91,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.delenv("LUMINARY_OPENAI_MODEL", raising=False)
     monkeypatch.delenv("LUMINARY_OPENAI_BASE_URL", raising=False)
 
-    # The lifespan kicks off database.backfill_data() on a background
-    # thread; left running, it could touch rows a test inserts right after
-    # the cleanup below (e.g. flip face_detection_done before the test
-    # asserts its pre-backfill value). Tests that exercise the backfill
-    # call database.backfill_data() directly instead.
     from app import main as main_module
 
-    monkeypatch.setattr(main_module, "start_backfill", lambda: None)
     # No background connect/keepalive thread per test; tests drive
     # backend_connection directly (test_backend_connection.py).
     monkeypatch.setattr(main_module.backend_connection, "start", lambda: None)
@@ -161,90 +146,59 @@ def write_image(path, size=(10, 10), color="red", exif=None):
         image.save(path, "JPEG")
 
 
-def sync_and_wait(client, timeout=30.0):
-    client.post("/api/sync")
+def _run_and_wait(start, module, what, timeout=30.0, terminal=("completed", "error", "cancelled")):
+    """Runs one of the worker's jobs the way the worker does -- its start
+    function, then polling the module's progress until it reaches a terminal
+    status (start_*() flips to "running" synchronously, so a terminal status
+    here is always *this* run's). The API has no routes for these any more."""
+    start()
     deadline = time.monotonic() + timeout
     status = {}
     while time.monotonic() < deadline:
-        status = client.get("/api/sync/status").json()
-        # start_sync() flips status to "running" synchronously before the
-        # POST even returns (see sync.py's try_start()), so only a genuine
-        # terminal status here means *this* sync is actually done.
-        if status["status"] in ("completed", "error"):
+        status = module.progress.snapshot()
+        if status["status"] in terminal:
+            thread = getattr(module, "_thread", None)
+            if thread is not None:
+                thread.join(timeout=5)
             return status
         time.sleep(0.05)
-    raise AssertionError(f"sync did not finish in time: {status}")
+    raise AssertionError(f"{what} did not finish in time: {status}")
 
 
-def refresh_and_wait(client, timeout=30.0):
-    """Same polling pattern as sync_and_wait, for recognition.py's
-    destructive "Full Face Refresh" job (POST /api/faces/refresh?full=true)
-    -- the management page's danger-zone button. For the non-destructive,
-    incremental scope (the management page's own "Refresh Faces" button,
-    and what sync.py's post-sync trigger always uses), see
-    test_recognition.py's own `_incremental_refresh_and_wait`."""
-    client.post("/api/faces/refresh", params={"full": "true"})
-    deadline = time.monotonic() + timeout
-    status = {}
-    while time.monotonic() < deadline:
-        status = client.get("/api/faces/refresh/status").json()
-        if status["status"] in ("completed", "error"):
-            return status
-        time.sleep(0.05)
-    raise AssertionError(f"face refresh did not finish in time: {status}")
+def sync_and_wait(client=None, timeout=30.0):
+    from app import sync
+
+    return _run_and_wait(sync.start_sync, sync, "sync", timeout)
 
 
-def refresh_descriptions_and_wait(client, timeout=30.0):
-    """Same polling pattern as sync_and_wait, for enrich.py's "Refresh
-    Descriptions" job (POST /api/descriptions/refresh)."""
-    client.post("/api/descriptions/refresh")
-    deadline = time.monotonic() + timeout
-    status = {}
-    while time.monotonic() < deadline:
-        status = client.get("/api/descriptions/refresh/status").json()
-        if status["status"] in ("completed", "error"):
-            return status
-        time.sleep(0.05)
-    raise AssertionError(f"description refresh did not finish in time: {status}")
+def refresh_and_wait(client=None, timeout=30.0):
+    """The destructive "Full Face Refresh" (recognition.start_refresh(full=True)).
+    For the incremental scope see test_recognition.py's own
+    `_incremental_refresh_and_wait`."""
+    from app import recognition
+
+    return _run_and_wait(lambda: recognition.start_refresh(full=True), recognition, "face refresh", timeout)
 
 
-def refresh_locations_and_wait(client, timeout=30.0):
-    """Same polling pattern as sync_and_wait, for geocode.py's "Refresh
-    Locations" job (POST /api/locations/refresh)."""
-    client.post("/api/locations/refresh")
-    deadline = time.monotonic() + timeout
-    status = {}
-    while time.monotonic() < deadline:
-        status = client.get("/api/locations/refresh/status").json()
-        if status["status"] in ("completed", "error"):
-            return status
-        time.sleep(0.05)
-    raise AssertionError(f"location refresh did not finish in time: {status}")
+def refresh_descriptions_and_wait(client=None, timeout=30.0):
+    from app import enrich
+
+    return _run_and_wait(enrich.start_refresh, enrich, "description refresh", timeout)
 
 
-def refresh_pets_and_wait(client, timeout=30.0, rescan=False):
-    """Same polling pattern as sync_and_wait, for pets.py's "Detect Pets"
-    backfill job (POST /api/pets/refresh). Waits for any terminal status."""
-    client.post("/api/pets/refresh", params={"rescan": "true"} if rescan else None)
-    deadline = time.monotonic() + timeout
-    status = {}
-    while time.monotonic() < deadline:
-        status = client.get("/api/pets/refresh/status").json()
-        if status["status"] in ("completed", "error", "cancelled"):
-            return status
-        time.sleep(0.05)
-    raise AssertionError(f"pet backfill did not finish in time: {status}")
+def refresh_locations_and_wait(client=None, timeout=30.0):
+    from app import geocode
+
+    return _run_and_wait(geocode.start_refresh, geocode, "location refresh", timeout)
 
 
-def refresh_trips_and_wait(client, timeout=30.0):
-    """Same polling pattern as sync_and_wait, for trips.py's "Rebuild trips"
-    job (POST /api/trips/refresh)."""
-    client.post("/api/trips/refresh")
-    deadline = time.monotonic() + timeout
-    status = {}
-    while time.monotonic() < deadline:
-        status = client.get("/api/trips/refresh/status").json()
-        if status["status"] in ("completed", "error", "cancelled"):
-            return status
-        time.sleep(0.05)
-    raise AssertionError(f"trips rebuild did not finish in time: {status}")
+def refresh_pets_and_wait(client=None, timeout=30.0, rescan=False):
+    from app import pets
+
+    return _run_and_wait(lambda: pets.start_refresh(rescan=rescan), pets, "pet backfill", timeout)
+
+
+def refresh_trips_and_wait(client=None, timeout=30.0):
+    from app import trips
+
+    return _run_and_wait(trips.start_refresh, trips, "trips rebuild", timeout)

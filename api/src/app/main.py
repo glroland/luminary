@@ -7,11 +7,11 @@ from fastapi.responses import JSONResponse
 
 from . import auth, backend_connection, jobs
 from .config import get_cors_origins, get_photos_uri, redact_uri
-from .database import close_pool, init_db, start_backfill
+from .database import close_pool, init_db
 from .logging_config import configure_logging
 from .tracing import configure_tracing
 from . import trips as trips_module
-from .routers import about, albums, auth as auth_router, backend, descriptions, duplicates, faces, health, homes, individuals, jobs as jobs_router, locations, pets, photos, rejections, remote, sync, tags, trips
+from .routers import about, albums, auth as auth_router, backend, duplicates, faces, health, homes, individuals, jobs as jobs_router, photos, rejections, remote, tags, trips
 
 configure_logging()
 
@@ -21,13 +21,12 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting Luminary API; photos backend: %s", redact_uri(get_photos_uri()))
-    # Schema only (fast, idempotent DDL) -- row-level backfills run on a
-    # background thread instead, so a large library can't hold startup past
-    # the liveness probe. See database.backfill_data().
+    # Schema only (fast, idempotent DDL). Row-level backfills are the
+    # worker's first step (worker.py), never the API's: it holds no state
+    # and does no background work at startup beyond the connection keepalive.
     # Refuses to start with auth on and no usable password/secret (auth.py).
     auth.validate_config()
     init_db()
-    start_backfill()
     # Connects to the photos backend (and keeps SMB alive) on a background
     # thread -- see backend_connection.py.
     backend_connection.start()
@@ -58,8 +57,7 @@ app.add_middleware(
 
 @app.exception_handler(jobs.JobBusy)
 async def job_busy(request: Request, exc: jobs.JobBusy) -> JSONResponse:
-    # Only one background job (sync / face matching / descriptions /
-    # locations / pets / trips) runs at a time, whoever asks -- see jobs.py.
+    # Only one background job runs at a time, whoever asks -- see jobs.py.
     return JSONResponse(
         status_code=409,
         content={"detail": f"Another job is already running ({exc.active}). Wait for it to finish or cancel it."},
@@ -87,14 +85,10 @@ app.include_router(auth_router.router, prefix="/api")
 app.include_router(about.router, prefix="/api")
 app.include_router(backend.router, prefix="/api")
 app.include_router(photos.router, prefix="/api")
-app.include_router(sync.router, prefix="/api")
 app.include_router(jobs_router.router, prefix="/api")
 app.include_router(individuals.router, prefix="/api")
 app.include_router(faces.router, prefix="/api")
 app.include_router(rejections.router, prefix="/api")
-app.include_router(descriptions.router, prefix="/api")
-app.include_router(locations.router, prefix="/api")
-app.include_router(pets.router, prefix="/api")
 app.include_router(duplicates.router, prefix="/api")
 app.include_router(tags.router, prefix="/api")
 app.include_router(albums.router, prefix="/api")

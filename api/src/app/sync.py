@@ -56,12 +56,8 @@ vlm_description/thumbnail -- it piggybacks on latitude/longitude's own
 re-extraction, which itself only happens on a genuine content change, not
 on every sync of an unchanged file.
 
-A successful sync also chains straight into recognition.py's "Refresh
-Faces" job (_trigger_face_refresh, called at the end of _run_sync) --
-"Refresh" on the Manage page shouldn't need a second click to also
-auto-match any newly detected faces against already-tagged individuals.
-recognition.start_refresh()'s own try_start() guard makes this a no-op if
-a refresh is already running (e.g. a "Full Face Refresh" is in flight).
+Face matching is not chained from here: the worker (worker.py) runs it as
+the step after sync, in the default chain.
 """
 
 import asyncio
@@ -88,7 +84,6 @@ from . import (
     jobs,
     perceptual,
     pet_detection,
-    recognition,
     storage,
     trips,
     video,
@@ -898,24 +893,6 @@ def _delete_missing(existing: dict, seen: set) -> int:
     return len(missing_ids)
 
 
-def _trigger_face_refresh() -> None:
-    """Kicks off recognition.py's "Refresh Faces" job at the end of a
-    successful sync -- see this module's docstring. Isolated into its own
-    function (rather than calling recognition.start_refresh() directly from
-    _run_sync) purely so tests can monkeypatch *this* one call to a no-op
-    without having to stub out recognition.start_refresh() itself, which
-    test_recognition.py's own tests (and routers/faces.py's standalone
-    "Refresh Faces" endpoint) rely on behaving normally."""
-    try:
-        recognition.start_refresh()
-    except jobs.JobBusy:
-        # The sync's own claim is released by progress.finish() just
-        # before this runs, so this only happens if someone else started
-        # a job in that instant. Face matching is incremental and runs
-        # after every later sync too -- skipping it once is harmless.
-        logger.info("Skipping post-sync face matching: another job is already running")
-
-
 async def _run_sync() -> None:
     loop = asyncio.get_running_loop()
     try:
@@ -974,7 +951,6 @@ async def _run_sync() -> None:
             summary["failed"],
             summary["total"],
         )
-        _trigger_face_refresh()
     except Exception as exc:
         logger.exception("Sync failed")
         progress.fail(str(exc))

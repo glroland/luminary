@@ -14,7 +14,7 @@ def _insert_photo(photo_id, filename="sample.jpg", latitude=None, longitude=None
 
 
 def test_refresh_status_defaults_to_idle(client):
-    status = client.get("/api/locations/refresh/status").json()
+    status = geocode.progress.snapshot()
     assert status == {"status": "idle", "processed": 0, "total": 0, "updated": 0, "error": None}
 
 
@@ -81,5 +81,4 @@ def test_refresh_leaves_location_name_untouched_on_failure(client, monkeypatch):
 def test_refresh_ignores_a_duplicate_start_while_already_running(client, monkeypatch):
     assert geocode.progress.try_start() is True  # simulate a run already in flight
 
-    response = client.post("/api/locations/refresh")
-    assert response.json()["status"] == "running"
+    assert geocode.start_refresh()["status"] == "running"

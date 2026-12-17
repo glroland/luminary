@@ -40,7 +40,6 @@ import {
   removeTripPhotos,
   splitTrip,
   setPhotoRotation,
-  startSync,
   updateTrip,
 } from "./api/client.js";
 import { applyTheme, getStoredTheme } from "./theme.js";
@@ -150,7 +149,6 @@ export default function App() {
   // The server's one shared snapshot of every background job (see
   // GET /api/jobs) -- null until first fetched.
   const [jobs, setJobs] = useState(null);
-  const previousJobsActiveRef = useRef(null);
   const [requestedView, setView] = useState("gallery"); // "gallery" | "manage" | "faces" | "albums"
   // Only an admin may see the Manage page and only an editor (or admin) the
   // Faces page, whatever was asked for.
@@ -397,24 +395,6 @@ export default function App() {
     return () => clearInterval(timer);
   }, [jobActive, view, refreshJobs]);
 
-  // A sync finishing -- started here or in another browser -- changes the
-  // photo list.
-  useEffect(() => {
-    const previous = previousJobsActiveRef.current;
-    previousJobsActiveRef.current = jobs?.active ?? null;
-    if (previous === "sync" && jobs?.active !== "sync" && jobs?.sync?.status === "completed") {
-      loadPhotos();
-    }
-    // A sync, a location refresh and the trips job itself all rebuild trips.
-    if (
-      (previous === "sync" || previous === "locations" || previous === "trips") &&
-      jobs?.active !== previous &&
-      jobs?.[previous]?.status === "completed"
-    ) {
-      loadTrips();
-    }
-  }, [jobs, loadPhotos, loadTrips]);
-
   // Fetches the selected individual's tagged photo ids whenever the
   // selection changes -- the faces endpoint, not a bulk photos-by-person
   // one, since that's what the API already exposes (ManagementPage's
@@ -607,17 +587,6 @@ export default function App() {
     } catch {
       // Not remembered; the toggle still works for this visit.
     }
-  }
-
-  async function handleRefresh() {
-    try {
-      // POST /api/sync takes the server's single job slot before it
-      // responds (409 if any job is already running).
-      await startSync();
-    } catch (err) {
-      setError(err.message);
-    }
-    refreshJobs();
   }
 
   // Used by ManagementPage's per-face "go to the photo this was tagged
@@ -1137,7 +1106,6 @@ export default function App() {
           <ManagementPage
             jobs={jobs}
             onJobsChange={refreshJobs}
-            onRefresh={handleRefresh}
             onBack={() => {
               setView("gallery");
               // The individuals catalog may have changed (added/renamed/

@@ -43,68 +43,80 @@ def held_description_job(client, monkeypatch):
     monkeypatch.setattr(enrich, "enrich_description", blocked)
     yield gate
     gate.set()
-    _wait_for(lambda: client.get("/api/jobs").json()["active"] is None)
+    _wait_for(lambda: jobs.snapshot()["active"] is None)
 
 
 def test_jobs_status_is_idle_by_default(client):
     body = client.get("/api/jobs").json()
     assert body["active"] is None
     assert body["cancelling"] is False
-    assert body["sync"]["status"] == "idle"
-    assert body["faces"]["status"] == "idle"
-    assert body["descriptions"]["status"] == "idle"
-    assert body["locations"]["status"] == "idle"
+    # The duplicate search is the only job the API still reports.
+    assert set(body) == {"active", "cancelling", "duplicates"}
+    assert body["duplicates"]["status"] == "idle"
 
 
-def test_running_job_is_visible_to_any_client_and_blocks_every_other_job(client, held_description_job):
-    assert client.post("/api/descriptions/refresh").status_code == 200
+def test_the_worker_jobs_have_no_api_routes(client):
+    for method, path in (
+        ("post", "/api/sync"),
+        ("get", "/api/sync/status"),
+        ("post", "/api/faces/refresh"),
+        ("get", "/api/faces/refresh/status"),
+        ("post", "/api/descriptions/refresh"),
+        ("post", "/api/locations/refresh"),
+        ("post", "/api/pets/refresh"),
+        ("post", "/api/trips/refresh"),
+    ):
+        assert getattr(client, method)(path).status_code in (404, 405), path
 
-    body = client.get("/api/jobs").json()
-    assert body["active"] == "descriptions"
-    assert body["descriptions"]["status"] == "running"
+
+def test_running_job_holds_the_slot_and_blocks_every_other_job(client, held_description_job):
+    from app import geocode, recognition, sync
+
+    enrich.start_refresh()
+    assert jobs.snapshot()["active"] == "descriptions"
+    assert enrich.progress.snapshot()["status"] == "running"
 
     # Same job again, and every other kind, are refused.
-    for path in (
-        "/api/descriptions/refresh",
-        "/api/locations/refresh",
-        "/api/sync",
-        "/api/faces/refresh",
-        "/api/faces/refresh?full=true",
-    ):
-        response = client.post(path)
-        assert response.status_code == 409, path
-        assert "descriptions" in response.json()["detail"]
+    for start in (enrich.start_refresh, geocode.start_refresh, sync.start_sync, recognition.start_refresh):
+        with pytest.raises(jobs.JobBusy) as excinfo:
+            start()
+        assert excinfo.value.active == "descriptions"
 
 
 def test_cancel_stops_the_job_and_frees_the_claim(client, held_description_job):
-    client.post("/api/descriptions/refresh")
+    from app import geocode
 
-    body = client.post("/api/jobs/cancel").json()
-    assert body["active"] == "descriptions"
-    assert body["cancelling"] is True
+    enrich.start_refresh()
+
+    assert jobs.request_cancel() is True
+    assert jobs.snapshot() == {"active": "descriptions", "cancelling": True}
 
     # Still held (and still refusing others) until the job has really stopped.
-    assert client.post("/api/locations/refresh").status_code == 409
+    with pytest.raises(jobs.JobBusy):
+        geocode.start_refresh()
 
     held_description_job.set()
-    _wait_for(lambda: client.get("/api/jobs").json()["active"] is None)
+    _wait_for(lambda: jobs.snapshot()["active"] is None)
 
-    body = client.get("/api/jobs").json()
-    assert body["cancelling"] is False
-    assert body["descriptions"]["status"] == "cancelled"
-    assert body["descriptions"]["processed"] < 60
+    assert jobs.snapshot()["cancelling"] is False
+    status = enrich.progress.snapshot()
+    assert status["status"] == "cancelled"
+    assert status["processed"] < 60
 
     # Ready to run something else again.
-    assert client.post("/api/locations/refresh").status_code == 200
+    geocode.start_refresh()
+    _wait_for(lambda: geocode.progress.snapshot()["status"] == "completed")
 
 
 def test_cancel_with_nothing_running_is_harmless(client):
+    from app import geocode
+
     body = client.post("/api/jobs/cancel").json()
     assert body["active"] is None
     assert body["cancelling"] is False
     # ...and a flag left over from that doesn't cancel the next job.
-    assert client.post("/api/locations/refresh").status_code == 200
-    _wait_for(lambda: client.get("/api/jobs").json()["locations"]["status"] == "completed")
+    geocode.start_refresh()
+    _wait_for(lambda: geocode.progress.snapshot()["status"] == "completed")
 
 
 def test_cancelled_sync_skips_the_delete_missing_step(client, tmp_path):
@@ -127,12 +139,12 @@ def test_cancelled_sync_skips_the_delete_missing_step(client, tmp_path):
     asyncio.run(sync._run_sync())
 
     # Cancelled runs finish without the destructive reconcile...
-    status = client.get("/api/sync/status").json()
+    status = sync.progress.snapshot()
     assert status["status"] == "cancelled"
     with get_connection() as conn:
         assert conn.execute("SELECT count(*) AS n FROM photos").fetchone()["n"] == 2
     # ...and release the claim.
-    assert client.get("/api/jobs").json()["active"] is None
+    assert jobs.snapshot()["active"] is None
 
     # A normal sync afterwards does remove it.
     sync_and_wait(client)

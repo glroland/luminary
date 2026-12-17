@@ -117,9 +117,7 @@ def test_guest_cannot_change_anything(guest_mode_client):
         ("post", "/api/tags"),
         ("post", "/api/individuals"),
         ("post", "/api/individual-groups"),
-        ("post", "/api/sync"),
         ("post", "/api/jobs/cancel"),
-        ("post", "/api/faces/refresh"),
         ("post", "/api/trips"),
         ("post", "/api/homes"),
         ("post", "/api/trips/merge"),
@@ -143,7 +141,6 @@ def test_guest_cannot_read_manage_page_data(guest_mode_client):
     c = guest_mode_client
     for path in [
         "/api/jobs",
-        "/api/sync/status",
         "/api/homes",
         "/api/trips?status=dismissed",
         "/api/individuals/x/faces",
@@ -153,8 +150,6 @@ def test_guest_cannot_read_manage_page_data(guest_mode_client):
         "/api/duplicates/csv",
         "/api/photos/duplicates/csv",
         "/api/tags/x/photos/csv",
-        "/api/faces/refresh/status",
-        "/api/trips/refresh/status",
     ]:
         assert c.get(path).status_code == 403, path
 
@@ -467,8 +462,6 @@ def test_editor_can_correct_faces_but_not_create_individuals_or_groups(editor_cl
         ("patch", "/api/individual-groups/x"),
         ("delete", "/api/individual-groups/x"),
         ("post", "/api/tags"),
-        ("post", "/api/sync"),
-        ("post", "/api/faces/refresh"),
         ("delete", "/api/purge"),
         ("delete", "/api/photos/x"),
         ("put", "/api/photos/x/rotation"),

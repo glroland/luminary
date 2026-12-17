@@ -2,11 +2,9 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# ffmpeg (which includes ffprobe) reads movies for sync.py/video.py: poster
-# frame, duration, date and GPS. Read-only use; see docs/video-support.md.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
+# The API image is deliberately small: no ffmpeg (movies are read by the
+# worker, Containerfile.worker), no face/pet models, and none of the jobs'
+# state -- see src/app/worker.py.
 
 COPY requirements.txt ./
 
@@ -55,7 +53,7 @@ ARG LUMINARY_RERANKER_MODEL=BAAI/bge-reranker-base
 # at build time (same as the pip install above), so it has to run before
 # HF_HUB_OFFLINE is set below.
 COPY download_models.py ./
-RUN mkdir -p "$HF_HOME" "$TORCH_HOME" && python download_models.py
+RUN mkdir -p "$HF_HOME" "$TORCH_HOME" && python download_models.py api
 
 # From here on, Florence-2/the embedding model must use the cache just
 # populated above rather than silently re-downloading on the first real

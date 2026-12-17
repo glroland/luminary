@@ -105,6 +105,17 @@ def get_log_level() -> str:
     return os.environ.get("LUMINARY_LOG_LEVEL", "INFO").upper()
 
 
+def get_worker_progress_seconds() -> float:
+    """How often the worker (worker.py) logs a progress line for the step it
+    is running, in seconds; 0 turns the periodic lines off (start and result
+    lines are always logged). Default 30."""
+    raw = os.environ.get("LUMINARY_WORKER_PROGRESS_SECONDS", "30")
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return 30.0
+
+
 def redact_uri(uri: str) -> str:
     """Strip embedded credentials (e.g. ``smb://user:pass@host/...``) from a
     URI so it's safe to put in logs."""

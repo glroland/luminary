@@ -1,0 +1,65 @@
+# The Luminary worker image: every background job (sync, faces, pets,
+# locations, trips, descriptions) run once from the command line, then exit.
+# See src/app/worker.py and bin/luminary-worker.sh. Separate from the API
+# image (Containerfile) so that one stays small and stateless.
+#
+#   podman build -t luminary-worker -f Containerfile.worker .     (from api/)
+#   podman run --rm --env-file ... luminary-worker                # whole chain
+#   podman run --rm --env-file ... luminary-worker faces --full   # one step
+FROM python:3.12-slim
+
+WORKDIR /app
+
+# ffmpeg (which includes ffprobe) reads movies for sync.py/video.py: poster
+# frame, duration, date and GPS. Read-only use; see docs/video-support.md.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-worker.txt ./
+
+# See Containerfile: torch/torchvision come from PyTorch's CPU wheel index
+# first, at the versions requirements-worker.txt pins.
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir --index-url "$TORCH_INDEX_URL" \
+        $(grep -E '^(torch|torchvision)==' requirements-worker.txt) \
+    && pip install --no-cache-dir -r requirements-worker.txt
+
+COPY src/ ./src/
+
+# Model caches, as in the API image. The worker bakes Florence-2 (captions),
+# the embedding model, facenet-pytorch's vggface2 weights, the pet detector
+# and DINOv2; it has no reranker.
+ENV HF_HOME=/opt/model-cache/huggingface \
+    TORCH_HOME=/opt/model-cache/torch
+ARG LUMINARY_FLORENCE_MODEL=microsoft/Florence-2-base
+ARG LUMINARY_EMBEDDING_MODEL=BAAI/bge-large-en-v1.5
+COPY download_models.py ./
+RUN mkdir -p "$HF_HOME" "$TORCH_HOME" \
+    && LUMINARY_FLORENCE_MODEL=${LUMINARY_FLORENCE_MODEL} LUMINARY_EMBEDDING_MODEL=${LUMINARY_EMBEDDING_MODEL} \
+       python download_models.py worker
+
+# From here on the models must come from that cache, never the network.
+ENV HF_HUB_OFFLINE=1 \
+    LUMINARY_FLORENCE_MODEL=${LUMINARY_FLORENCE_MODEL} \
+    LUMINARY_EMBEDDING_MODEL=${LUMINARY_EMBEDDING_MODEL}
+
+ARG LUMINARY_VERSION=
+ENV LUMINARY_VERSION=${LUMINARY_VERSION}
+
+# TMPDIR: a movie on a non-local backend is copied here to be probed.
+ENV PYTHONPATH=/app/src \
+    PYTHONUNBUFFERED=1 \
+    TMPDIR=/tmp
+
+RUN useradd --create-home --uid 1001 appuser \
+    && chown -R appuser:0 /app /opt/model-cache \
+    && chmod -R a+rX,g+w /app /opt/model-cache
+
+USER appuser
+
+# No arguments: the whole chain. Anything after the image name replaces CMD
+# and is handed to the worker (e.g. `faces --full`, `sync trips`, `--list`).
+# The process exit code is the result -- see src/app/worker.py.
+ENTRYPOINT ["python", "-m", "app.worker"]
+CMD []

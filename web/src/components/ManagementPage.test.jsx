@@ -225,17 +225,11 @@ describe("ManagementPage", () => {
     expect(document.querySelectorAll(".management-face-auto-badge")).toHaveLength(1);
   });
 
-  describe("background jobs (one at a time, shared by every browser)", () => {
+  describe("the duplicate search (the API's one background job)", () => {
     const idle = (extra = {}) => ({ status: "idle", processed: 0, total: 0, error: null, ...extra });
     const snapshot = (overrides = {}) => ({
       active: null,
       cancelling: false,
-      sync: idle({ inserted: 0, updated: 0, deleted: 0, failed: 0 }),
-      faces: idle({ matched: 0, full: false }),
-      descriptions: idle({ updated: 0 }),
-      locations: idle({ updated: 0 }),
-      pets: idle({ found: 0 }),
-      trips: idle({ created: 0, updated: 0, removed: 0, homes: 0 }),
       duplicates: idle({ found: 0, mode: null }),
       ...overrides,
     });
@@ -247,33 +241,12 @@ describe("ManagementPage", () => {
       vi.spyOn(client, "fetchIndividuals").mockResolvedValue([ALICE]);
     });
 
-    it("shows every start button enabled when nothing is running", async () => {
-      renderPage(snapshot());
-      await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
-      for (const name of ["Refresh", "Refresh Descriptions", "Refresh Locations", "Full Face Refresh"]) {
-        expect(screen.getByRole("button", { name })).toBeEnabled();
-      }
-      expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
-    });
-
-    it("shows a job another browser started: progress, a Cancel button, and every other start disabled", async () => {
-      renderPage(snapshot({ active: "descriptions", descriptions: running({ updated: 3 }) }));
-      await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
-
-      expect(screen.getByText(/refreshing descriptions… 40%/i)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
-      expect(screen.queryByRole("button", { name: "Refresh Descriptions" })).not.toBeInTheDocument();
-      for (const name of ["Refresh", "Refresh Locations", "Full Face Refresh"]) {
-        expect(screen.getByRole("button", { name })).toBeDisabled();
-      }
-    });
-
     it("cancels the running job, and tells the parent to re-read the jobs", async () => {
-      const after = snapshot({ active: "descriptions", cancelling: true, descriptions: running() });
+      const after = snapshot({ active: "duplicates", cancelling: true, duplicates: running({ found: 0, mode: "all" }) });
       const cancelMock = vi.spyOn(client, "cancelJob").mockResolvedValue(after);
       const onJobsChange = vi.fn();
 
-      renderPage(snapshot({ active: "descriptions", descriptions: running() }), { onJobsChange });
+      renderPage(snapshot({ active: "duplicates", duplicates: running({ found: 0, mode: "all" }) }), { onJobsChange });
       await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
 
       await act(async () => {
@@ -281,27 +254,6 @@ describe("ManagementPage", () => {
       });
       expect(cancelMock).toHaveBeenCalled();
       expect(onJobsChange).toHaveBeenCalledWith(after);
-    });
-
-    it("starts the pets backfill from its own button and reports how many pets were found", async () => {
-      const startMock = vi.spyOn(client, "refreshPets").mockResolvedValue({});
-      const onJobsChange = vi.fn();
-      const { rerender } = renderPage(snapshot(), { onJobsChange });
-      await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
-
-      fireEvent.click(screen.getByRole("button", { name: "Scan for Pets" }));
-      expect(startMock).toHaveBeenCalled();
-
-      rerender(
-        <ManagementPage
-          jobs={snapshot({ active: "pets", pets: running({ found: 2 }) })}
-          justFinished={null}
-          onBack={() => {}}
-          onNavigateToPhoto={() => {}}
-        />
-      );
-      expect(screen.getByText("Looking for pets… 40%")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Scan for Pets" })).not.toBeInTheDocument();
     });
 
     it("runs similar/all duplicate searches as a background job, then offers the finished CSV", async () => {
@@ -333,151 +285,6 @@ describe("ManagementPage", () => {
       expect(finishedMock).toHaveBeenCalled();
     });
 
-    it("shows 'Cancelling' (disabled) until the system is ready, then flips back to the start button", async () => {
-      const { rerender } = renderPage(
-        snapshot({ active: "locations", cancelling: true, locations: running() })
-      );
-      await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
-
-      expect(screen.getByRole("button", { name: "Cancelling" })).toBeDisabled();
-      expect(screen.queryByRole("button", { name: "Refresh Locations" })).not.toBeInTheDocument();
-
-      rerender(
-        <ManagementPage
-          jobs={snapshot({ locations: { ...running(), status: "cancelled" } })}
-          onBack={() => {}}
-          onNavigateToPhoto={() => {}}
-        />
-      );
-      expect(screen.getByRole("button", { name: "Refresh Locations" })).toBeEnabled();
-      expect(screen.queryByRole("button", { name: /cancelling/i })).not.toBeInTheDocument();
-    });
-
-    it("shows the outcome of a job that just ended for a moment, then clears it", async () => {
-      const { rerender } = renderPage(snapshot({ active: "descriptions", descriptions: running() }));
-      await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
-
-      vi.useFakeTimers({ shouldAdvanceTime: true });
-      await act(async () => {
-        rerender(
-          <ManagementPage
-            jobs={snapshot({
-              descriptions: { status: "completed", processed: 10, total: 10, updated: 8, error: null },
-            })}
-            onBack={() => {}}
-            onNavigateToPhoto={() => {}}
-          />
-        );
-      });
-      expect(screen.getByText(/done -- 8 updated/i)).toBeInTheDocument();
-
-      await act(() => vi.advanceTimersByTimeAsync(2500));
-      expect(screen.queryByText(/done -- 8 updated/i)).not.toBeInTheDocument();
-    });
-
-    it("starts a trips rebuild, shows its progress, and says what it did", async () => {
-      const startMock = vi.spyOn(client, "refreshTrips").mockResolvedValueOnce({});
-      const onJobsChange = vi.fn();
-      const { rerender } = renderPage(snapshot(), { onJobsChange });
-      await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
-
-      fireEvent.click(screen.getByRole("button", { name: "Rebuild Trips" }));
-      expect(startMock).toHaveBeenCalledTimes(1);
-
-      rerender(
-        <ManagementPage
-          jobs={snapshot({ active: "trips", trips: running({ created: 0, updated: 0, removed: 0, homes: 1 }) })}
-          onBack={() => {}}
-          onNavigateToPhoto={() => {}}
-        />,
-      );
-      expect(screen.getByText(/finding trips… 40%/i)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
-    });
-
-    it("says when no home was found, so no trips could be detected", async () => {
-      const { rerender } = renderPage(snapshot({ active: "trips", trips: running() }));
-      await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
-      rerender(
-        <ManagementPage
-          jobs={snapshot({ trips: { status: "completed", processed: 5, total: 5, created: 0, updated: 0, removed: 0, homes: 0, error: null } })}
-          onBack={() => {}}
-          onNavigateToPhoto={() => {}}
-        />,
-      );
-      expect(await screen.findByText(/no home location found/i)).toBeInTheDocument();
-    });
-
-    it("keeps a job's error up", async () => {
-      renderPage(snapshot({ locations: { status: "error", processed: 0, total: 0, updated: 0, error: "Nominatim unreachable" } }));
-      await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
-      expect(screen.getByText(/refresh failed: nominatim unreachable/i)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Refresh Locations" })).toBeEnabled();
-    });
-
-    it("shows the face matching a sync triggers next to Refresh, cancellable, and reloads the catalog when it ends", async () => {
-      const { rerender } = renderPage(
-        snapshot({ active: "faces", faces: running({ matched: 1, full: false }) })
-      );
-      await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
-
-      expect(screen.getByText(/matching faces… 40%/i)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
-      expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Full Face Refresh" })).toBeDisabled();
-
-      await act(async () => {
-        rerender(
-          <ManagementPage
-            jobs={snapshot({
-              faces: { status: "completed", processed: 10, total: 10, matched: 2, full: false, error: null },
-            })}
-            onBack={() => {}}
-            onNavigateToPhoto={() => {}}
-          />
-        );
-      });
-      expect(screen.getByText(/faces done -- 2 matched/i)).toBeInTheDocument();
-      expect(client.fetchIndividuals).toHaveBeenCalledTimes(2);
-    });
-
-    it("shows a running Full Face Refresh in the danger zone with its own Cancel", async () => {
-      renderPage(snapshot({ active: "faces", faces: running({ matched: 1, full: true }) }));
-      await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
-
-      expect(screen.getByText(/redetecting & matching faces… 40%/i)).toBeInTheDocument();
-      expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
-    });
-
-    it("starts a job and asks the parent to re-read the jobs; a refusal (another job running) is shown", async () => {
-      const startMock = vi.spyOn(client, "refreshLocations").mockResolvedValueOnce({});
-      const onJobsChange = vi.fn();
-      renderPage(snapshot(), { onJobsChange });
-      await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
-
-      await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Refresh Locations" }));
-      });
-      expect(startMock).toHaveBeenCalled();
-      expect(onJobsChange).toHaveBeenCalled();
-
-      startMock.mockRejectedValueOnce(new Error("Another job is already running (sync)."));
-      await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Refresh Locations" }));
-      });
-      expect(await screen.findByRole("alert")).toHaveTextContent(/another job is already running/i);
-    });
-  });
-
-  it("renders the library Refresh control (moved here from the sidebar) and calls onRefresh", async () => {
-    vi.spyOn(client, "fetchIndividuals").mockResolvedValue([]);
-    const onRefresh = vi.fn();
-
-    render(<ManagementPage onBack={() => {}} onNavigateToPhoto={() => {}} onRefresh={onRefresh} syncStatus={null} />);
-    await waitFor(() => expect(screen.getByText(/no individuals catalogued yet/i)).toBeInTheDocument());
-
-    fireEvent.click(screen.getByRole("button", { name: /^refresh$/i }));
-    expect(onRefresh).toHaveBeenCalled();
   });
 
   it("purges the database after confirming, clears the catalog, and notifies the parent", async () => {
@@ -510,52 +317,6 @@ describe("ManagementPage", () => {
     expect(window.confirm).toHaveBeenCalled();
     expect(purgeMock).not.toHaveBeenCalled();
     expect(screen.getByText("Alice")).toBeInTheDocument();
-  });
-
-  it("asks for confirmation before running 'Full Face Refresh', since it deletes all existing face tags", async () => {
-    vi.spyOn(client, "fetchIndividuals").mockResolvedValue([ALICE]);
-    const refreshMock = vi.spyOn(client, "refreshFaces").mockResolvedValue({
-      status: "running",
-      processed: 0,
-      total: 0,
-      matched: 0,
-      full: true,
-      error: null,
-    });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-
-    render(<ManagementPage onBack={() => {}} onNavigateToPhoto={() => {}} />);
-    await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Full Face Refresh" }));
-      await Promise.resolve();
-    });
-
-    expect(window.confirm).toHaveBeenCalled();
-    expect(refreshMock).toHaveBeenCalledWith(true);
-  });
-
-  it("does not run 'Full Face Refresh' when the confirmation is declined", async () => {
-    vi.spyOn(client, "fetchIndividuals").mockResolvedValue([ALICE]);
-    const refreshMock = vi.spyOn(client, "refreshFaces").mockResolvedValue({
-      status: "running",
-      processed: 0,
-      total: 0,
-      matched: 0,
-      full: true,
-      error: null,
-    });
-    vi.spyOn(window, "confirm").mockReturnValue(false);
-
-    render(<ManagementPage onBack={() => {}} onNavigateToPhoto={() => {}} />);
-    await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
-
-    fireEvent.click(screen.getByRole("button", { name: "Full Face Refresh" }));
-
-    expect(window.confirm).toHaveBeenCalled();
-    expect(refreshMock).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Full Face Refresh" })).toBeInTheDocument();
   });
 
   it("downloads a duplicates CSV when 'Identify Duplicates' is clicked", async () => {

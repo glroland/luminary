@@ -34,6 +34,17 @@ pipeline
          }
       }
 
+      stage('Create Container Image for worker')
+      {
+         steps
+         {
+            sh 'cd api ; docker build --no-cache . --file Containerfile.worker --build-arg LUMINARY_VERSION=$BUILD_NUMBER --tag luminary-worker:$BUILD_NUMBER'
+            sh 'cd api ; docker save luminary-worker:$BUILD_NUMBER > luminary-worker-dockerimage.tar'
+            step(followSymlinks: false, artifacts: 'api/luminary-worker-dockerimage.tar', $class: 'ArtifactArchiver')
+            sh 'cd api ; docker rmi luminary-worker:$BUILD_NUMBER'
+         }
+      }
+
       stage('Create Container Image for web')
       {
          steps
@@ -58,6 +69,12 @@ pipeline
                   sh 'docker rmi luminary-api:$BUILD_NUMBER'
                   sh 'docker push registry.home.glroland.com/luminary/luminary-api:$BUILD_NUMBER'
                   sh 'docker rmi registry.home.glroland.com/luminary/luminary-api:$BUILD_NUMBER'
+
+                  sh 'docker load -i api/luminary-worker-dockerimage.tar'
+                  sh 'docker tag luminary-worker:$BUILD_NUMBER registry.home.glroland.com/luminary/luminary-worker:$BUILD_NUMBER'
+                  sh 'docker rmi luminary-worker:$BUILD_NUMBER'
+                  sh 'docker push registry.home.glroland.com/luminary/luminary-worker:$BUILD_NUMBER'
+                  sh 'docker rmi registry.home.glroland.com/luminary/luminary-worker:$BUILD_NUMBER'
 
                   sh 'docker load -i web/luminary-web-dockerimage.tar'
                   sh 'docker tag luminary-web:$BUILD_NUMBER registry.home.glroland.com/luminary/luminary-web:$BUILD_NUMBER'

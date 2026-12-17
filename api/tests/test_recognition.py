@@ -164,39 +164,24 @@ def test_backfill_data_processes_every_batch(client, monkeypatch):
     assert remaining == 0
 
 
-def test_startup_does_not_wait_for_backfill(monkeypatch):
-    """The lifespan must hand row-level backfills to a background thread,
-    not run them inline -- inline, a large library's first backfill held
-    startup past the liveness probe and crash-looped the pod."""
-    import threading
-
+def test_api_startup_runs_no_backfill(monkeypatch):
+    """Row-level backfills are the worker's first step (worker.py); the API
+    starts with schema only and no background data work."""
     from fastapi.testclient import TestClient
 
-    from app import main as main_module
+    from app import database, main as main_module
 
-    release = threading.Event()
     calls = []
-
-    def slow_backfill():
-        calls.append(1)
-        release.wait(timeout=30)
-
-    def start_backfill():
-        thread = threading.Thread(target=slow_backfill, daemon=True)
-        thread.start()
-        return thread
-
-    monkeypatch.setattr(main_module, "start_backfill", start_backfill)
-    try:
-        with TestClient(main_module.app) as test_client:
-            assert test_client.get("/api/health").status_code == 200
-            assert calls == [1]
-    finally:
-        release.set()
+    monkeypatch.setattr(database, "backfill_data", lambda: calls.append(1))
+    monkeypatch.setattr(main_module.backend_connection, "start", lambda: None)
+    assert not hasattr(main_module, "start_backfill")
+    with TestClient(main_module.app) as test_client:
+        assert test_client.get("/api/health").status_code == 200
+    assert calls == []
 
 
 def test_refresh_status_defaults_to_idle(client):
-    status = client.get("/api/faces/refresh/status").json()
+    status = recognition.progress.snapshot()
     assert status == {"status": "idle", "processed": 0, "total": 0, "matched": 0, "error": None, "full": False}
 
 

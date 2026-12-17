@@ -1,22 +1,16 @@
 from fastapi import APIRouter
 
-from .. import duplicates, enrich, geocode, jobs, pets, recognition, sync, trips
+from .. import duplicates, jobs
 from ..models import JobsStatus
 
 router = APIRouter()
 
 
 def _status() -> dict:
-    # One snapshot of everything, so every open Manage page -- not just the
-    # browser that started a job -- sees what is running and how far along.
+    # The duplicate search is the only background job the API still runs
+    # (everything else is the worker's -- see worker.py).
     return {
         **jobs.snapshot(),
-        "sync": sync.progress.snapshot(),
-        "faces": recognition.progress.snapshot(),
-        "descriptions": enrich.progress.snapshot(),
-        "locations": geocode.progress.snapshot(),
-        "pets": pets.progress.snapshot(),
-        "trips": trips.progress.snapshot(),
         "duplicates": duplicates.progress.snapshot(),
     }
 

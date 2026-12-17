@@ -112,12 +112,12 @@ describe("TripsManagement", () => {
     await waitFor(() => expect(remove).toHaveBeenCalledWith("h1"));
   });
 
-  it("says so when a change couldn't rebuild trips because another job was running", async () => {
+  it("says so when a change couldn't rebuild trips", async () => {
     vi.spyOn(client, "deleteHome").mockResolvedValue({ home: null, rebuild_started: false });
     render(<TripsManagement jobs={null} />);
     await screen.findByText("Atlanta");
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    expect(await screen.findByText(/another job was running/i)).toBeInTheDocument();
+    expect(await screen.findByText(/could not be rebuilt/i)).toBeInTheDocument();
   });
 
   it("shows a server error and leaves the form open", async () => {
@@ -161,15 +161,5 @@ describe("TripsManagement", () => {
     await waitFor(() => expect(restore).toHaveBeenCalledWith("d1"));
     await waitFor(() => expect(screen.getByText(/no dismissed trips/i)).toBeInTheDocument());
     expect(onTripsChanged).toHaveBeenCalled();
-  });
-
-  it("reloads the homes when a trips rebuild ends", async () => {
-    const { rerender } = render(<TripsManagement jobs={{ active: "trips" }} />);
-    await screen.findByText("Atlanta");
-    client.fetchHomes.mockClear();
-
-    rerender(<TripsManagement jobs={{ active: null }} />);
-
-    await waitFor(() => expect(client.fetchHomes).toHaveBeenCalledTimes(1));
   });
 });

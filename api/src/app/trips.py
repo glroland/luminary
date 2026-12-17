@@ -926,11 +926,13 @@ def delete_home(home_id: str) -> None:
 
 
 def rebuild_after_home_change() -> bool:
-    """Homes decide what's "away", so a change rebuilds trips. False if
-    another job holds the slot (the user has to run Rebuild Trips later)."""
+    """Homes decide what's "away", so a change rebuilds trips -- inline, in
+    the request: it is database-only work under the advisory lock, and the
+    API keeps no job state (the worker's `trips` step is the same rebuild).
+    False if it failed (logged); the next worker run rebuilds anyway."""
     try:
-        start_refresh()
+        rebuild()
         return True
-    except jobs.JobBusy:
-        logger.info("Home changed but another job is running; trips not rebuilt yet")
+    except Exception:
+        logger.exception("Home changed but trips could not be rebuilt")
         return False

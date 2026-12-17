@@ -20,12 +20,7 @@ import {
   individualThumbnailUrl,
   originalUrl,
   purgeDatabase,
-  refreshDescriptions,
-  refreshFaces,
-  refreshLocations,
-  refreshTrips,
   refreshDuplicates,
-  refreshPets,
   rejectionThumbnailUrl,
   untagFace,
   updateIndividual,
@@ -50,7 +45,7 @@ const SOURCE_PREVIEW_DELAY_MS =
     ? configuredDelay
     : DEFAULT_SOURCE_PREVIEW_DELAY_MS;
 
-export default function ManagementPage({ jobs, onJobsChange, onRefresh, onBack, onNavigateToPhoto, onPurged, onTripsChanged }) {
+export default function ManagementPage({ jobs, onJobsChange, onBack, onNavigateToPhoto, onPurged, onTripsChanged }) {
   const [individuals, setIndividuals] = useState(null);
   // Optional groups for the sidebar's "By Individual" (individual.group_id).
   const [groups, setGroups] = useState([]);
@@ -111,7 +106,6 @@ export default function ManagementPage({ jobs, onJobsChange, onRefresh, onBack, 
   // "Done" text can show for a moment, then go away -- an error stays up
   // (it lives in the server's snapshot until the next run replaces it).
   const [justFinished, setJustFinished] = useState(null);
-  const [rescanPets, setRescanPets] = useState(false);
   const previousActiveRef = useRef(null);
   const [purgeError, setPurgeError] = useState(null);
 
@@ -147,15 +141,13 @@ export default function ManagementPage({ jobs, onJobsChange, onRefresh, onBack, 
       .catch((err) => setTagsError(err.message));
   }, []);
 
-  // Notice a job ending, whichever browser started it. Face matching
-  // (a sync auto-triggers it too) may have tagged faces, so the catalog
-  // reloads; any ended job shows its outcome for a moment.
+  // Notice the duplicate search ending, whichever browser started it, and
+  // show its outcome for a moment.
   useEffect(() => {
     const previous = previousActiveRef.current;
     const current = jobs?.active ?? null;
     previousActiveRef.current = current;
     if (!previous || previous === current || !jobs) return undefined;
-    if (previous === "faces" && jobs.faces?.status === "completed") reloadAfterRefresh();
     setJustFinished(previous);
     // No cleanup: `jobs` is a fresh object every poll, which would cancel
     // this timer before it fired.
@@ -251,22 +243,6 @@ export default function ManagementPage({ jobs, onJobsChange, onRefresh, onBack, 
     });
   }
 
-  // Re-fetches anything face matching may have changed: the catalog
-  // (new representative thumbnails) and every accordion that's ever been
-  // expanded (new auto-matched faces for it). Collapsed-and-never-opened
-  // accordions need nothing -- they'll fetch fresh on first expand anyway.
-  function reloadAfterRefresh() {
-    fetchIndividuals()
-      .then(setIndividuals)
-      .catch((err) => setPageError(err.message));
-    Object.keys(facesByIndividual).forEach((personId) => {
-      fetchIndividualFaces(personId)
-        .then((faces) => setFacesByIndividual((prev) => ({ ...prev, [personId]: faces })))
-        .catch((err) => setPageError(err.message));
-    });
-    Object.keys(rejectionsByIndividual).forEach(loadRejections);
-  }
-
   async function handleCancel() {
     try {
       onJobsChange?.(await cancelJob());
@@ -282,41 +258,6 @@ export default function ManagementPage({ jobs, onJobsChange, onRefresh, onBack, 
         setPageError(err.message);
         onJobsChange?.();
       });
-  }
-
-  function handleRefreshDescriptions() {
-    startJob(refreshDescriptions);
-  }
-
-  function handleRefreshLocations() {
-    startJob(refreshLocations);
-  }
-
-  function handleRebuildTrips() {
-    startJob(refreshTrips);
-  }
-
-  function handleScanPets() {
-    startJob(() => refreshPets(rescanPets));
-  }
-
-  // Re-detects every photo's faces against the current detection settings
-  // and discards every existing face tag, manual or auto, along with the
-  // stale boxes they were on (see recognition.py's module docstring) --
-  // same "confirm the one destructive, irreversible, global action" shape
-  // as handlePurge below, just scoped to faces/tags rather than the whole
-  // database. Lives in the danger zone for the same reason.
-  function handleFullFaceRefresh() {
-    if (
-      !window.confirm(
-        "This re-detects faces in every photo and deletes all existing face tags -- manual and " +
-          "automatic -- along with them. You'll need to re-tag individuals afterward before " +
-          "auto-matching can find anything. This cannot be undone. Continue?"
-      )
-    ) {
-      return;
-    }
-    startJob(() => refreshFaces(true));
   }
 
   function handleIdentifyDuplicates() {
@@ -499,112 +440,14 @@ export default function ManagementPage({ jobs, onJobsChange, onRefresh, onBack, 
         &larr; Back to gallery
       </button>
 
-      <h2>Refresh metadata</h2>
+      <h2>Duplicate photos</h2>
+
+      <p className="management-hint">
+        Syncing the library, matching faces, scanning for pets, locations, trips and descriptions no longer run from
+        this page. Run them with the worker script (<code>bin/luminary-worker.sh</code>), by hand or from a scheduler.
+      </p>
 
       <div className="management-refresh-zone">
-        <div className="management-refresh-row">
-          <div className="management-refresh-control">
-            <JobControl
-              kind="sync"
-              jobs={jobs}
-              justFinished={justFinished}
-              idleLabel="Refresh"
-              running={(_state, pct) => `Syncing ${pct}%`}
-              done={() => "Done"}
-              failed={() => "Sync failed"}
-              onStart={onRefresh}
-              onCancel={handleCancel}
-            />
-            {/* The face matching a sync triggers (not the danger-zone full refresh). */}
-            <JobControl
-              kind="faces"
-              jobs={jobs}
-              justFinished={justFinished}
-              owns={(state) => !state.full}
-              running={(_state, pct) => `Matching faces… ${pct}%`}
-              done={(state) => `Faces done -- ${state.matched} matched`}
-              failed={(state) => `Face matching failed${state.error ? `: ${state.error}` : ""}`}
-              onCancel={handleCancel}
-            />
-          </div>
-          <p className="management-refresh-description">
-            Scans the photos backend for new, changed, or removed files and updates the index to
-            match. Run this after adding or removing photos outside Luminary.
-          </p>
-        </div>
-
-        <div className="management-refresh-row">
-          <div className="management-refresh-control">
-            <JobControl
-              kind="descriptions"
-              jobs={jobs}
-              justFinished={justFinished}
-              idleLabel="Refresh Descriptions"
-              running={(_state, pct) => `Refreshing descriptions… ${pct}%`}
-              done={(state) => `Done -- ${state.updated} updated`}
-              failed={(state) => `Refresh failed${state.error ? `: ${state.error}` : ""}`}
-              onStart={handleRefreshDescriptions}
-              onCancel={handleCancel}
-            />
-          </div>
-          <p className="management-refresh-description">
-            Rewrites each photo&apos;s description from its caption, tagged people, and location --
-            useful after tagging or renaming people.
-          </p>
-        </div>
-
-        <div className="management-refresh-row">
-          <div className="management-refresh-control">
-            <JobControl
-              kind="locations"
-              jobs={jobs}
-              justFinished={justFinished}
-              idleLabel="Refresh Locations"
-              running={(_state, pct) => `Refreshing locations… ${pct}%`}
-              done={(state) => `Done -- ${state.updated} updated`}
-              failed={(state) => `Refresh failed${state.error ? `: ${state.error}` : ""}`}
-              onStart={handleRefreshLocations}
-              onCancel={handleCancel}
-            />
-          </div>
-          <p className="management-refresh-description">
-            Re-geocodes every photo that already has GPS coordinates -- useful after changing the
-            geocoding zoom level, or to pick up a named business/street address for photos indexed
-            before that detail was added.
-          </p>
-        </div>
-
-        <div className="management-refresh-row">
-          <div className="management-refresh-control">
-            <JobControl
-              kind="pets"
-              jobs={jobs}
-              justFinished={justFinished}
-              idleLabel="Scan for Pets"
-              running={(_state, pct) => `Looking for pets… ${pct}%`}
-              done={(state) => `Done -- ${state.found} found`}
-              failed={(state) => `Pet detection failed${state.error ? `: ${state.error}` : ""}`}
-              onStart={handleScanPets}
-              onCancel={handleCancel}
-            />
-            <label>
-              <input
-                type="checkbox"
-                checked={rescanPets}
-                onChange={(event) => setRescanPets(event.target.checked)}
-              />{" "}
-              Rescan photos already scanned
-            </label>
-          </div>
-          <p className="management-refresh-description">
-            Finds cats and dogs in photos indexed before pet detection existed, so they can be tagged.
-            By default it only visits photos not yet scanned, and only adds pet boxes -- people and
-            their tags are never touched. Tick &quot;Rescan photos already scanned&quot; to look at every
-            photo again (use it if the first scan found nothing); existing pet boxes are then
-            replaced, so pet tags are lost.
-          </p>
-        </div>
-
         <div className="management-refresh-row">
           <div className="management-refresh-control">
             <JobControl
@@ -639,8 +482,8 @@ export default function ManagementPage({ jobs, onJobsChange, onRefresh, onBack, 
             resized, re-encoded or saved in another format. One row per duplicate file, with the
             original (the highest-resolution copy) in the first column, then how it matches. Exact copies
             download straight away; the other types take a few minutes on a large library, so they run in the
-            background (with Cancel) and the CSV is offered when they finish. Run the sync above first if any
-            photos have not been indexed yet.
+            background (with Cancel) and the CSV is offered when they finish. Run the worker first if any photos have
+            not been indexed yet.
           </p>
         </div>
       </div>
@@ -1025,55 +868,10 @@ export default function ManagementPage({ jobs, onJobsChange, onRefresh, onBack, 
       )}
 
       <h2>Trips</h2>
-      <TripsManagement
-        jobs={jobs}
-        onTripsChanged={onTripsChanged}
-        rebuildControl={
-          <>
-            <JobControl
-              kind="trips"
-              jobs={jobs}
-              justFinished={justFinished}
-              idleLabel="Rebuild Trips"
-              running={(_state, pct) => `Finding trips… ${pct}%`}
-              done={(state) =>
-                state.homes === 0
-                  ? "No home location found, so no trips could be told apart"
-                  : `Done -- ${state.created} new, ${state.updated} updated, ${state.removed} removed`
-              }
-              failed={(state) => `Trip detection failed${state.error ? `: ${state.error}` : ""}`}
-              onStart={handleRebuildTrips}
-              onCancel={handleCancel}
-            />
-          </>
-        }
-      />
+      <TripsManagement onTripsChanged={onTripsChanged} />
 
       <div className="management-danger-zone">
         <h3>Danger zone</h3>
-
-        <div className="management-refresh-row">
-          <div className="management-refresh-control">
-            <JobControl
-              kind="faces"
-              jobs={jobs}
-              justFinished={justFinished}
-              owns={(state) => Boolean(state.full)}
-              idleLabel="Full Face Refresh"
-              buttonClass="management-purge"
-              running={(_state, pct) => `Redetecting & matching faces… ${pct}%`}
-              done={(state) => `Done -- ${state.matched} matched`}
-              failed={(state) => `Refresh failed${state.error ? `: ${state.error}` : ""}`}
-              onStart={handleFullFaceRefresh}
-              onCancel={handleCancel}
-            />
-          </div>
-          <p className="management-refresh-description">
-            Re-detects faces in every photo against the current detection settings, and deletes all
-            existing face tags -- manual and automatic -- along with them. You&apos;ll need to re-tag
-            individuals afterward before auto-matching can find anything. This cannot be undone.
-          </p>
-        </div>
 
         <p>
           Permanently deletes every photo, face, individual, and tag from the database. The

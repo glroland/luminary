@@ -2,34 +2,12 @@ import logging
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
 
-from .. import people, recognition
-from ..models import FaceBox, FaceRefreshStatus, TagFaceRequest
+from .. import people
+from ..models import FaceBox, TagFaceRequest
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-
-@router.post("/faces/refresh", response_model=FaceRefreshStatus)
-def refresh_faces(full: bool = False) -> dict:
-    # full=False (default): the non-destructive scope (sync's
-    # post-sync trigger; the Manage page's button for it was removed) -- only matches still-untagged faces against
-    # people already manually tagged, same scope as sync.py's own
-    # post-sync trigger, existing boxes/tags left completely alone.
-    #
-    # full=True: the management page's destructive "Full Face Refresh"
-    # button (in its danger zone, alongside purge) -- re-detects every
-    # photo's faces against the current detection settings first
-    # (discarding every existing tag, manual or auto, along with the
-    # stale boxes), then re-matches the whole library. See
-    # recognition.py's module docstring ("two callers ask for different
-    # scopes") for the full reasoning.
-    return recognition.start_refresh(full=full)
-
-
-@router.get("/faces/refresh/status", response_model=FaceRefreshStatus)
-def get_refresh_status() -> dict:
-    return recognition.progress.snapshot()
 
 
 @router.post("/faces/{face_id}/tag", response_model=FaceBox)

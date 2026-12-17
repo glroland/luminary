@@ -7,7 +7,7 @@ from PIL import Image
 
 from conftest import sync_and_wait, write_image
 
-from app import pet_detection
+from app import jobs, pet_detection, pets
 
 CAT = {"x1": 2.0, "y1": 2.0, "x2": 12.0, "y2": 12.0, "detection_confidence": 0.9, "kind": "pet", "species": "cat"}
 FACE = {"x1": 1.0, "y1": 1.0, "x2": 5.0, "y2": 5.0, "detection_confidence": 0.99}
@@ -417,7 +417,7 @@ def test_backfill_fails_up_front_when_the_detector_is_not_installed(client, tmp_
 
     assert (status["status"], status["error"]) == ("error", "no torchvision")
     # Nothing was touched, and the job slot was released.
-    assert client.get("/api/jobs").json()["active"] is None
+    assert jobs.snapshot()["active"] is None
     from app.database import get_connection
 
     with get_connection() as conn:
@@ -456,13 +456,14 @@ def test_backfill_is_rejected_while_another_job_runs(client):
 
     jobs.try_claim(jobs.SYNC)
 
-    assert client.post("/api/pets/refresh").status_code == 409
+    with pytest.raises(jobs.JobBusy):
+        pets.start_refresh()
 
 
-def test_jobs_snapshot_includes_the_pets_job(client):
-    body = client.get("/api/jobs").json()
+def test_pets_progress_defaults_to_idle(client):
+    body = pets.progress.snapshot()
 
-    assert body["pets"] == {"status": "idle", "processed": 0, "total": 0, "found": 0, "error": None}
+    assert body == {"status": "idle", "processed": 0, "total": 0, "found": 0, "error": None}
 
 
 # --- automatic pet recognition (recognition.py + pet_embedding.py) --------

@@ -92,17 +92,6 @@ class PhotoSearchResults(BaseModel):
     results: list[PhotoSearchResult]
 
 
-class SyncStatus(BaseModel):
-    status: str  # "idle" | "running" | "completed" | "error" | "cancelled"
-    processed: int = 0
-    total: int = 0
-    inserted: int = 0
-    updated: int = 0
-    deleted: int = 0
-    failed: int = 0  # files skipped this run after a backend/database error
-    error: Optional[str] = None
-
-
 class ChatMessage(BaseModel):
     role: str  # "user" | "assistant"
     text: str
@@ -253,23 +242,6 @@ class RejectedFaceList(BaseModel):
     faces: list[RejectedFace]
 
 
-class FaceRefreshStatus(BaseModel):
-    # Mirrors SyncStatus's shape -- see recognition.py's _RefreshProgress.
-    status: str  # "idle" | "running" | "completed" | "error" | "cancelled"
-    processed: int = 0  # candidate (untagged) faces considered so far
-    total: int = 0  # candidate faces found at the start of this run
-    matched: int = 0  # of those, how many got auto-tagged
-    error: Optional[str] = None
-    # Which of the two differently-scoped operations this run is/was --
-    # False: incremental match-only (sync's post-sync trigger, and the
-    # management page's non-destructive "Refresh Faces" button). True: the
-    # destructive full redetect-then-match (the management page's "Full
-    # Face Refresh" button). Lets the frontend tell them apart when polling
-    # status it didn't itself just start (e.g. resuming after a page
-    # reload, or a sync-triggered run already in flight).
-    full: bool = False
-
-
 class Tag(BaseModel):
     id: str
     name: str
@@ -307,34 +279,6 @@ class PhotoTagList(BaseModel):
     tags: list[PhotoTag]
 
 
-class DescriptionRefreshStatus(BaseModel):
-    # Mirrors FaceRefreshStatus's shape -- see enrich.py's _RefreshProgress.
-    status: str  # "idle" | "running" | "completed" | "error" | "cancelled"
-    processed: int = 0  # photos considered so far
-    total: int = 0  # photos in the library at the start of this run
-    updated: int = 0  # of those, how many actually got a new description
-    error: Optional[str] = None
-
-
-class LocationRefreshStatus(BaseModel):
-    # Mirrors DescriptionRefreshStatus's shape -- see geocode.py's
-    # _RefreshProgress.
-    status: str  # "idle" | "running" | "completed" | "error" | "cancelled"
-    processed: int = 0  # photos with GPS coordinates considered so far
-    total: int = 0  # such photos in the library at the start of this run
-    updated: int = 0  # of those, how many were successfully re-geocoded
-    error: Optional[str] = None
-
-
-class PetRefreshStatus(BaseModel):
-    # See pets.py's _PetProgress.
-    status: str  # "idle" | "running" | "completed" | "error" | "cancelled"
-    processed: int = 0  # photos scanned so far
-    total: int = 0  # photos still owed a pet scan at the start of this run
-    found: int = 0  # pets (cat/dog boxes) found across them
-    error: Optional[str] = None
-
-
 class DuplicateRefreshStatus(BaseModel):
     # See duplicates.py's _DuplicateProgress.
     status: str  # "idle" | "running" | "completed" | "error" | "cancelled"
@@ -342,18 +286,6 @@ class DuplicateRefreshStatus(BaseModel):
     total: int = 0
     found: int = 0  # duplicate files in the finished result
     mode: Optional[str] = None  # "similar" | "all" -- what the run (and its result) is for
-    error: Optional[str] = None
-
-
-class TripRefreshStatus(BaseModel):
-    # See trips.py's _TripProgress.
-    status: str  # "idle" | "running" | "completed" | "error" | "cancelled"
-    processed: int = 0  # located, dated photos considered
-    total: int = 0
-    created: int = 0  # trips newly created by this run
-    updated: int = 0  # existing trips whose name/dates/photos changed
-    removed: int = 0  # unedited auto trips that no longer qualified
-    homes: int = 0  # home locations in force (0 = none found, so no trips)
     error: Optional[str] = None
 
 
@@ -479,19 +411,13 @@ class TripLocations(BaseModel):
 
 
 class JobsStatus(BaseModel):
-    """Every background job in one response -- see jobs.py. `active` is the
-    one job holding the single claim ("sync" | "faces" | "descriptions" |
-    "locations" | "pets" | "trips" | "duplicates"), or null when idle; `cancelling` is true once a cancel
-    was requested and the job hasn't stopped yet."""
+    """The API's background job (only the duplicate search; everything else
+    runs in the worker, worker.py) -- see jobs.py. `active` is "duplicates"
+    while it runs, or null when idle; `cancelling` is true once a cancel was
+    requested and the job hasn't stopped yet."""
 
     active: Optional[str] = None
     cancelling: bool = False
-    sync: SyncStatus
-    faces: FaceRefreshStatus
-    descriptions: DescriptionRefreshStatus
-    locations: LocationRefreshStatus
-    pets: PetRefreshStatus
-    trips: TripRefreshStatus
     duplicates: DuplicateRefreshStatus
 
 

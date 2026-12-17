@@ -84,16 +84,8 @@ export async function purgeDatabase() {
   await request("/purge", { method: "DELETE" });
 }
 
-export async function startSync() {
-  return request("/sync", { method: "POST" });
-}
-
 export async function fetchAbout() {
   return request("/about");
-}
-
-export async function fetchSyncStatus() {
-  return request("/sync/status");
 }
 
 // Sends one chat message. `photoId` is the photo open in the modal, which
@@ -296,39 +288,6 @@ export function faceThumbnailUrl(faceId) {
   return `${API_BASE}/faces/${faceId}/thumbnail`;
 }
 
-export async function refreshFaces(full = false) {
-  // full=false (default): non-destructive, match-only. full=true: the
-  // destructive redetect-then-match ("Full Face Refresh") -- see
-  // recognition.py's module docstring.
-  return request(`/faces/refresh?full=${full}`, { method: "POST" });
-}
-
-export async function fetchFaceRefreshStatus() {
-  return request("/faces/refresh/status");
-}
-
-export async function refreshDescriptions() {
-  return request("/descriptions/refresh", { method: "POST" });
-}
-
-export async function fetchDescriptionRefreshStatus() {
-  return request("/descriptions/refresh/status");
-}
-
-export async function refreshLocations() {
-  return request("/locations/refresh", { method: "POST" });
-}
-
-export async function fetchLocationRefreshStatus() {
-  return request("/locations/refresh/status");
-}
-
-// Trips (trips.py): runs of dated, GPS-tagged photos taken away from home.
-// "Rebuild trips" re-runs detection; edits a user has made are kept.
-export async function refreshTrips() {
-  return request("/trips/refresh", { method: "POST" });
-}
-
 export async function fetchTrips() {
   const data = await request("/trips");
   return data.trips;
@@ -416,12 +375,6 @@ export async function fetchTripPhotoIds(tripId) {
 // What the trip map draws: {stops, route, home, unlocated_count}.
 export async function fetchTripLocations(tripId) {
   return request(`/trips/${tripId}/locations`);
-}
-
-// Non-destructive backfill: adds cat/dog boxes to photos indexed before pet
-// detection existed. Human faces and their tags are never touched.
-export async function refreshPets(rescan = false) {
-  return request(`/pets/refresh${rescan ? "?rescan=true" : ""}`, { method: "POST" });
 }
 
 export async function fetchTags() {

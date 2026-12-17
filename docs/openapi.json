@@ -628,45 +628,6 @@
         "title": "CreateTagRequest",
         "type": "object"
       },
-      "DescriptionRefreshStatus": {
-        "properties": {
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "processed": {
-            "default": 0,
-            "title": "Processed",
-            "type": "integer"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "total": {
-            "default": 0,
-            "title": "Total",
-            "type": "integer"
-          },
-          "updated": {
-            "default": 0,
-            "title": "Updated",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "title": "DescriptionRefreshStatus",
-        "type": "object"
-      },
       "DuplicateRefreshStatus": {
         "properties": {
           "error": {
@@ -817,50 +778,6 @@
           "faces"
         ],
         "title": "FaceList",
-        "type": "object"
-      },
-      "FaceRefreshStatus": {
-        "properties": {
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "full": {
-            "default": false,
-            "title": "Full",
-            "type": "boolean"
-          },
-          "matched": {
-            "default": 0,
-            "title": "Matched",
-            "type": "integer"
-          },
-          "processed": {
-            "default": 0,
-            "title": "Processed",
-            "type": "integer"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "total": {
-            "default": 0,
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "title": "FaceRefreshStatus",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -1308,7 +1225,7 @@
         "type": "object"
       },
       "JobsStatus": {
-        "description": "Every background job in one response -- see jobs.py. `active` is the\none job holding the single claim (\"sync\" | \"faces\" | \"descriptions\" |\n\"locations\" | \"pets\" | \"trips\" | \"duplicates\"), or null when idle; `cancelling` is true once a cancel\nwas requested and the job hasn't stopped yet.",
+        "description": "The API's background job (only the duplicate search; everything else\nruns in the worker, worker.py) -- see jobs.py. `active` is \"duplicates\"\nwhile it runs, or null when idle; `cancelling` is true once a cancel was\nrequested and the job hasn't stopped yet.",
         "properties": {
           "active": {
             "anyOf": [
@@ -1326,77 +1243,14 @@
             "title": "Cancelling",
             "type": "boolean"
           },
-          "descriptions": {
-            "$ref": "#/components/schemas/DescriptionRefreshStatus"
-          },
           "duplicates": {
             "$ref": "#/components/schemas/DuplicateRefreshStatus"
-          },
-          "faces": {
-            "$ref": "#/components/schemas/FaceRefreshStatus"
-          },
-          "locations": {
-            "$ref": "#/components/schemas/LocationRefreshStatus"
-          },
-          "pets": {
-            "$ref": "#/components/schemas/PetRefreshStatus"
-          },
-          "sync": {
-            "$ref": "#/components/schemas/SyncStatus"
-          },
-          "trips": {
-            "$ref": "#/components/schemas/TripRefreshStatus"
           }
         },
         "required": [
-          "sync",
-          "faces",
-          "descriptions",
-          "locations",
-          "pets",
-          "trips",
           "duplicates"
         ],
         "title": "JobsStatus",
-        "type": "object"
-      },
-      "LocationRefreshStatus": {
-        "properties": {
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "processed": {
-            "default": 0,
-            "title": "Processed",
-            "type": "integer"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "total": {
-            "default": 0,
-            "title": "Total",
-            "type": "integer"
-          },
-          "updated": {
-            "default": 0,
-            "title": "Updated",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "title": "LocationRefreshStatus",
         "type": "object"
       },
       "LoginRequest": {
@@ -1410,45 +1264,6 @@
           "password"
         ],
         "title": "LoginRequest",
-        "type": "object"
-      },
-      "PetRefreshStatus": {
-        "properties": {
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "found": {
-            "default": 0,
-            "title": "Found",
-            "type": "integer"
-          },
-          "processed": {
-            "default": 0,
-            "title": "Processed",
-            "type": "integer"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "total": {
-            "default": 0,
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "title": "PetRefreshStatus",
         "type": "object"
       },
       "Photo": {
@@ -2024,60 +1839,6 @@
         "title": "SessionInfo",
         "type": "object"
       },
-      "SyncStatus": {
-        "properties": {
-          "deleted": {
-            "default": 0,
-            "title": "Deleted",
-            "type": "integer"
-          },
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "failed": {
-            "default": 0,
-            "title": "Failed",
-            "type": "integer"
-          },
-          "inserted": {
-            "default": 0,
-            "title": "Inserted",
-            "type": "integer"
-          },
-          "processed": {
-            "default": 0,
-            "title": "Processed",
-            "type": "integer"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "total": {
-            "default": 0,
-            "title": "Total",
-            "type": "integer"
-          },
-          "updated": {
-            "default": 0,
-            "title": "Updated",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "title": "SyncStatus",
-        "type": "object"
-      },
       "Tag": {
         "properties": {
           "created_at": {
@@ -2455,60 +2216,6 @@
           "photo_ids"
         ],
         "title": "TripPhotosRequest",
-        "type": "object"
-      },
-      "TripRefreshStatus": {
-        "properties": {
-          "created": {
-            "default": 0,
-            "title": "Created",
-            "type": "integer"
-          },
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "homes": {
-            "default": 0,
-            "title": "Homes",
-            "type": "integer"
-          },
-          "processed": {
-            "default": 0,
-            "title": "Processed",
-            "type": "integer"
-          },
-          "removed": {
-            "default": 0,
-            "title": "Removed",
-            "type": "integer"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "total": {
-            "default": 0,
-            "title": "Total",
-            "type": "integer"
-          },
-          "updated": {
-            "default": 0,
-            "title": "Updated",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "title": "TripRefreshStatus",
         "type": "object"
       },
       "TripSplitRequest": {
@@ -3565,42 +3272,6 @@
         "summary": "Chat About Library"
       }
     },
-    "/api/descriptions/refresh": {
-      "post": {
-        "operationId": "refresh_descriptions_api_descriptions_refresh_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DescriptionRefreshStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Refresh Descriptions"
-      }
-    },
-    "/api/descriptions/refresh/status": {
-      "get": {
-        "operationId": "get_refresh_status_api_descriptions_refresh_status_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DescriptionRefreshStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Refresh Status"
-      }
-    },
     "/api/duplicates/csv": {
       "get": {
         "description": "The CSV from the latest completed search (same columns as\nGET /api/photos/duplicates/csv for `similar`/`all`). 404 when no run has\ncompleted since the API started.",
@@ -3668,64 +3339,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DuplicateRefreshStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Refresh Status"
-      }
-    },
-    "/api/faces/refresh": {
-      "post": {
-        "operationId": "refresh_faces_api_faces_refresh_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "full",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Full",
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FaceRefreshStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Refresh Faces"
-      }
-    },
-    "/api/faces/refresh/status": {
-      "get": {
-        "operationId": "get_refresh_status_api_faces_refresh_status_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FaceRefreshStatus"
                 }
               }
             },
@@ -4528,100 +4141,6 @@
         "summary": "Cancel Job"
       }
     },
-    "/api/locations/refresh": {
-      "post": {
-        "operationId": "refresh_locations_api_locations_refresh_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LocationRefreshStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Refresh Locations"
-      }
-    },
-    "/api/locations/refresh/status": {
-      "get": {
-        "operationId": "get_refresh_status_api_locations_refresh_status_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LocationRefreshStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Refresh Status"
-      }
-    },
-    "/api/pets/refresh": {
-      "post": {
-        "operationId": "refresh_pets_api_pets_refresh_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "rescan",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Rescan",
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PetRefreshStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Refresh Pets"
-      }
-    },
-    "/api/pets/refresh/status": {
-      "get": {
-        "operationId": "get_refresh_status_api_pets_refresh_status_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PetRefreshStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Refresh Status"
-      }
-    },
     "/api/photos": {
       "get": {
         "operationId": "get_photos_api_photos_get",
@@ -5276,42 +4795,6 @@
         "summary": "Get Rejection Thumbnail"
       }
     },
-    "/api/sync": {
-      "post": {
-        "operationId": "trigger_sync_api_sync_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SyncStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Trigger Sync"
-      }
-    },
-    "/api/sync/status": {
-      "get": {
-        "operationId": "get_sync_status_api_sync_status_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SyncStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Sync Status"
-      }
-    },
     "/api/tags": {
       "get": {
         "operationId": "get_tags_api_tags_get",
@@ -5642,42 +5125,6 @@
           }
         },
         "summary": "Merge Trips"
-      }
-    },
-    "/api/trips/refresh": {
-      "post": {
-        "operationId": "refresh_trips_api_trips_refresh_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TripRefreshStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Refresh Trips"
-      }
-    },
-    "/api/trips/refresh/status": {
-      "get": {
-        "operationId": "get_refresh_status_api_trips_refresh_status_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TripRefreshStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Refresh Status"
       }
     },
     "/api/trips/{trip_id}": {

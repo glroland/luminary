@@ -23,7 +23,7 @@ can be patched in place via `make db-update` instead of a full
 ## `photos`
 
 One row per indexed photo. Rows are inserted/updated/deleted exclusively by
-`sync.py`'s reconciliation (`POST /api/sync`) and `storage.delete_photo`
+`sync.py`'s reconciliation (the worker's `sync` step) and `storage.delete_photo`
 (`DELETE /api/photos/{id}`) — there's no other write path.
 
 | Column         | Type               | Nullable | Description |
@@ -72,7 +72,7 @@ Written exclusively by `storage.replace_faces`, called from
 | `y1`        | `DOUBLE PRECISION` | no       | Top edge, same coordinate space. |
 | `x2`        | `DOUBLE PRECISION` | no       | Right edge. |
 | `y2`        | `DOUBLE PRECISION` | no       | Bottom edge. |
-| `person_id` | `TEXT`             | yes      | Assigned via `people.tag_face` (`POST /api/faces/{id}/tag`, manual) or `recognition.py`'s "Refresh Faces" (`POST /api/faces/refresh`, automatic) — logically references `individuals.id` (see "No foreign key" below). `NULL` until either tags this face; Florence-2's detection pass never sets this itself. See `tag_source` for which of the two set it. |
+| `person_id` | `TEXT`             | yes      | Assigned via `people.tag_face` (`POST /api/faces/{id}/tag`, manual) or `recognition.py`'s face matching (the worker's `faces` step, automatic) — logically references `individuals.id` (see "No foreign key" below). `NULL` until either tags this face; Florence-2's detection pass never sets this itself. See `tag_source` for which of the two set it. |
 | `thumbnail` | `BYTEA`            | yes      | A small (160×160 max) JPEG crop of *this* face, set alongside `person_id` whether the tag is manual or automatic — the management page's per-individual face list (`GET /api/individuals/{id}/faces`, `GET /api/faces/{id}/thumbnail`) reads this, one row per tagged face, unlike `individuals.representative_thumbnail` below which only ever holds the latest. Always `NULL` exactly when `person_id` is — `people.tag_face`/`untag_face`/`delete_individual`/`recognition.py`'s auto-tagging all keep the two in lockstep, clearing/setting both together. |
 | `tag_source` | `TEXT`            | yes      | `'manual'` (`people.tag_face`) or `'auto'` (`recognition.py`'s "Refresh Faces", matched by face-embedding similarity against that person's *manually* tagged faces only — see `recognition.py`'s module docstring for why auto matches never themselves become future reference faces). `NULL` exactly when `person_id` is. Drives the "auto-detected"/"auto" badges in `PhotoModal.jsx`'s "People in this photo" panel and `ManagementPage.jsx`'s per-face thumbnails. |
 | `match_confidence` | `DOUBLE PRECISION` | yes | Cosine similarity score from `recognition.py`'s match (0–1-ish, higher is more confident). `NULL` for manual tags and untagged faces. Stored for troubleshooting/future use; not currently surfaced in any API response or UI. |
@@ -417,7 +417,7 @@ unedited auto trip left under `LUMINARY_TRIP_MIN_PHOTOS` is deleted.
 
 ## Automatic face recognition ("Refresh Faces")
 
-`recognition.py` (`POST /api/faces/refresh`, `GET /api/faces/refresh/status`)
+`recognition.py` (the worker's `faces` step)
 auto-assigns `faces.person_id` to other faces by embedding similarity
 against the faces a user has already manually tagged for that individual
 — the goal is one manual tag per person, not one per photo. It never

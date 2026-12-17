@@ -249,13 +249,14 @@ def test_unknown_trip_is_404(client):
         assert client.get(f"/api/trips/nope{path}").status_code == 404
 
 
-def test_the_jobs_snapshot_includes_trips_and_the_slot_is_shared(client):
-    assert client.get("/api/jobs").json()["trips"]["status"] == "idle"
-    from app import jobs
+def test_the_trips_job_shares_the_slot(client):
+    from app import jobs, trips
 
+    assert trips.progress.snapshot()["status"] == "idle"
     jobs.try_claim(jobs.SYNC)
     try:
-        assert client.post("/api/trips/refresh").status_code == 409
+        with pytest.raises(jobs.JobBusy):
+            trips.start_refresh()
     finally:
         jobs.release(jobs.SYNC)
 
@@ -468,15 +469,10 @@ def test_dismissing_hides_a_trip_for_good_and_restoring_brings_it_back(client):
 # ------------------------------------------------------------------- homes
 
 
-def wait_for_trips_job(client, timeout=30.0):
-    import time
-
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if client.get("/api/trips/refresh/status").json()["status"] != "running":
-            return
-        time.sleep(0.05)
-    raise AssertionError("trips job did not finish")
+def wait_for_trips_job(client=None, timeout=30.0):
+    """A home change rebuilds trips inline now, so there is nothing to wait
+    for; kept so the tests read the same."""
+    return None
 
 
 def homes(client):
@@ -561,12 +557,12 @@ def test_deleting_the_only_pinned_home_lets_detection_take_over_again(client):
     assert home["source"] == "auto"
 
 
-def test_a_home_change_while_another_job_runs_says_the_rebuild_didnt_start(client):
-    from app import jobs
+def test_a_home_change_says_so_when_the_rebuild_failed(client, monkeypatch):
+    from app import trips
 
-    jobs.try_claim(jobs.SYNC)
-    try:
-        made = client.post("/api/homes", json={"latitude": 10, "longitude": 20})
-    finally:
-        jobs.release(jobs.SYNC)
+    def boom(track=False):
+        raise RuntimeError("database hiccup")
+
+    monkeypatch.setattr(trips, "rebuild", boom)
+    made = client.post("/api/homes", json={"latitude": 10, "longitude": 20})
     assert made.status_code == 201 and made.json()["rebuild_started"] is False
