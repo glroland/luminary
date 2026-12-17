@@ -112,6 +112,15 @@ nonisolated struct APIClient: Sendable, Equatable {
         try await decode(URLRequest(url: url(path), cachePolicy: .reloadIgnoringLocalCacheData))
     }
 
+    /// Last step of the app's SSO sign-in: the server answers with the session cookie.
+    func redeemAppCode(_ code: String, verifier: String) async throws {
+        var request = URLRequest(url: url("/auth/oidc/app-session"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["code": code, "verifier": verifier])
+        _ = try await send(request)
+    }
+
     func sessionInfo() async throws -> SessionInfo { try await get("/auth/session") }
 
     func login(password: String) async throws -> SessionInfo {

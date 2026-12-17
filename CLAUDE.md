@@ -1634,6 +1634,11 @@ must keep `API/Models.swift` decoding. Dark theme only.
   string (wall clock), never converted to the phone's time zone.
 - Like the web `Logo.jsx`, `Views/Logo.swift` shares the flame frame rectangle
   with `bin/render-logo-flames.py`, which writes its sprite sheet.
+- SSO uses `ASWebAuthenticationSession` (`LoginView.swift`), not a web view: the app sends a PKCE
+  `app_challenge` to `/auth/oidc/login`; the callback ends at `luminary://auth?code=` (a sealed,
+  60s code carrying the principal, no session) and the app POSTs code + verifier to
+  `/auth/oidc/app-session` (`PUBLIC`), which sets the normal session cookie. `oidc.py`:
+  `app_code`/`redeem_app_code`.
 - `Info.plist` allows plain HTTP, since the server address is user-entered.
 - Tests: `xcodebuild -workspace luminary-ios/Luminary.xcworkspace -scheme
   Luminary -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test`.

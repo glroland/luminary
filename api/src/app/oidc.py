@@ -158,8 +158,18 @@ def _open(token: Optional[str], now: Optional[float] = None) -> Optional[dict]:
 # --- steps -----------------------------------------------------------------------
 
 
-def begin(request, return_to: Optional[str]) -> tuple[str, str]:
-    """Start a sign-in. Returns (IdP URL to redirect to, state cookie value)."""
+APP_CODE_TTL_SECONDS = 60
+_APP_CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+
+
+def begin(request, return_to: Optional[str], app_challenge: Optional[str] = None) -> tuple[str, str]:
+    """Start a sign-in. Returns (IdP URL to redirect to, state cookie value).
+
+    `app_challenge` (base64url SHA-256, 43 chars) marks a native-app sign-in:
+    the callback then hands a short-lived code back to the app instead of
+    setting the cookie, see `app_code`/`redeem_app_code`."""
+    if app_challenge is not None and not _APP_CHALLENGE_RE.match(app_challenge):
+        raise OidcError("Invalid app sign-in request.", 400)
     doc = discover()
     state = secrets.token_urlsafe(24)
     nonce = secrets.token_urlsafe(24)
@@ -171,6 +181,7 @@ def begin(request, return_to: Optional[str]) -> tuple[str, str]:
             "nonce": nonce,
             "verifier": verifier,
             "return_to": safe_return_to(return_to, app_home(request)),
+            **({"app_challenge": app_challenge} if app_challenge else {}),
             "exp": int(time.time()) + STATE_TTL_SECONDS,
         }
     )
@@ -251,8 +262,40 @@ def role_for(claims: dict) -> Optional[str]:
     return None
 
 
+def app_code(principal: auth.Principal, challenge: str) -> str:
+    """A sealed, 60-second code carrying the signed-in principal, bound to the
+    app's PKCE challenge. It holds no session, so an app that intercepts the
+    custom-scheme redirect can't use it without the verifier."""
+    return _seal(
+        {
+            "sub": principal.subject,
+            "role": principal.role,
+            "name": principal.display_name,
+            "challenge": challenge,
+            "exp": int(time.time()) + APP_CODE_TTL_SECONDS,
+        }
+    )
+
+
+def redeem_app_code(code: str, verifier: str) -> Optional[auth.Principal]:
+    body = _open(code)
+    if body is None or "challenge" not in body:
+        return None
+    digest = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("utf-8")).digest()).rstrip(b"=").decode("ascii")
+    if not hmac.compare_digest(str(body["challenge"]), digest):
+        return None
+    if body.get("role") not in ("guest", "editor", "admin") or not body.get("sub"):
+        return None
+    return auth.Principal(subject=str(body["sub"]), role=body["role"], provider="oidc", display_name=str(body.get("name", "")))
+
+
 def complete(request, code: str, state: str) -> tuple[auth.Principal, str]:
     """Finish a sign-in from the callback. Returns (principal, return_to)."""
+    return complete_full(request, code, state)[:2]
+
+
+def complete_full(request, code: str, state: str) -> tuple[auth.Principal, str, Optional[str]]:
+    """Like `complete`, plus the app's PKCE challenge when the sign-in was started by the app."""
     saved = _open(request.cookies.get(STATE_COOKIE))
     if saved is None:
         raise OidcError("The sign-in attempt expired. Start again.", 400)
@@ -281,7 +324,8 @@ def complete(request, code: str, state: str) -> tuple[auth.Principal, str]:
         )
         raise OidcError("Your account is not authorised to use Luminary. Ask an administrator to add you to a Luminary group.", 403)
     logger.info("OIDC sign-in: %s as %s", claims.get("preferred_username") or claims["sub"], role)
-    return auth.Principal(subject=str(claims["sub"]), role=role, provider="oidc", display_name=name), saved["return_to"]
+    principal = auth.Principal(subject=str(claims["sub"]), role=role, provider="oidc", display_name=name)
+    return principal, saved["return_to"], saved.get("app_challenge")
 
 
 def logout_url(request) -> Optional[str]:

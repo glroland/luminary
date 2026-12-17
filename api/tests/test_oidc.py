@@ -202,3 +202,46 @@ def test_refusal_logs_what_the_groups_claim_held(idp, caplog):
     with caplog.at_level("WARNING", logger="app.oidc"):
         assert _finish(idp).status_code == 403
     assert "MISSING" in caplog.text
+
+
+def _app_challenge(verifier):
+    import base64
+    import hashlib
+
+    return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+
+
+def _app_sign_in(idp, verifier="v" * 64):
+    response = idp["client"].get("/api/auth/oidc/login", params={"app_challenge": _app_challenge(verifier)})
+    assert response.status_code == 302
+    query = parse_qs(urlparse(response.headers["location"]).query)
+    idp["nonce"] = query["nonce"][0]
+    return idp["client"].get("/api/auth/oidc/callback", params={"code": "c0de", "state": query["state"][0]})
+
+
+def test_app_sign_in_returns_a_code_and_the_verifier_redeems_it_for_the_cookie(idp):
+    idp["claims"] = {"groups": ["/luminary-editors"], "name": "Lee R"}
+    response = _app_sign_in(idp)
+    location = response.headers["location"]
+    assert location.startswith("luminary://auth?code=")
+    assert auth.SESSION_COOKIE not in response.headers.get("set-cookie", "")
+    code = parse_qs(urlparse(location).query)["code"][0]
+    redeemed = idp["client"].post("/api/auth/oidc/app-session", json={"code": code, "verifier": "v" * 64})
+    assert redeemed.status_code == 204
+    principal = auth.read_session(redeemed.cookies.get(auth.SESSION_COOKIE))
+    assert (principal.role, principal.provider, principal.display_name) == ("editor", "oidc", "Lee R")
+
+
+def test_app_code_needs_the_matching_verifier_and_expires(idp, monkeypatch):
+    code = parse_qs(urlparse(_app_sign_in(idp).headers["location"]).query)["code"][0]
+    post = lambda c, v: idp["client"].post("/api/auth/oidc/app-session", json={"code": c, "verifier": v}).status_code
+    assert post(code, "w" * 64) == 400
+    assert post(code[:-2] + "xx", "v" * 64) == 400
+    real = time.time()
+    monkeypatch.setattr(oidc.time, "time", lambda: real + oidc.APP_CODE_TTL_SECONDS + 5)
+    assert post(code, "v" * 64) == 400
+
+
+def test_app_sign_in_rejects_a_malformed_challenge(idp):
+    response = idp["client"].get("/api/auth/oidc/login", params={"app_challenge": "short"})
+    assert response.status_code == 400

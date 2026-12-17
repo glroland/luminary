@@ -407,6 +407,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/api/auth/oidc/login"): PUBLIC,
     ("GET", "/api/auth/oidc/callback"): PUBLIC,
     ("GET", "/api/auth/oidc/logout"): PUBLIC,
+    ("POST", "/api/auth/oidc/app-session"): PUBLIC,
     # Public as far as sessions go: the handler checks the album token itself
     # (routers/remote.py). A token is never a Principal.
     ("GET", "/api/remote/album/image"): PUBLIC,
@@ -520,6 +521,7 @@ NON_ADMIN_MUTATIONS = {
     ("POST", "/api/albums/{album_id}/photos/remove"),
     ("POST", "/api/auth/login"),
     ("POST", "/api/auth/logout"),
+    ("POST", "/api/auth/oidc/app-session"),
     ("POST", "/api/chat"),
     ("POST", "/api/photos/{photo_id}/chat"),
 }

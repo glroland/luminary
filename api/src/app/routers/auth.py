@@ -12,6 +12,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+# URL scheme the iOS app listens on for the end of an SSO sign-in.
+APP_SCHEME = "luminary"
+
 
 class SessionInfo(BaseModel):
     auth_enabled: bool
@@ -113,10 +116,10 @@ def _error_page(request: Request, message: str, status: int) -> HTMLResponse:
 
 
 @router.get("/auth/oidc/login", include_in_schema=False)
-def oidc_login(request: Request, return_to: Optional[str] = None):
+def oidc_login(request: Request, return_to: Optional[str] = None, app_challenge: Optional[str] = None):
     _require_oidc()
     try:
-        url, state_cookie = oidc.begin(request, return_to)
+        url, state_cookie = oidc.begin(request, return_to, app_challenge)
     except oidc.OidcError as exc:
         return _error_page(request, str(exc), exc.status)
     response = RedirectResponse(url, status_code=302)
@@ -146,11 +149,43 @@ def oidc_callback(
         logger.warning("OIDC callback without a code (error=%r)", error)
         return _error_page(request, "Sign-in was cancelled or refused.", 400)
     try:
-        principal, return_to = oidc.complete(request, code, state)
+        principal, return_to, app_challenge = oidc.complete_full(request, code, state)
     except oidc.OidcError as exc:
         return _error_page(request, str(exc), exc.status)
+    if app_challenge:
+        # The native app's web-auth session ends at this custom scheme; the
+        # app redeems the code at /auth/oidc/app-session.
+        response = RedirectResponse(f"{APP_SCHEME}://auth?code={oidc.app_code(principal, app_challenge)}", status_code=302)
+        response.delete_cookie(oidc.STATE_COOKIE, path=auth.cookie_path(request))
+        return response
     response = RedirectResponse(return_to, status_code=302)
     response.delete_cookie(oidc.STATE_COOKIE, path=auth.cookie_path(request))
+    response.set_cookie(
+        auth.SESSION_COOKIE,
+        auth.create_session(principal),
+        max_age=auth.session_max_age(),
+        httponly=True,
+        samesite="strict",
+        secure=auth.cookie_secure(request),
+        path=auth.cookie_path(request),
+    )
+    return response
+
+
+class AppSessionRequest(BaseModel):
+    code: str
+    verifier: str
+
+
+@router.post("/auth/oidc/app-session", include_in_schema=False)
+def oidc_app_session(body: AppSessionRequest, request: Request):
+    """The iOS app's last SSO step: trade the callback's code plus the PKCE
+    verifier for the usual session cookie."""
+    _require_oidc()
+    principal = oidc.redeem_app_code(body.code, body.verifier)
+    if principal is None:
+        raise HTTPException(status_code=400, detail="The sign-in code is invalid or expired.")
+    response = Response(status_code=204)
     response.set_cookie(
         auth.SESSION_COOKIE,
         auth.create_session(principal),

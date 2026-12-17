@@ -1,5 +1,6 @@
 import SwiftUI
-import WebKit
+import AuthenticationServices
+import CryptoKit
 
 /// Password, or single sign-on when the server uses it.
 struct LoginView: View {
@@ -7,7 +8,6 @@ struct LoginView: View {
     @State private var password = ""
     @State private var error: String?
     @State private var busy = false
-    @State private var showSSO = false
     @State private var showSettings = false
 
     var body: some View {
@@ -15,9 +15,10 @@ struct LoginView: View {
             VStack(spacing: 20) {
                 LogoView().frame(maxWidth: 360).padding(.top, 60).padding(.bottom, 20)
                 if model.session?.methods.contains("oidc") == true {
-                    Button("Sign in with SSO") { showSSO = true }
+                    Button("Sign in with SSO", action: signInWithSSO)
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
+                        .disabled(busy)
                 } else {
                     SecureField("Password", text: $password)
                         .textContentType(.password)
@@ -48,14 +49,6 @@ struct LoginView: View {
         .sheet(isPresented: $showSettings) {
             NavigationStack { SettingsView() }
         }
-        .sheet(isPresented: $showSSO) {
-            if let client = model.client {
-                SSOView(client: client) {
-                    showSSO = false
-                    Task { await model.refreshSession() }
-                }
-            }
-        }
     }
 
     private func signIn() {
@@ -72,70 +65,77 @@ struct LoginView: View {
             }
         }
     }
-}
 
-/// The server runs the whole OpenID Connect flow and ends by setting its
-/// session cookie. It happens in a web view so that cookie can be copied to
-/// the app's own storage.
-private struct SSOView: View {
-    let client: APIClient
-    let onSignedIn: () -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            SSOWebView(client: client, onSignedIn: onSignedIn)
-                .ignoresSafeArea(edges: .bottom)
-                .navigationTitle("Sign In")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+    /// The server runs the OpenID Connect flow in a system web-auth session and
+    /// ends at `luminary://auth?code=...`; the code plus a PKCE verifier only
+    /// this app knows is traded for the session cookie.
+    private func signInWithSSO() {
+        guard let client = model.client, !busy else { return }
+        busy = true
+        error = nil
+        let verifier = Self.randomVerifier()
+        let challenge = Self.challenge(for: verifier)
+        let url = client.url("/auth/oidc/login", query: [.init(name: "app_challenge", value: challenge)])
+        Task {
+            defer { busy = false }
+            do {
+                let callback = try await WebAuth.run(url: url, callbackScheme: "luminary")
+                guard let code = URLComponents(url: callback, resolvingAgainstBaseURL: false)?
+                    .queryItems?.first(where: { $0.name == "code" })?.value else {
+                    throw APIError.server(status: 0, message: "Sign-in did not finish.")
                 }
+                try await client.redeemAppCode(code, verifier: verifier)
+                await model.refreshSession()
+            } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+                // Closed by the user.
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
+    }
+
+    private static func randomVerifier() -> String {
+        var bytes = [UInt8](repeating: 0, count: 48)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return base64URL(Data(bytes))
+    }
+
+    private static func challenge(for verifier: String) -> String {
+        base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
+    }
+
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
 }
 
-private struct SSOWebView: UIViewRepresentable {
-    let client: APIClient
-    let onSignedIn: () -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(client: client, onSignedIn: onSignedIn) }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .default()
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        view.navigationDelegate = context.coordinator
-        let home = client.base.path.isEmpty ? "/" : client.base.path + "/"
-        view.load(URLRequest(url: client.url("/auth/oidc/login", query: [.init(name: "return_to", value: home)])))
-        return view
+/// Wraps `ASWebAuthenticationSession` (it must start on the main actor and
+/// needs a window to present from).
+@MainActor
+private enum WebAuth {
+    private final class Anchor: NSObject, ASWebAuthenticationPresentationContextProviding {
+        func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .flatMap(\.windows).first(where: \.isKeyWindow) ?? ASPresentationAnchor()
+        }
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    private static var live: (ASWebAuthenticationSession, Anchor)?
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        private let client: APIClient
-        private let onSignedIn: () -> Void
-        private var finished = false
-
-        init(client: APIClient, onSignedIn: @escaping () -> Void) {
-            self.client = client
-            self.onSignedIn = onSignedIn
-        }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { check(webView) }
-        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { check(webView) }
-
-        private func check(_ webView: WKWebView) {
-            guard webView.url?.host() == client.base.host() else { return }
-            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
-                guard let self, !finished,
-                      let cookie = cookies.first(where: {
-                          $0.name == "luminary_session" && $0.domain == self.client.base.host()
-                      }) else { return }
-                finished = true
-                HTTPCookieStorage.shared.setCookie(cookie)
-                onSignedIn()
+    static func run(url: URL, callbackScheme: String) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            let anchor = Anchor()
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { callback, error in
+                live = nil
+                if let callback { continuation.resume(returning: callback) }
+                else { continuation.resume(throwing: error ?? APIError.notLuminary) }
+            }
+            session.presentationContextProvider = anchor
+            live = (session, anchor)
+            if !session.start() {
+                live = nil
+                continuation.resume(throwing: APIError.server(status: 0, message: "Could not open the sign-in page."))
             }
         }
     }
