@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Prints the UDID of the one connected physical device whose marketing name
+contains the given text (e.g. "iPad mini"), or explains why not."""
+import json, subprocess, sys, tempfile, os
+
+want = sys.argv[1].lower()
+with tempfile.TemporaryDirectory() as folder:
+    path = os.path.join(folder, "devices.json")
+    subprocess.run(["xcrun", "devicectl", "list", "devices", "--json-output", path],
+                   capture_output=True, check=False)
+    devices = json.load(open(path))["result"]["devices"]
+
+real = [d for d in devices if d["hardwareProperties"].get("reality") != "simulated"]
+found = [d for d in real if want in d["hardwareProperties"].get("marketingName", "").lower()]
+if len(found) == 1:
+    print(found[0]["hardwareProperties"]["udid"])
+    sys.exit(0)
+if not found:
+    seen = ", ".join(d["hardwareProperties"].get("marketingName", "?") for d in real) or "none"
+    sys.exit(f"No connected '{sys.argv[1]}' (devices seen: {seen}). Plug it in, unlock it and trust this Mac.")
+names = ", ".join(d["deviceProperties"]["name"] for d in found)
+sys.exit(f"More than one '{sys.argv[1]}' is connected: {names}.")
