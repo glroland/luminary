@@ -997,7 +997,8 @@ image tarballs (`deploy/load-images-k3s.sh`; defaults to
 k3s, so the pods start from the node's own store. The worker image
 (`luminary-worker`, run by `bin/luminary-worker.sh`) is loaded too, into the
 node's podman (or docker) store as `<repository>/luminary-worker:<n>` and
-`:latest`, the script's default image. It also asks once for the SSH
+`:latest`, the script's default image, and `bin/luminary-worker.sh` is copied to
+`/mnt/data/luminary-worker.sh` on the node (`DATA_DIR` overrides). It also asks once for the SSH
 password (`NODE_SSH`, default `evolved`) and once for sudo's. No container
 engine is needed locally. Jenkins keeps only the last 3 builds' artifacts, and
 `IfNotPresent` never replaces an existing tag, so use the new build's number.

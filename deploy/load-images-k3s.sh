@@ -19,6 +19,7 @@
 #
 # Optional environment:
 #   NODE_SSH         ssh target of the k3s node (default: evolved)
+#   DATA_DIR         where bin/luminary-worker.sh is copied on the node (default: /mnt/data)
 #   IMAGE_TAG        Jenkins build number to load (default: global.image.tag in
 #                    values-k3s.yaml)
 #   JENKINS_URL      default: http://build.home.glroland.com:8080 (plain HTTP:
@@ -175,4 +176,17 @@ worker_b64="$(printf '%s' "${worker_script}" | base64 | tr -d '\n')"
 printf '%s\n' "${sudo_password}" \
   | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "${runner} sh -c \"\$(echo ${worker_b64} | base64 -d)\""
 echo "Worker image ${repository}/${worker}:${tag} (and :latest) is in ${NODE_SSH}'s ${engine}."
+
+# The script that runs that image goes alongside it: /mnt/data/luminary-worker.sh
+# (DATA_DIR overrides /mnt/data). Written as your user if the directory allows,
+# otherwise through sudo.
+data_dir="${DATA_DIR:-/mnt/data}"
+worker_sh="${SCRIPT_DIR}/../bin/luminary-worker.sh"
+[ -f "${worker_sh}" ] || { echo "error: ${worker_sh} not found" >&2; exit 1; }
+echo "Copying luminary-worker.sh to ${NODE_SSH}:${data_dir}..."
+if ! ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "cat > '${data_dir}/luminary-worker.sh' && chmod 755 '${data_dir}/luminary-worker.sh'" <"${worker_sh}" 2>/dev/null; then
+  { printf '%s\n' "${sudo_password}"; cat "${worker_sh}"; } \
+    | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "sudo -S -p '' sh -c \"cat > '${data_dir}/luminary-worker.sh' && chmod 755 '${data_dir}/luminary-worker.sh'\""
+fi
+echo "Copied to ${NODE_SSH}:${data_dir}/luminary-worker.sh."
 
