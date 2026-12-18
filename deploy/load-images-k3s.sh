@@ -2,11 +2,12 @@
 # Puts the api and web images onto the k3s node's containerd store for a node
 # that cannot reach the image registry (it sits in the DMZ). The charts use
 # pullPolicy IfNotPresent, so pods then start without any pull. (The worker
-# image is not loaded: Kubernetes never runs it.)
+# image is not loaded into k3s: Kubernetes never runs it; it goes to the node's
+# podman/docker store, see below.)
 #
 # The images come from Jenkins: the pipeline archives each build's
 # `docker save` tarball (api/luminary-api-dockerimage.tar,
-# web/luminary-web-dockerimage.tar), and the tag is the build number. This
+# web/luminary-web-dockerimage.tar, api/luminary-worker-dockerimage.tar), and the tag is the build number. This
 # script asks for your Jenkins username and password, downloads each tarball
 # from the job's artifact URL and streams it straight to the node over SSH (no
 # container engine and no local copy needed), then imports it with
@@ -91,14 +92,18 @@ ask sudo_password "sudo password on ${NODE_SSH}" silent
 printf '%s\n' "${sudo_password}" | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "sudo -S -p '' true" \
   || { echo "error: sudo on ${NODE_SSH} rejected that password" >&2; exit 1; }
 
+# api and web go into k3s's containerd; the worker (a command-line container,
+# bin/luminary-worker.sh) goes into the node's podman/docker store instead.
 names=(luminary-api luminary-web)
-artifacts=("api/luminary-api-dockerimage.tar" "web/luminary-web-dockerimage.tar")
-for i in "${!names[@]}"; do
-  echo "${names[$i]}: Jenkins build ${tag} -> ${NODE_SSH}..."
-  jenkins_curl --progress-bar "${build_url}/artifact/${artifacts[$i]}" \
-    | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "cat > '${remote_dir}/${names[$i]}.tar'"
-  ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "test -s '${remote_dir}/${names[$i]}.tar'" \
-    || { echo "error: ${names[$i]} tarball is empty" >&2; exit 1; }
+worker=luminary-worker
+dl_names=("${names[@]}" "${worker}")
+dl_artifacts=("api/luminary-api-dockerimage.tar" "web/luminary-web-dockerimage.tar" "api/luminary-worker-dockerimage.tar")
+for i in "${!dl_names[@]}"; do
+  echo "${dl_names[$i]}: Jenkins build ${tag} -> ${NODE_SSH}..."
+  jenkins_curl --progress-bar "${build_url}/artifact/${dl_artifacts[$i]}" \
+    | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "cat > '${remote_dir}/${dl_names[$i]}.tar'"
+  ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "test -s '${remote_dir}/${dl_names[$i]}.tar'" \
+    || { echo "error: ${dl_names[$i]} tarball is empty" >&2; exit 1; }
 done
 
 # docker save names the image luminary-<name>:<build>; ctr stores that as
@@ -143,3 +148,31 @@ for name in "${names[@]}"; do
     || { echo "error: ${repository}/${name}:${tag} is not on ${NODE_SSH} after import" >&2; exit 1; }
 done
 echo "Images ${tag} are on ${NODE_SSH}."
+
+# The worker image: load it into podman (rootless, as your user) or docker
+# (through sudo only if the daemon needs it), tagged <repository>/luminary-worker
+# :<build> and :latest -- bin/luminary-worker.sh's default is :latest.
+engine="$(ssh "${SSH_OPTS[@]}" "${NODE_SSH}" 'command -v podman >/dev/null && echo podman || { command -v docker >/dev/null && echo docker; }' || true)"
+[ -n "${engine}" ] || { echo "error: neither podman nor docker is installed on ${NODE_SSH} (needed for the worker image)" >&2; exit 1; }
+runner=""
+if ! ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "${engine} info >/dev/null 2>&1"; then
+  runner="sudo -S -p ''"   # the password comes from stdin below
+fi
+echo "${worker}: loading into ${NODE_SSH}'s ${engine}${runner:+ (via sudo)}..."
+worker_script='set -e
+ENGINE load -i "REMOTE_DIR/WORKER.tar" >/dev/null
+src=$(ENGINE images --format "{{.Repository}}:{{.Tag}}" | grep -xE "(localhost/|docker.io/library/)?WORKER:TAG" | head -1)
+[ -n "$src" ] || { echo "loaded image WORKER:TAG not found" >&2; exit 1; }
+ENGINE tag "$src" "REPO/WORKER:TAG"
+ENGINE tag "$src" "REPO/WORKER:latest"
+ENGINE images --format "{{.Repository}}:{{.Tag}}" | grep -x "REPO/WORKER:\(TAG\|latest\)"'
+worker_script="${worker_script//ENGINE/${engine}}"
+worker_script="${worker_script//REMOTE_DIR/${remote_dir}}"
+worker_script="${worker_script//WORKER/${worker}}"
+worker_script="${worker_script//TAG/${tag}}"
+worker_script="${worker_script//REPO/${repository}}"
+worker_b64="$(printf '%s' "${worker_script}" | base64 | tr -d '\n')"
+printf '%s\n' "${sudo_password}" \
+  | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "${runner} sh -c \"\$(echo ${worker_b64} | base64 -d)\""
+echo "Worker image ${repository}/${worker}:${tag} (and :latest) is in ${NODE_SSH}'s ${engine}."
+
