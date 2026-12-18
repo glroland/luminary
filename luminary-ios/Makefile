@@ -41,7 +41,7 @@ test:
 
 run: build
 	xcrun simctl boot '$(DEVICE)' 2>/dev/null || true
-	open -a Simulator
+	@open -a Simulator 2>/dev/null || open "$$(xcode-select -p)/../Applications/DeviceHub.app"  # Xcode 27 replaced Simulator.app with Device Hub
 	xcrun simctl install '$(DEVICE)' $(DERIVED)/Build/Products/Debug-iphonesimulator/Luminary.app
 	xcrun simctl launch '$(DEVICE)' $(BUNDLE_ID)
 
