@@ -6,7 +6,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel
 
 from .. import auth, oidc
-from ..config import get_auth_enabled, get_auth_mode, get_guest_mode_enabled
+from ..config import get_auth_enabled, get_auth_mode
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +35,10 @@ class LoginRequest(BaseModel):
     password: str
 
 
-def _info(principal: Optional[auth.Principal]) -> SessionInfo:
+def _info(request: Request, principal: Optional[auth.Principal]) -> SessionInfo:
     return SessionInfo(
         auth_enabled=get_auth_enabled(),
-        guest_mode=get_guest_mode_enabled(),
+        guest_mode=auth.guest_allowed(request),
         authenticated=principal is not None,
         role=principal.role if principal else None,
         display_name=(principal.display_name or None) if principal else None,
@@ -49,13 +49,13 @@ def _info(principal: Optional[auth.Principal]) -> SessionInfo:
 
 @router.get("/auth/session", response_model=SessionInfo)
 def get_session(request: Request) -> SessionInfo:
-    return _info(auth.resolve_principal(request))
+    return _info(request, auth.resolve_principal(request))
 
 
 @router.post("/auth/login", response_model=SessionInfo)
 def login(body: LoginRequest, request: Request, response: Response) -> SessionInfo:
     if not get_auth_enabled():
-        return _info(auth.ADMIN_WHEN_DISABLED)
+        return _info(request, auth.ADMIN_WHEN_DISABLED)
     if get_auth_mode() == "oidc":
         raise HTTPException(status_code=404, detail="Password sign-in is disabled; use single sign-on")
     retry_after = auth.login_retry_after()
@@ -80,7 +80,7 @@ def login(body: LoginRequest, request: Request, response: Response) -> SessionIn
         path=auth.cookie_path(request),
     )
     logger.info("Signed in as %s", principal.role)
-    return _info(principal)
+    return _info(request, principal)
 
 
 @router.post("/auth/logout", response_model=SessionInfo)
@@ -88,8 +88,8 @@ def logout(request: Request, response: Response) -> SessionInfo:
     response.delete_cookie(auth.SESSION_COOKIE, path=auth.cookie_path(request), httponly=True, samesite="strict")
     # What the caller is now: nobody, or an anonymous guest if those are allowed.
     if not get_auth_enabled():
-        return _info(auth.ADMIN_WHEN_DISABLED)
-    return _info(auth.ANONYMOUS_GUEST if get_guest_mode_enabled() else None)
+        return _info(request, auth.ADMIN_WHEN_DISABLED)
+    return _info(request, auth.ANONYMOUS_GUEST if auth.guest_allowed(request) else None)
 
 
 # --- OpenID Connect (LUMINARY_AUTH_MODE=oidc) -------------------------------------

@@ -151,7 +151,8 @@ Design: `docs/security.md` (read it before touching auth). Three roles ordered
 `GET /individuals/{id}/faces`, `GET /faces/{id}/thumbnail`; **never** creating
 individuals/groups, which stays `admin`; optional `LUMINARY_EDITOR_PASSWORD`),
 and `admin` (everything, incl. Manage and all jobs). `LUMINARY_AUTH_ENABLED` off (the local default) means every request is
-an admin; Helm turns it and `LUMINARY_GUEST_MODE_ENABLED` on. Passwords
+an admin; Helm turns it and `LUMINARY_GUEST_MODE_ENABLED` on. `LUMINARY_GUEST_HOSTS` (Helm `guestHosts`)
+limits guest mode to the listed hostnames (`auth.guest_allowed`). Passwords
 (`LUMINARY_ADMIN_PASSWORD`, optional `LUMINARY_GUEST_PASSWORD`) and
 `LUMINARY_SESSION_SECRET` come from the `luminary-auth-credentials` Secret
 (`deploy/create-secrets.sh`); `auth.validate_config()` refuses startup when
@@ -1692,3 +1693,11 @@ archives images as build artifacts, then pushes to
 `registry.home.glroland.com/luminary/`. When changing image build steps or
 tags, keep the Jenkinsfile, Helm `values.yaml` defaults, and README's example
 `helm upgrade` flags consistent with each other.
+
+## Server security policy (required)
+
+`home-utils/evolved/SECURITY.md` (`~/Projects/github.com/home-utils/evolved/`)
+governs external access to the `evolved` server, including this app's exposure
+and sign-in. Read it before changing deployment, proxy, auth or network
+settings; warn and stop rather than break it. Adding new (internal-only) apps
+is not a breach.

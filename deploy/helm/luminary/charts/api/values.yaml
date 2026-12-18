@@ -37,6 +37,9 @@ env:
     # Off: everyone must sign in (admin password = admin, guest password =
     # guest, anything else is refused).
     guestMode: true
+    # Comma-separated hostnames on which guest mode applies (no port); every
+    # other name requires sign-in. Empty = all names. See docs/security.md.
+    guestHosts: ""
     # How people sign in: "" (follow `enabled`: on = password), "off",
     # "password" (the shared passwords) or "oidc" (Keycloak single sign-on;
     # the passwords are then ignored and not passed to the pod).

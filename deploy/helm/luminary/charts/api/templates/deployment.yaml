@@ -70,6 +70,10 @@ spec:
               value: {{ $authMode | quote }}
             - name: LUMINARY_GUEST_MODE_ENABLED
               value: {{ .Values.env.auth.guestMode | quote }}
+            {{- with .Values.env.auth.guestHosts }}
+            - name: LUMINARY_GUEST_HOSTS
+              value: {{ . | quote }}
+            {{- end }}
             {{- if ne $authMode "off" }}
             - name: LUMINARY_SESSION_SECRET
               valueFrom:

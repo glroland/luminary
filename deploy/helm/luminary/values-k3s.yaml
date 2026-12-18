@@ -56,6 +56,8 @@ api:
     auth:
       enabled: true
       guestMode: true
+      # Guests only on the internal names; my.glroland.com (public) signs in.
+      guestHosts: "evolved.home.glroland.com,evolved"
       credentialsSecret: luminary-auth-credentials
       # Single sign-on through Keycloak (docs/security.md, "Single sign-on").
       # The shared passwords are not used in this mode. Needs the Keycloak

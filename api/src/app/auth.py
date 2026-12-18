@@ -37,6 +37,7 @@ from .config import (
     get_oidc_group,
     get_oidc_issuer,
     get_editor_password,
+    get_guest_hosts,
     get_guest_mode_enabled,
     get_guest_password,
     get_session_cookie_secure,
@@ -355,6 +356,22 @@ def cookie_secure(request: Request) -> bool:
 # --- who is calling ----------------------------------------------------------------
 
 
+def guest_allowed(request: Request) -> bool:
+    """Whether a visitor without a session is a guest for this request: guest
+    mode on and, with LUMINARY_GUEST_HOSTS set, a listed hostname. Every value
+    of X-Forwarded-Host (else Host) must be listed, so an appended or repeated
+    header can't add access. The edge proxy must overwrite that header on any
+    public listener, or a client could name an internal host."""
+    if not get_guest_mode_enabled():
+        return False
+    allowed = get_guest_hosts()
+    if not allowed:
+        return True
+    headers = request.headers.getlist("x-forwarded-host") or request.headers.getlist("host")
+    names = [re.sub(r":\d*$", "", part.strip()).lower().rstrip(".") for value in headers for part in value.split(",")]
+    return bool(names) and all(name in allowed for name in names)
+
+
 def resolve_principal(request: Request) -> Optional[Principal]:
     """The caller, or None when they have no session and guests aren't
     allowed in without one."""
@@ -363,7 +380,7 @@ def resolve_principal(request: Request) -> Optional[Principal]:
     principal = read_session(request.cookies.get(SESSION_COOKIE))
     if principal is not None:
         return principal
-    if get_guest_mode_enabled():
+    if guest_allowed(request):
         return ANONYMOUS_GUEST
     return None
 

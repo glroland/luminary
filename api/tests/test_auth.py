@@ -604,3 +604,46 @@ def test_oidc_mode_does_not_need_the_shared_passwords(monkeypatch):
     _oidc_env(monkeypatch)
     assert "LUMINARY_ADMIN_PASSWORD" not in os.environ
     auth.validate_config()
+
+
+# --- guest mode limited to some hostnames (LUMINARY_GUEST_HOSTS) -------------
+
+
+@pytest.mark.parametrize(
+    "headers,is_guest",
+    [
+        ({"x-forwarded-host": "evolved"}, True),
+        ({"x-forwarded-host": "Evolved.Home.Example.com:443"}, True),
+        ({"host": "evolved"}, True),
+        ({"x-forwarded-host": "my.example.com:24348"}, False),
+        # The forwarded name wins over the proxy's own Host.
+        ({"host": "evolved", "x-forwarded-host": "my.example.com"}, False),
+        # An internal name appended to (or before) another doesn't count.
+        ({"x-forwarded-host": "evolved, my.example.com"}, False),
+        ({"x-forwarded-host": "my.example.com, evolved"}, False),
+        ({"x-forwarded-host": "evolved.attacker.example"}, False),
+        ({}, False),  # the test client's own "testserver"
+    ],
+)
+def test_guests_only_on_listed_hosts(guest_mode_client, monkeypatch, headers, is_guest):
+    monkeypatch.setenv("LUMINARY_GUEST_HOSTS", "evolved, evolved.home.example.com")
+
+    session = guest_mode_client.get("/api/auth/session", headers=headers).json()
+
+    assert (session["authenticated"], session["guest_mode"]) == (is_guest, is_guest)
+    assert guest_mode_client.get("/api/photos", headers=headers).status_code == (200 if is_guest else 401)
+
+
+def test_signing_in_works_on_an_unlisted_host(guest_mode_client, monkeypatch):
+    monkeypatch.setenv("LUMINARY_GUEST_HOSTS", "evolved")
+    headers = {"x-forwarded-host": "my.example.com"}
+
+    assert guest_mode_client.post("/api/auth/login", json={"password": ADMIN_PW}, headers=headers).status_code == 200
+    assert guest_mode_client.get("/api/photos", headers=headers).status_code == 200
+    assert guest_mode_client.post("/api/auth/logout", headers=headers).json()["authenticated"] is False
+
+
+def test_guest_hosts_do_not_turn_guest_mode_on(login_required_client, monkeypatch):
+    monkeypatch.setenv("LUMINARY_GUEST_HOSTS", "testserver")
+
+    assert login_required_client.get("/api/photos").status_code == 401

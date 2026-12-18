@@ -601,6 +601,13 @@ def get_guest_mode_enabled() -> bool:
     return _env_flag("LUMINARY_GUEST_MODE_ENABLED", False)
 
 
+def get_guest_hosts() -> frozenset[str]:
+    """Hostnames (comma separated, no port) on which guest mode applies. Empty
+    = every hostname. Lets one deployment allow guests on internal names only."""
+    raw = os.environ.get("LUMINARY_GUEST_HOSTS", "")
+    return frozenset(host.strip().lower().rstrip(".") for host in raw.split(",") if host.strip())
+
+
 def get_admin_password() -> Optional[str]:
     return os.environ.get("LUMINARY_ADMIN_PASSWORD") or None
 

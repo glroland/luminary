@@ -190,6 +190,7 @@ Configuration (environment variables):
 | `LUMINARY_PUBLIC_URL`      | *(from `X-Forwarded-*`)* | Public URL incl. any path prefix; builds the OIDC redirect URI |
 | `LUMINARY_AUTH_ENABLED`    | `false` (Helm: `true`) | Enforce roles — see "Authentication" below. Off: everyone is an admin |
 | `LUMINARY_GUEST_MODE_ENABLED` | `false` (Helm: `true`) | With auth on: visitors with no session browse read-only as guests; off: everyone must sign in |
+| `LUMINARY_GUEST_HOSTS` | empty (all) | Comma-separated hostnames on which guest mode applies; requests naming any other host (`X-Forwarded-Host`, else `Host`) must sign in. A public proxy must overwrite that header |
 | `LUMINARY_ADMIN_PASSWORD`  | *(none — required with auth)* | Password that signs in as an admin |
 | `LUMINARY_GUEST_PASSWORD`  | *(none — optional)* | Password that signs in as a guest |
 | `LUMINARY_EDITOR_PASSWORD` | *(none — optional)* | Password that signs in as an editor (may correct face tags; see "Authentication") |

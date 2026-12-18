@@ -49,6 +49,7 @@ override any of it.
 | `LUMINARY_AUTH_MODE` | follows `LUMINARY_AUTH_ENABLED` | `""` (follows it) | `off` (every request is admin: local development), `password` (shared passwords) or `oidc` (Keycloak SSO; the passwords are ignored and not even passed to the pod). An unknown value stops startup. |
 | `LUMINARY_AUTH_ENABLED` | `false` | `true` | Older switch, used only when `LUMINARY_AUTH_MODE` is unset: off = `off`, on = `password`. |
 | `LUMINARY_GUEST_MODE_ENABLED` | `false` | `true` | On: a visitor with no session is an anonymous guest, no login needed. Off: a session is required for anything. |
+| `LUMINARY_GUEST_HOSTS` | empty (all) | `guestHosts` | Comma-separated hostnames, without ports, on which guest mode applies. A request naming any other host (every `X-Forwarded-Host` value, else `Host`) must sign in. The name is only as trustworthy as the proxy: a public listener must overwrite the header with a fixed value. |
 | `LUMINARY_ADMIN_PASSWORD` | none | Secret | The v1 admin credential. Required when auth is on. |
 | `LUMINARY_GUEST_PASSWORD` | none | Secret (optional key) | A password that signs in as guest. Optional. |
 | `LUMINARY_EDITOR_PASSWORD` | none | Secret (optional key `editorPassword`) | A password that signs in as editor. Optional; must differ from the admin and guest passwords (startup fails otherwise). |
