@@ -105,8 +105,9 @@ if [ "${LOAD_IMAGES:-1}" = 1 ]; then
       # Pods from an earlier failed attempt sit in image-pull backoff (minutes
       # between retries) and would not notice the images just loaded. Delete
       # them; their ReplicaSet recreates them straight away.
+      # (pods carry app.kubernetes.io/name, not .../instance, unlike Deployments)
       stuck="$(kubectl get pods --namespace "${NAMESPACE}" \
-        -l "app.kubernetes.io/instance=${RELEASE}" --no-headers 2>/dev/null \
+        -l "app.kubernetes.io/name=luminary" --no-headers 2>/dev/null \
         | awk '$3 == "ImagePullBackOff" || $3 == "ErrImagePull" {print $1}')"
       if [ -n "${stuck}" ]; then
         echo "Deleting pods stuck pulling images: ${stuck//$'\n'/ }"
