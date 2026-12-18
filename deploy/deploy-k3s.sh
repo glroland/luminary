@@ -15,6 +15,12 @@
 #   IMAGE_TAG   overrides global.image.tag from values-k3s.yaml
 #   HELM_ARGS   extra args for helm, e.g. HELM_ARGS="--dry-run"
 #   TIMEOUT     how long to wait for each Deployment's pods (default: 10m)
+#   LOAD_IMAGES  on by default (set LOAD_IMAGES=0 to skip): first copy the api/web images onto the node over SSH
+#               (load-images-k3s.sh: downloads that build's tarballs from Jenkins, so
+#               the tag (global.image.tag in values-k3s.yaml, or IMAGE_TAG) is the
+#               Jenkins build number; prompts for Jenkins, SSH
+#               and sudo credentials). Needed
+#               while the node cannot reach the image registry (DMZ).
 #
 # After the Helm upgrade it shows pod changes live until both Deployments have
 # rolled out, and exits non-zero (with pod details) if one doesn't.
@@ -87,6 +93,31 @@ else
   [ "${missing}" -eq 0 ] || echo "Continuing; the api pod will not start until they exist." >&2
 fi
 
+if [ "${LOAD_IMAGES:-1}" = 1 ]; then
+  case " ${HELM_ARGS:-} " in
+    *" --dry-run"*) ;;
+    *)
+      if ! "${SCRIPT_DIR}/load-images-k3s.sh"; then
+        echo "error: loading the images onto the node failed; not deploying" >&2
+        exit 1
+      fi
+      echo
+      # Pods from an earlier failed attempt sit in image-pull backoff (minutes
+      # between retries) and would not notice the images just loaded. Delete
+      # them; their ReplicaSet recreates them straight away.
+      stuck="$(kubectl get pods --namespace "${NAMESPACE}" \
+        -l "app.kubernetes.io/instance=${RELEASE}" --no-headers 2>/dev/null \
+        | awk '$3 == "ImagePullBackOff" || $3 == "ErrImagePull" {print $1}')"
+      if [ -n "${stuck}" ]; then
+        echo "Deleting pods stuck pulling images: ${stuck//$'\n'/ }"
+        # shellcheck disable=SC2086
+        kubectl delete pod --namespace "${NAMESPACE}" ${stuck} --wait=false
+      fi
+      echo "Images loaded; deploying with Helm..."
+      ;;
+  esac
+fi
+
 extra=()
 [ -z "${IMAGE_TAG:-}" ] || extra+=(--set-string "global.image.tag=${IMAGE_TAG}")
 # shellcheck disable=SC2206
@@ -133,6 +164,7 @@ kubectl get pods,svc,ingress --namespace "${NAMESPACE}"
 if [ "${#failed[@]}" -gt 0 ]; then
   echo >&2
   echo "error: rollout did not finish: ${failed[*]}" >&2
+  echo "hint: for ImagePullBackOff on a node that can't reach the registry, rerun without LOAD_IMAGES=0" >&2
   kubectl describe pods --namespace "${NAMESPACE}" >&2 || true
   for deployment in "${failed[@]}"; do
     echo >&2

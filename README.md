@@ -986,6 +986,19 @@ deploy/deploy-k3s.sh            # helm install/upgrade onto the "evolved" cluste
 signs in through SSO (`kubectl oidc-login`), and runs `helm upgrade --install`
 with `values-k3s.yaml`; `IMAGE_TAG=<n>` overrides the image tag.
 
+If the node cannot reach the registry (it is in the DMZ), run
+`deploy/deploy-k3s.sh` (image loading is the default; `LOAD_IMAGES=0` skips it,
+and the Jenkins build number is `global.image.tag` in `values-k3s.yaml`, or
+`IMAGE_TAG=<n>`): it first asks for
+your Jenkins username and password, downloads that build's archived api and web
+image tarballs (`deploy/load-images-k3s.sh`; defaults to
+`http://build.home.glroland.com:8080`, job `luminary`, overridable with
+`JENKINS_URL`/`JENKINS_JOB`), streams them to the node over SSH and imports them into
+k3s, so the pods start from the node's own store. It also asks once for the SSH
+password (`NODE_SSH`, default `evolved`) and once for sudo's. No container
+engine is needed locally. Jenkins keeps only the last 3 builds' artifacts, and
+`IfNotPresent` never replaces an existing tag, so use the new build's number.
+
 ### GitOps via ArgoCD
 
 `deploy/argo-app.yaml` defines an ArgoCD `Application` that tracks this
