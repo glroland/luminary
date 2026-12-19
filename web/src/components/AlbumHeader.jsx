@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { parentChoices } from "../albums.js";
 
 // Banner above a selected album's gallery: its name and a one-line summary
 // of what it contains. Editors and admins also get an "Edit album" panel:
@@ -8,10 +9,17 @@ import { useState } from "react";
 // edited here -- they are added and removed from the gallery's right-click
 // menu.
 //
+// An album can inherit another's rules (`albums` supplies the choices); the
+// fields below are only its own, which win where the two conflict.
+//
 // `onSave(patch)` and `onDelete()` return promises; a rejection's message is
 // shown in the panel, which stays open. Omit them for a read-only banner.
-function describe(album, tags, individuals) {
+function describe(album, tags, individuals, albums) {
   const parts = [];
+  const parent = albums.find((item) => item.id === album.parent_id);
+  if (parent) {
+    parts.push(`inherits from ${parent.name}`);
+  }
   if (album.manual_photo_count > 0) {
     parts.push(`${album.manual_photo_count.toLocaleString()} added by hand`);
   }
@@ -69,9 +77,10 @@ function RuleChoices({ items, included, excluded, setIncluded, setExcluded }) {
   ));
 }
 
-export default function AlbumHeader({ album, tags = [], individuals = [], onSave, onDelete }) {
+export default function AlbumHeader({ album, tags = [], individuals = [], albums = [], onSave, onDelete }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(album.name);
+  const [parentId, setParentId] = useState(album.parent_id ?? "");
   const [dateFrom, setDateFrom] = useState(album.date_from ?? "");
   const [dateTo, setDateTo] = useState(album.date_to ?? "");
   const [tagIds, setTagIds] = useState(album.tag_ids);
@@ -87,6 +96,7 @@ export default function AlbumHeader({ album, tags = [], individuals = [], onSave
   function open() {
     // Start from the saved album, not from an abandoned earlier edit.
     setName(album.name);
+    setParentId(album.parent_id ?? "");
     setDateFrom(album.date_from ?? "");
     setDateTo(album.date_to ?? "");
     setTagIds(album.tag_ids);
@@ -124,6 +134,7 @@ export default function AlbumHeader({ album, tags = [], individuals = [], onSave
       () =>
         onSave({
           name: name.trim(),
+          parent_id: parentId || null,
           date_from: dateFrom || null,
           date_to: dateTo || null,
           tag_ids: tagIds,
@@ -143,7 +154,7 @@ export default function AlbumHeader({ album, tags = [], individuals = [], onSave
         <h2>{album.name}</h2>
         <span className="album-header-summary">
           {album.photo_count.toLocaleString()} {album.photo_count === 1 ? "photo" : "photos"} ·{" "}
-          {describe(album, tags, individuals)}
+          {describe(album, tags, individuals, albums)}
         </span>
         {onSave && !editing && (
           <button type="button" onClick={open}>
@@ -157,6 +168,18 @@ export default function AlbumHeader({ album, tags = [], individuals = [], onSave
           <label>
             Name{" "}
             <input type="text" value={name} onChange={(event) => setName(event.target.value)} required />
+          </label>
+
+          <label>
+            Inherit rules from{" "}
+            <select value={parentId} onChange={(event) => setParentId(event.target.value)}>
+              <option value="">— no parent album —</option>
+              {parentChoices(album, albums).map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
           </label>
 
           <fieldset>

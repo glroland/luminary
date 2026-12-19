@@ -50,6 +50,7 @@ def create_album(body: CreateAlbumRequest) -> dict:
             body.transition,
             body.excluded_tag_ids,
             body.excluded_individual_ids,
+            body.parent_id,
         )
     except albums.AlbumInvalid as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -86,7 +87,11 @@ def update_album(album_id: str, body: UpdateAlbumRequest) -> dict:
 
 @router.delete("/albums/{album_id}", status_code=204)
 def delete_album(album_id: str) -> None:
-    if not albums.delete_album(album_id):
+    try:
+        deleted = albums.delete_album(album_id)
+    except albums.AlbumHasChildren as exc:
+        raise HTTPException(status_code=409, detail=f"Other albums inherit from this one: {exc}")
+    if not deleted:
         raise HTTPException(status_code=404, detail="Album not found")
 
 

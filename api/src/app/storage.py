@@ -796,8 +796,7 @@ def search_photos_by_album(
         member_ids: list[str] = []
         for row in matched:
             album = dict(conn.execute("SELECT * FROM albums WHERE id = %s", (row["id"],)).fetchone())
-            tag_ids, individual_ids = albums._id_sets(conn, album["id"])
-            member_ids += albums.member_ids(conn, album, tag_ids, individual_ids)
+            member_ids += albums.member_ids(conn, album)
         photos = _photos_by_ids(conn, member_ids, limit, photo_ids, "created_at DESC NULLS LAST")
         return [row["name"] for row in matched], photos
 

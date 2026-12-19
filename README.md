@@ -617,7 +617,11 @@ same one-request-per-second cap against the public Nominatim instance above.
 An album is a named, **dynamic** view of the library, shown under **By Album** in
 the sidebar. Its contents are never stored: they are computed each time it is
 opened (`GET /api/albums/{id}/photos`), so a photo tagged tomorrow appears
-without anyone touching the album. An album is the union of:
+without anyone touching the album. An album can optionally **inherit the rules of
+a parent album** (tags, individuals and dates; chains are allowed). Where the two
+disagree about the same tag, person or date, the child's rule wins. Hand-picked
+photos are not inherited, and a parent can't be deleted while albums inherit from
+it. See `docs/database-schema.md`. An album is the union of:
 
 - photos added by hand (right-click one or a selection → **Add to album…**, or
   type a name there to create a new album with them),

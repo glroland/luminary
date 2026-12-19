@@ -7,6 +7,7 @@ import {
   thumbnailUrl,
   updateAlbumToken,
 } from "../api/client.js";
+import { parentChoices } from "../albums.js";
 import { useAuth } from "../auth.jsx";
 import { displayUrl } from "./DisplayPage.jsx";
 
@@ -211,6 +212,11 @@ export default function AlbumsPage({
 
                   {expanded && (
                     <div className="album-card-body">
+                      <ParentSection
+                        album={album}
+                        albums={albums}
+                        onChange={(parentId) => handleRulesChange(album.id, { parent_id: parentId })}
+                      />
                       <RuleSection
                         album={album}
                         items={tags}
@@ -278,6 +284,36 @@ export default function AlbumsPage({
         </>
       )}
     </div>
+  );
+}
+
+// Which album this one takes its rules from, if any.
+function ParentSection({ album, albums, onChange }) {
+  return (
+    <section className="album-section" aria-label="Parent album">
+      <h3>Parent album</h3>
+      <div className="album-setting">
+        <label>
+          <span className="album-setting-label">Inherit rules from</span>
+          <select
+            value={album.parent_id ?? ""}
+            aria-label={`Parent album of ${album.name}`}
+            onChange={(event) => onChange(event.target.value || null)}
+          >
+            <option value="">None</option>
+            {parentChoices(album, albums).map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="management-hint">
+          Tags, individuals and dates are inherited; photos added by hand are not. Where the two conflict, this
+          album&apos;s rule wins.
+        </p>
+      </div>
+    </section>
   );
 }
 

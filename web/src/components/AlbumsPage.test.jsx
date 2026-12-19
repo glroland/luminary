@@ -120,6 +120,13 @@ describe("AlbumsPage", () => {
     expect(screen.getByText(/Expand an album to set its slideshow options/)).toBeInTheDocument();
   });
 
+  it("sets an album's parent", async () => {
+    const { onUpdateAlbum } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Expand Summer" }));
+    fireEvent.change(screen.getByLabelText("Parent album of Summer"), { target: { value: "a2" } });
+    await waitFor(() => expect(onUpdateAlbum).toHaveBeenCalledWith("a1", { parent_id: "a2" }));
+  });
+
   it("sets and clears the default album", async () => {
     const albums = [{ ...ALBUMS[0], is_default: true }, ALBUMS[1]];
     const handlers = setup({ albums });

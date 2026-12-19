@@ -209,7 +209,11 @@ auth is on and they're missing/weak.
   `excluded_tag_ids`/`excluded_individual_ids`) remove their photos from it
   (manual included). With no source, a range and/or exclusions start from every photo
   (a range alone = every photo in it, an exclusion alone = the library minus that tag);
-  nothing at all = empty. Tag and individual rules are edited both in `AlbumHeader`'s edit
+  nothing at all = empty. **Inheritance** (`albums.parent_id`, `albums._effective_rules`): tag,
+  individual and date rules merge root first so the child wins conflicts; manual picks and
+  slideshow settings are not inherited; inherited rules never remove the child's own picks;
+  cycles are `422`, deleting a parent is `409`. `member_ids(conn, album)` resolves it all, so
+  never read an album's own rule rows to compute membership. Tag and individual rules are edited both in `AlbumHeader`'s edit
   panel and on `AlbumsPage.jsx` (one `RuleSection` per kind: chips + include/exclude picker). **Writes are `EDITOR_UP`** and are in
   `auth.NON_ADMIN_MUTATIONS`; reads are `USER`. Anything that deletes a photo, tag or
   individual must clean the matching `album_*` rows (no FKs). Web: `App.jsx`'s

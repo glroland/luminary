@@ -340,3 +340,95 @@ def test_excluded_individual_filters_every_source(client):
     assert set(ids(client, album)) == {kept, untagged}
     clash = client.patch(f"/api/albums/{album['id']}", json={"individual_ids": [bob]})
     assert clash.status_code == 422
+
+
+# --- inheritance --------------------------------------------------------------
+
+
+def tagged(tag_ids, when=None):
+    photo_id = add_photo(when)
+    for tag_id in tag_ids:
+        tags.tag_photo(photo_id, tag_id)
+    return photo_id
+
+
+def new_tag(client, name):
+    return client.post("/api/tags", json={"name": name}).json()["id"]
+
+
+def patch(client, album, **body):
+    return client.patch(f"/api/albums/{album['id']}", json=body)
+
+
+def test_child_inherits_parent_rules_through_a_chain(client):
+    beach = new_tag(client, "beach")
+    old = tagged([beach], datetime(2019, 6, 1))
+    new = tagged([beach], datetime(2021, 6, 1))
+    root = make_album(client, name="Root", tag_ids=[beach])
+    middle = make_album(client, name="Middle", parent_id=root["id"], date_from="2020-01-01")
+    leaf = make_album(client, name="Leaf", parent_id=middle["id"])
+    assert ids(client, root) == [new, old]
+    assert ids(client, leaf) == [new]
+    assert leaf["parent_id"] == middle["id"] and leaf["photo_count"] == 1
+    assert leaf["tag_ids"] == []  # the response carries the album's own rules
+
+
+def test_child_wins_a_tag_conflict(client):
+    beach, dog = new_tag(client, "beach"), new_tag(client, "dog")
+    on_beach, with_dog = tagged([beach]), tagged([dog])
+    parent = make_album(client, name="P", tag_ids=[beach], excluded_tag_ids=[dog])
+    child = make_album(client, name="C", parent_id=parent["id"], tag_ids=[dog], excluded_tag_ids=[beach])
+    assert ids(client, parent) == [on_beach]
+    assert ids(client, child) == [with_dog]
+
+
+def test_inherited_exclusion_applies_to_the_childs_other_rules(client):
+    beach, private = new_tag(client, "beach"), new_tag(client, "private")
+    public = tagged([beach])
+    tagged([beach, private])
+    parent = make_album(client, name="P", excluded_tag_ids=[private])
+    child = make_album(client, name="C", parent_id=parent["id"], tag_ids=[beach])
+    assert ids(client, child) == [public]
+
+
+def test_childs_date_wins_and_drops_a_contradicted_end(client):
+    in_2019 = add_photo(datetime(2019, 6, 1))
+    in_2022 = add_photo(datetime(2022, 6, 1))
+    parent = make_album(client, name="P", date_from="2019-01-01", date_to="2019-12-31")
+    later = make_album(client, name="C", parent_id=parent["id"], date_from="2022-01-01")
+    assert ids(client, parent) == [in_2019]
+    assert ids(client, later) == [in_2022]
+
+
+def test_childs_manual_pick_survives_inherited_rules(client):
+    private = new_tag(client, "private")
+    ordinary = add_photo(datetime(2020, 1, 1))
+    picked = tagged([private], datetime(2010, 1, 1))
+    parent = make_album(client, name="P", excluded_tag_ids=[private], date_from="2020-01-01")
+    child = make_album(client, name="C", parent_id=parent["id"])
+    assert ids(client, child) == [ordinary]
+    client.post(f"/api/albums/{child['id']}/photos/add", json={"photo_ids": [picked]})
+    assert ids(client, child) == [ordinary, picked]
+    # The child's own exclusion does remove it.
+    assert patch(client, child, excluded_tag_ids=[private]).status_code == 200
+    assert ids(client, child) == [ordinary]
+
+
+def test_manual_picks_are_not_inherited(client):
+    parent = make_album(client, name="P")
+    client.post(f"/api/albums/{parent['id']}/photos/add", json={"photo_ids": [add_photo()]})
+    assert ids(client, make_album(client, name="C", parent_id=parent["id"])) == []
+
+
+def test_parent_validation_and_delete(client):
+    parent = make_album(client, name="P")
+    child = make_album(client, name="C", parent_id=parent["id"])
+    assert patch(client, parent, parent_id=parent["id"]).status_code == 422
+    assert patch(client, parent, parent_id=child["id"]).status_code == 422
+    assert patch(client, child, parent_id="nope").status_code == 422
+    assert client.post("/api/albums", json={"name": "X", "parent_id": "nope"}).status_code == 422
+    assert patch(client, child, name="C2").json()["parent_id"] == parent["id"]
+    blocked = client.delete(f"/api/albums/{parent['id']}")
+    assert blocked.status_code == 409 and "C2" in blocked.json()["detail"]
+    assert patch(client, child, parent_id=None).json()["parent_id"] is None
+    assert client.delete(f"/api/albums/{parent['id']}").status_code == 204

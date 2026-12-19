@@ -46,6 +46,23 @@ describe("AlbumHeader", () => {
     expect(screen.getByText(/42 photos/)).toHaveTextContent("excluding tags: Pets");
   });
 
+  it("names the parent and saves a new one, never offering a descendant", async () => {
+    const albums = [
+      { ...ALBUM, parent_id: "p" },
+      { id: "p", name: "Family" },
+      { id: "o", name: "Other" },
+      { id: "c", name: "Child", parent_id: "a1" },
+    ];
+    const { onSave } = setup({ album: albums[0], albums });
+    expect(screen.getByText(/42 photos/)).toHaveTextContent("inherits from Family");
+    fireEvent.click(screen.getByRole("button", { name: "Edit album" }));
+    const select = screen.getByLabelText("Inherit rules from");
+    expect([...select.options].map((option) => option.value)).toEqual(["", "p", "o"]);
+    fireEvent.change(select, { target: { value: "o" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ parent_id: "o" })));
+  });
+
   it("is read-only without handlers", () => {
     render(<AlbumHeader album={ALBUM} tags={TAGS} individuals={PEOPLE} />);
     expect(screen.queryByRole("button", { name: "Edit album" })).not.toBeInTheDocument();
@@ -61,6 +78,7 @@ describe("AlbumHeader", () => {
     await waitFor(() =>
       expect(onSave).toHaveBeenCalledWith({
         name: "Summer 2024",
+        parent_id: null,
         date_from: "2024-06-01",
         date_to: null,
         tag_ids: ["t1"],

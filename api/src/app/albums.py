@@ -22,6 +22,11 @@ ten characters -- no time zone is applied, same as trips.
 At most one album is the default (`is_default`): the web UI opens the
 gallery on it when the page first loads. Set/cleared through update_album.
 
+An album may name a parent (`parent_id`) and so inherit its tag, individual
+and date rules, through any number of levels; where they conflict the child's
+rule wins (_effective_rules). Manual picks, slideshow settings, tokens and the
+default flag are never inherited.
+
 Postgres only: albums never touch the photos backend.
 """
 
@@ -35,6 +40,8 @@ from typing import Optional
 from .database import get_connection
 
 logger = logging.getLogger(__name__)
+
+_PARENT_LOCK_KEY = 0x616C62  # "alb": serialises changes to albums.parent_id
 
 MATCH_MODES = ("any", "all")
 
@@ -52,6 +59,11 @@ _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 class AlbumInvalid(ValueError):
     """Bad input (mapped to 422 by the router)."""
+
+
+class AlbumHasChildren(Exception):
+    """Other albums inherit from this one (mapped to 409). Deleting it would
+    silently change what they hold, e.g. by dropping an inherited exclusion."""
 
 
 def _day(value: Optional[date]) -> Optional[str]:
@@ -98,29 +110,130 @@ def _excluded_individual_ids(conn, album_id: str) -> list[str]:
     ]
 
 
-def member_ids(conn, album: dict, tag_ids: list[str], individual_ids: list[str]) -> list[str]:
-    """Photo ids in the album right now, newest first (undated last)."""
-    sources = ["SELECT photo_id FROM album_photos WHERE album_id = %s"]
-    source_params: list = [album["id"]]
+def _ancestors(conn, album: dict) -> list[dict]:
+    """The album's parent, grandparent, ... nearest first. Stops at a missing
+    row, and at a repeat (_check_parent refuses cycles; this is the backstop)."""
+    chain: list[dict] = []
+    seen = {album["id"]}
+    parent_id = album.get("parent_id")
+    while parent_id and parent_id not in seen:
+        row = conn.execute("SELECT * FROM albums WHERE id = %s", (parent_id,)).fetchone()
+        if not row:
+            break
+        chain.append(dict(row))
+        seen.add(parent_id)
+        parent_id = row["parent_id"]
+    return chain
 
+
+def _effective_rules(conn, album: dict) -> dict:
+    """The album's rules merged over its ancestors', applied root first so the
+    nearer album wins every conflict:
+
+      * a tag / individual it includes or excludes replaces what was inherited
+        for that same tag / individual;
+      * its any/all choice applies if it includes anything of that kind itself;
+      * each end of its date range replaces the inherited one, and drops an
+        inherited other end that it contradicts.
+
+    `tags` and `individuals` are {id: "include" | "exclude"}."""
+    rules = {
+        "tags": {}, "individuals": {}, "tag_match": "any", "individual_match": "any",
+        "date_from": None, "date_to": None,
+    }
+    for level in [*reversed(_ancestors(conn, album)), album]:
+        included_tags, included_people = _id_sets(conn, level["id"])
+        rules["tags"].update({i: "include" for i in included_tags})
+        rules["tags"].update({i: "exclude" for i in _excluded_tag_ids(conn, level["id"])})
+        rules["individuals"].update({i: "include" for i in included_people})
+        rules["individuals"].update({i: "exclude" for i in _excluded_individual_ids(conn, level["id"])})
+        if included_tags:
+            rules["tag_match"] = level["tag_match"]
+        if included_people:
+            rules["individual_match"] = level["individual_match"]
+        date_from, date_to = level["date_from"], level["date_to"]
+        if date_from:
+            rules["date_from"] = date_from
+            if not date_to and rules["date_to"] and rules["date_to"] < date_from:
+                rules["date_to"] = None
+        if date_to:
+            rules["date_to"] = date_to
+            if not date_from and rules["date_from"] and rules["date_from"] > date_to:
+                rules["date_from"] = None
+    return rules
+
+
+def _ids_with(modes: dict, mode: str) -> list[str]:
+    return sorted(i for i, m in modes.items() if m == mode)
+
+
+def _filters(excluded_tags, excluded_people, date_from, date_to) -> tuple[list[str], list]:
+    """WHERE conditions on `photos p` for one set of exclusions and dates."""
+    where: list[str] = []
+    params: list = []
+    if excluded_tags:
+        where.append("p.id NOT IN (SELECT photo_id FROM photo_tags WHERE tag_id = ANY(%s))")
+        params.append(excluded_tags)
+    if excluded_people:
+        # photo_id is never NULL in faces, so NOT IN is safe.
+        where.append("p.id NOT IN (SELECT photo_id FROM faces WHERE person_id = ANY(%s))")
+        params.append(excluded_people)
+    if date_from or date_to:
+        where.append("p.created_at IS NOT NULL")  # undated never satisfies a range
+        if date_from:
+            where.append("left(p.created_at, 10) >= %s")
+            params.append(_day(date_from))
+        if date_to:
+            where.append("left(p.created_at, 10) <= %s")
+            params.append(_day(date_to))
+    return where, params
+
+
+def member_ids(conn, album: dict) -> list[str]:
+    """Photo ids in the album right now, newest first (undated last).
+
+    Rules may be inherited (_effective_rules); manual picks never are. The
+    album's own rules filter everything, its manual picks included. What it
+    only inherits never removes one of its own picks: the pick is the child's
+    say, and the child wins."""
+    rules = _effective_rules(conn, album)
+    tag_ids = _ids_with(rules["tags"], "include")
+    individual_ids = _ids_with(rules["individuals"], "include")
+    excluded_tags = _ids_with(rules["tags"], "exclude")
+    excluded_people = _ids_with(rules["individuals"], "exclude")
+
+    own_excluded_tags = _excluded_tag_ids(conn, album["id"])
+    own_excluded_people = _excluded_individual_ids(conn, album["id"])
+    own_where, own_params = _filters(
+        own_excluded_tags, own_excluded_people, album["date_from"], album["date_to"]
+    )
+    inherited_where, inherited_params = _filters(
+        [i for i in excluded_tags if i not in own_excluded_tags],
+        [i for i in excluded_people if i not in own_excluded_people],
+        None if album["date_from"] else rules["date_from"],
+        None if album["date_to"] else rules["date_to"],
+    )
+
+    sources: list[str] = []
+    source_params: list = []
     if tag_ids:
-        if album["tag_match"] == "all":
+        if rules["tag_match"] == "all":
             sources.append(
                 "SELECT photo_id FROM photo_tags WHERE tag_id = ANY(%s) "
                 "GROUP BY photo_id HAVING COUNT(DISTINCT tag_id) = %s"
             )
-            source_params += [tag_ids, len(set(tag_ids))]
+            source_params += [tag_ids, len(tag_ids)]
         else:
             sources.append("SELECT photo_id FROM photo_tags WHERE tag_id = ANY(%s)")
             source_params.append(tag_ids)
 
     if individual_ids:
-        if album["individual_match"] == "all":
+        if rules["individual_match"] == "all":
             sources.append(
                 "SELECT photo_id FROM faces WHERE person_id = ANY(%s) "
                 "GROUP BY photo_id HAVING COUNT(DISTINCT person_id) = %s"
             )
-            source_params += [individual_ids, len(set(individual_ids))]
+            source_params += [individual_ids, len(individual_ids)]
         else:
             sources.append("SELECT photo_id FROM faces WHERE person_id = ANY(%s)")
             source_params.append(individual_ids)
@@ -129,37 +242,31 @@ def member_ids(conn, album: dict, tag_ids: list[str], individual_ids: list[str])
         conn.execute("SELECT 1 FROM album_photos WHERE album_id = %s LIMIT 1", (album["id"],)).fetchone()
         is not None
     )
-    has_source = bool(tag_ids or individual_ids or has_manual)
-    date_from, date_to = _day(album["date_from"]), _day(album["date_to"])
-    has_range = date_from is not None or date_to is not None
-    excluded = _excluded_tag_ids(conn, album["id"])
-    excluded_people = _excluded_individual_ids(conn, album["id"])
+    has_filter = bool(excluded_tags or excluded_people or rules["date_from"] or rules["date_to"])
 
-    where: list[str] = ["p.media_kind <> 'video'"]  # albums hold images only
-    params: list = []
-    if has_source:
-        where.append("p.id IN (" + " UNION ".join(sources) + ")")
-        params += source_params
-    elif not has_range and not excluded and not excluded_people:
-        return []  # nothing selected at all
+    # What the rules select, before the manual picks are added.
+    base: list[str] = []
+    base_params: list = []
+    if sources:
+        base.append("p.id IN (" + " UNION ".join(sources) + ")")
+        base_params += source_params
+    elif not (has_filter and (inherited_where or not has_manual)):
+        # A date range or exclusions alone mean "every photo" -- unless the
+        # album's only other content is hand-picked photos. Inherited ones
+        # still do, so adding a photo to a child never empties what it inherits.
+        base.append("FALSE")
+    base += inherited_where
+    base_params += inherited_params
 
-    if excluded:
-        where.append("p.id NOT IN (SELECT photo_id FROM photo_tags WHERE tag_id = ANY(%s))")
-        params.append(excluded)
-
-    if excluded_people:
-        # photo_id is never NULL in faces, so NOT IN is safe.
-        where.append("p.id NOT IN (SELECT photo_id FROM faces WHERE person_id = ANY(%s))")
-        params.append(excluded_people)
-
-    if has_range:
-        where.append("p.created_at IS NOT NULL")  # undated never satisfies a range
-        if date_from:
-            where.append("left(p.created_at, 10) >= %s")
-            params.append(date_from)
-        if date_to:
-            where.append("left(p.created_at, 10) <= %s")
-            params.append(date_to)
+    where = ["p.media_kind <> 'video'"]  # albums hold images only
+    where.append(
+        "(p.id IN (SELECT photo_id FROM album_photos WHERE album_id = %s) OR ("
+        + (" AND ".join(base) or "TRUE")
+        + "))"
+    )
+    params: list = [album["id"], *base_params]
+    where += own_where
+    params += own_params
 
     sql = (
         "SELECT p.id FROM photos p WHERE "
@@ -167,6 +274,22 @@ def member_ids(conn, album: dict, tag_ids: list[str], individual_ids: list[str])
         + " ORDER BY p.created_at DESC NULLS LAST, p.id"
     )
     return [r["id"] for r in conn.execute(sql, params).fetchall()]
+
+
+def _check_parent(conn, album_id: str, parent_id: Optional[str]) -> None:
+    """Refuse an unknown parent, or one that would make the chain a loop. Takes
+    a transaction lock so two edits can't each add half of a loop."""
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (_PARENT_LOCK_KEY,))
+    seen: set[str] = set()
+    current = parent_id
+    while current and current not in seen:
+        if current == album_id:
+            raise AlbumInvalid("An album can't inherit from itself, directly or through another album")
+        seen.add(current)
+        row = conn.execute("SELECT parent_id FROM albums WHERE id = %s", (current,)).fetchone()
+        if not row:
+            raise AlbumInvalid("The parent album doesn't exist")
+        current = row["parent_id"]
 
 
 def _row_to_album(conn, row: dict) -> dict:
@@ -177,6 +300,7 @@ def _row_to_album(conn, row: dict) -> dict:
     return {
         "id": row["id"],
         "name": row["name"],
+        "parent_id": row["parent_id"],
         "date_from": row["date_from"],
         "date_to": row["date_to"],
         "tag_match": row["tag_match"],
@@ -189,7 +313,7 @@ def _row_to_album(conn, row: dict) -> dict:
         "individual_ids": individual_ids,
         "excluded_individual_ids": _excluded_individual_ids(conn, row["id"]),
         "manual_photo_count": manual,
-        "photo_count": len(member_ids(conn, row, tag_ids, individual_ids)),
+        "photo_count": len(member_ids(conn, row)),
         "created_at": row["created_at"],
     }
 
@@ -212,8 +336,7 @@ def list_photo_ids(album_id: str) -> Optional[list[str]]:
         row = conn.execute("SELECT * FROM albums WHERE id = %s", (album_id,)).fetchone()
         if not row:
             return None
-        tag_ids, individual_ids = _id_sets(conn, album_id)
-        return member_ids(conn, dict(row), tag_ids, individual_ids)
+        return member_ids(conn, dict(row))
 
 
 def list_manual_photo_ids(album_id: str) -> Optional[list[str]]:
@@ -292,16 +415,20 @@ def create_album(
     transition: str = DEFAULT_TRANSITION,
     excluded_tag_ids: Optional[list[str]] = None,
     excluded_individual_ids: Optional[list[str]] = None,
+    parent_id: Optional[str] = None,
 ) -> dict:
     """Raises psycopg.errors.UniqueViolation for a duplicate name (router -> 409)."""
     _validate(date_from, date_to, tag_match, individual_match, rotation_minutes, transition)
     album_id = str(uuid.uuid4())
     with get_connection() as conn:
+        if parent_id:
+            _check_parent(conn, album_id, parent_id)
         conn.execute(
             "INSERT INTO albums (id, name, date_from, date_to, tag_match, individual_match, "
-            "rotation_minutes, transition, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            "rotation_minutes, transition, created_at, parent_id) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (album_id, name, date_from, date_to, tag_match, individual_match, rotation_minutes, transition,
-             datetime.now(timezone.utc).isoformat()),
+             datetime.now(timezone.utc).isoformat(), parent_id or None),
         )
         _replace_tags(conn, album_id, tag_ids or [], excluded_tag_ids or [])
         _replace_individuals(conn, album_id, individual_ids or [], excluded_individual_ids or [])
@@ -321,6 +448,11 @@ def update_album(album_id: str, **fields) -> Optional[dict]:
                   ("name", "date_from", "date_to", "tag_match", "individual_match", "rotation_minutes", "transition")}
         _validate(merged["date_from"], merged["date_to"], merged["tag_match"], merged["individual_match"],
                   merged["rotation_minutes"], merged["transition"])
+        if "parent_id" in fields:
+            parent_id = fields["parent_id"] or None
+            if parent_id:
+                _check_parent(conn, album_id, parent_id)
+            conn.execute("UPDATE albums SET parent_id = %s WHERE id = %s", (parent_id, album_id))
         if "is_default" in fields:
             # At most one default album (partial unique index): setting it
             # moves the flag here; false clears it.
@@ -348,6 +480,12 @@ def update_album(album_id: str, **fields) -> Optional[dict]:
 
 def delete_album(album_id: str) -> bool:
     with get_connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (_PARENT_LOCK_KEY,))
+        children = conn.execute(
+            "SELECT name FROM albums WHERE parent_id = %s ORDER BY lower(name)", (album_id,)
+        ).fetchall()
+        if children:
+            raise AlbumHasChildren(", ".join(row["name"] for row in children))
         for table in ("album_photos", "album_tags", "album_individuals", "album_tokens"):
             conn.execute(f"DELETE FROM {table} WHERE album_id = %s", (album_id,))
         cursor = conn.execute("DELETE FROM albums WHERE id = %s", (album_id,))
@@ -531,8 +669,7 @@ def random_image_id(album: dict, exclude: Optional[str] = None) -> Optional[str]
     """A random still-image photo from the album (videos and animated images
     are skipped), avoiding `exclude` unless it is the only choice."""
     with get_connection() as conn:
-        tag_ids, individual_ids = _id_sets(conn, album["id"])
-        ids = member_ids(conn, album, tag_ids, individual_ids)
+        ids = member_ids(conn, album)
         if not ids:
             return None
         rows = conn.execute(

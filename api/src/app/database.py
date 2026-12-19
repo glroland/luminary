@@ -352,6 +352,8 @@ def init_db() -> None:
         # db/create_tables.sql.
         conn.execute("ALTER TABLE albums ADD COLUMN IF NOT EXISTS rotation_minutes INTEGER NOT NULL DEFAULT 15")
         conn.execute("ALTER TABLE albums ADD COLUMN IF NOT EXISTS transition TEXT NOT NULL DEFAULT 'fade'")
+        # The album whose rules this one inherits (albums._effective_rules).
+        conn.execute("ALTER TABLE albums ADD COLUMN IF NOT EXISTS parent_id TEXT")
         conn.execute("ALTER TABLE albums ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT FALSE")
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_one_default ON albums ((TRUE)) WHERE is_default")
         # 'include' | 'exclude' (albums.member_ids).

@@ -1148,6 +1148,7 @@ export default function App() {
               <AlbumHeader
                 key={selectedAlbum}
                 album={albums.find((album) => album.id === selectedAlbum)}
+                albums={albums}
                 tags={tags}
                 individuals={individuals}
                 onSave={isEditor ? handleSaveAlbum : undefined}

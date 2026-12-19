@@ -424,6 +424,8 @@ class JobsStatus(BaseModel):
 class Album(BaseModel):
     id: str
     name: str
+    # The album whose rules this one inherits (its own win conflicts), if any.
+    parent_id: Optional[str] = None
     date_from: Optional[date] = None
     date_to: Optional[date] = None
     # How several tags / several individuals combine: "any" or "all".
@@ -458,6 +460,7 @@ class AlbumPhotoIds(BaseModel):
 
 class CreateAlbumRequest(BaseModel):
     name: str
+    parent_id: Optional[str] = None
     date_from: Optional[date] = None
     date_to: Optional[date] = None
     tag_match: str = "any"
@@ -472,8 +475,9 @@ class CreateAlbumRequest(BaseModel):
 
 class UpdateAlbumRequest(BaseModel):
     # Partial: only fields present in the body change; an explicit null
-    # clears a date.
+    # clears a date or the parent.
     name: Optional[str] = None
+    parent_id: Optional[str] = None
     date_from: Optional[date] = None
     date_to: Optional[date] = None
     tag_match: Optional[str] = None

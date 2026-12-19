@@ -187,3 +187,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_one_default ON albums ((TRUE)) WHER
 ALTER TABLE album_tags ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'include';
 -- Album individuals are include or exclude, like album tags.
 ALTER TABLE album_individuals ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'include';
+
+-- The album whose tag/individual/date rules this one inherits; the child's
+-- own rules win conflicts (albums.py). No FK: albums.delete_album refuses to
+-- delete an album that others inherit from.
+ALTER TABLE albums ADD COLUMN IF NOT EXISTS parent_id TEXT;

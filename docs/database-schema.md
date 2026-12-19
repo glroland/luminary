@@ -295,6 +295,7 @@ never touch the photos backend.
 | `date_to`          | `DATE` | yes      | Inclusive upper bound; `NULL` = no upper bound. Must not be before `date_from`. |
 | `tag_match`        | `TEXT` | no       | `any` (default) or `all`: how several `album_tags` combine. |
 | `individual_match` | `TEXT` | no       | `any` (default) or `all`: how several `album_individuals` combine. |
+| `parent_id` | `TEXT` | yes | The album whose rules this one inherits (see Inheritance below). Never forms a loop. |
 | `rotation_minutes` | `INTEGER` | no    | How long a remote display shows each image from this album (default `15`, 1–1440). Returned as seconds in `X-Luminary-Display-Seconds` by `GET /api/remote/album/image`. |
 | `is_default` | `BOOLEAN` | no    | The album the web UI opens the gallery on when the page first loads (default `FALSE`). At most one row is `TRUE` (partial unique index `idx_albums_one_default`); `PATCH {"is_default": true}` moves it, `false` clears it. |
 | `transition` | `TEXT` | no (`fade`) | How a remote display changes slides: `fade`, `fade_through_black`, `slide`, `zoom` or `random`. Returned in `X-Luminary-Transition` by `GET /api/remote/album/image`. |
@@ -337,6 +338,26 @@ included. With none of the three sources, an album with a date range and/or
 exclusions starts from every photo: only a range is every photo in it,
 only an excluded tag is the whole library minus that tag. An album with
 nothing is empty.
+
+### Inheritance
+
+An album with a `parent_id` also gets the parent's tag, individual and date
+rules (and the grandparent's, and so on). Rules are merged root first, so the
+nearer album wins a conflict:
+
+- a tag or individual the child includes or excludes replaces what it
+  inherited for that same one;
+- the child's `tag_match` / `individual_match` applies if it includes anything
+  of that kind itself, otherwise the inherited choice does;
+- each end of the child's date range replaces the inherited end, and drops an
+  inherited other end it would contradict.
+
+An inherited exclusion still removes photos that the child includes through a
+*different* tag or person. Manual picks, slideshow settings, tokens and
+`is_default` are not inherited. The child's own manual picks are never removed
+by rules it only inherits, and adding one does not narrow an inherited
+date-only or exclusion-only album to just the picks. An album others inherit
+from cannot be deleted (`409`).
 
 No foreign keys, same explicit-cleanup rationale as `photo_tags`:
 `storage.delete_photo`/`purge_all` and `sync._delete_missing` delete a removed
