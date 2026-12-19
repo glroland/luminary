@@ -60,7 +60,7 @@ api:
       mode: oidc
       publicUrl: https://evolved.home.glroland.com/luminary
       oidc:
-        issuer: https://evolved.home.glroland.com/sso/realms/glroland.com
+        issuer: https://my.glroland.com:24348/sso/realms/glroland.com
         clientId: luminary-prod
         # The realm's Group Membership mapper has "Full group path" off, so the
         # token carries bare names ("luminary-admins"), not "/luminary-admins".
