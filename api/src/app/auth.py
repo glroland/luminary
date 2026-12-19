@@ -356,19 +356,31 @@ def cookie_secure(request: Request) -> bool:
 # --- who is calling ----------------------------------------------------------------
 
 
+def external_hosts(request: Request) -> list[str]:
+    """Every name (port included) the browser is said to have used.
+    X-Luminary-Host first: the edge proxy sets it, and unlike X-Forwarded-Host
+    it survives an ingress controller that rewrites the forwarded headers
+    (k3s's Traefik does). Else X-Forwarded-Host, else Host."""
+    headers = (
+        request.headers.getlist("x-luminary-host")
+        or request.headers.getlist("x-forwarded-host")
+        or request.headers.getlist("host")
+    )
+    return [part.strip() for value in headers for part in value.split(",")]
+
+
 def guest_allowed(request: Request) -> bool:
     """Whether a visitor without a session is a guest for this request: guest
     mode on and, with LUMINARY_GUEST_HOSTS set, a listed hostname. Every value
-    of X-Forwarded-Host (else Host) must be listed, so an appended or repeated
-    header can't add access. The edge proxy must overwrite that header on any
-    public listener, or a client could name an internal host."""
+    from external_hosts() must be listed, so an appended or repeated header
+    can't add access. The edge proxy must overwrite X-Luminary-Host on every
+    listener, or a client could name an internal host."""
     if not get_guest_mode_enabled():
         return False
     allowed = get_guest_hosts()
     if not allowed:
         return True
-    headers = request.headers.getlist("x-forwarded-host") or request.headers.getlist("host")
-    names = [re.sub(r":\d*$", "", part.strip()).lower().rstrip(".") for value in headers for part in value.split(",")]
+    names = [re.sub(r":\d*$", "", host).lower().rstrip(".") for host in external_hosts(request)]
     return bool(names) and all(name in allowed for name in names)
 
 

@@ -152,7 +152,8 @@ Design: `docs/security.md` (read it before touching auth). Three roles ordered
 individuals/groups, which stays `admin`; optional `LUMINARY_EDITOR_PASSWORD`),
 and `admin` (everything, incl. Manage and all jobs). `LUMINARY_AUTH_ENABLED` off (the local default) means every request is
 an admin; Helm turns it and `LUMINARY_GUEST_MODE_ENABLED` on. `LUMINARY_GUEST_HOSTS` (Helm `guestHosts`)
-limits guest mode to the listed hostnames (`auth.guest_allowed`). Passwords
+limits guest mode to the listed hostnames (`auth.guest_allowed`; the name comes from the edge
+proxy's `X-Luminary-Host` first, since Traefik rewrites `X-Forwarded-Host`). Passwords
 (`LUMINARY_ADMIN_PASSWORD`, optional `LUMINARY_GUEST_PASSWORD`) and
 `LUMINARY_SESSION_SECRET` come from the `luminary-auth-credentials` Secret
 (`deploy/create-secrets.sh`); `auth.validate_config()` refuses startup when

@@ -183,6 +183,21 @@ def test_redirect_uri_is_derived_from_forwarded_headers_when_no_public_url(idp, 
     assert bad.status_code == 400
 
 
+def test_redirect_uri_prefers_the_edge_proxys_host_header(idp, monkeypatch):
+    monkeypatch.delenv("LUMINARY_PUBLIC_URL")
+    response = idp["client"].get(
+        "/api/auth/oidc/login",
+        headers={
+            "X-Luminary-Host": "my.example.com:24348",
+            "X-Forwarded-Host": "luminary.internal.example.com",
+            "X-Forwarded-Proto": "https",
+            "X-Forwarded-Prefix": "/luminary",
+        },
+    )
+    query = parse_qs(urlparse(response.headers["location"]).query)
+    assert query["redirect_uri"] == ["https://my.example.com:24348/luminary/api/auth/oidc/callback"]
+
+
 def test_session_reports_methods_and_whether_a_real_user_is_signed_in(idp, monkeypatch):
     monkeypatch.setenv("LUMINARY_GUEST_MODE_ENABLED", "true")
     anonymous = idp["client"].get("/api/auth/session").json()

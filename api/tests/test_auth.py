@@ -623,6 +623,10 @@ def test_oidc_mode_does_not_need_the_shared_passwords(monkeypatch):
         ({"x-forwarded-host": "my.example.com, evolved"}, False),
         ({"x-forwarded-host": "evolved.attacker.example"}, False),
         ({}, False),  # the test client's own "testserver"
+        # The edge proxy's own header wins over what an ingress rewrote.
+        ({"x-luminary-host": "evolved", "x-forwarded-host": "luminary.evolved.example.com"}, True),
+        ({"x-luminary-host": "my.example.com:24348", "x-forwarded-host": "evolved"}, False),
+        ({"x-luminary-host": "evolved, my.example.com"}, False),
     ],
 )
 def test_guests_only_on_listed_hosts(guest_mode_client, monkeypatch, headers, is_guest):

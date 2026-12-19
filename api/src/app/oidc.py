@@ -114,7 +114,8 @@ def public_base(request) -> str:
     proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
     if proto not in ("http", "https"):
         proto = request.url.scheme
-    host = request.headers.get("x-forwarded-host", "").split(",")[0].strip() or request.headers.get("host", "")
+    hosts = auth.external_hosts(request)
+    host = hosts[0] if hosts else ""
     if not re.fullmatch(r"[A-Za-z0-9.\-]+(:\d{1,5})?", host):
         raise OidcError("Could not work out the public address of this site.", 400)
     prefix = auth.cookie_path(request)
