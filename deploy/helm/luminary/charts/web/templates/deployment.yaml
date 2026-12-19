@@ -34,8 +34,6 @@ spec:
         fsGroup: {{ .Values.persistence.fsGroup }}
       {{- end }}
       serviceAccountName: {{ include "web.serviceAccountName" . }}
-      imagePullSecrets:
-        - name: {{ include "web.pullSecretName" . }}
       containers:
         - name: web
           image: "{{ .Values.global.image.repository }}/luminary-web:{{ .Values.global.image.tag }}"

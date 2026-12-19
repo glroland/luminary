@@ -7,11 +7,6 @@
 {{- $base | trunc 59 | trimSuffix "-" -}}-web
 {{- end -}}
 
-{{- define "web.pullSecretName" -}}
-{{- $base := .Values.global.fullnameOverride | default (.Values.global.nameOverride | default "luminary") -}}
-{{- $base | trunc 52 | trimSuffix "-" -}}-pull-secret
-{{- end -}}
-
 {{/*
 The api Service's name -- the api subchart's own "api.fullname" helper
 computes this identically from the same global naming values, so the two

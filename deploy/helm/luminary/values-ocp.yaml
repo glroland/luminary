@@ -21,13 +21,6 @@ global:
   image:
     repository: registry.home.glroland.com/luminary
     tag: "31"
-  # Base64-encoded .dockerconfigjson for pulling the api/web images above --
-  # same registry credential used by both, hence shared here rather than
-  # duplicated per component. Note this value is plaintext-equivalent
-  # (base64, not encrypted) once committed to source control -- consider
-  # moving it to a values file kept out of git (--values on the CLI,
-  # excluded via .gitignore) or managing this Secret out-of-band instead.
-  imagePullSecretDockerConfigJson: ewogICJhdXRocyI6IHsKICAgICJyZWdpc3RyeS5ob21lLmdscm9sYW5kLmNvbSI6IHsKICAgICAgImF1dGgiOiAiYkhWdGFXNWhjbmtyYjJOd09qZEJRVGxRUjBWTFNVMUxOVWhYVWpBNFFVNUVXbGcwTWtzeE9USklVRVZCT0V0Rk9WTTJSVTFGUlZKUlJUbFVVVFpLTTBSU1dGWllRVUl3U1VKVVRUaz0iLAogICAgICAiZW1haWwiOiAiIgogICAgfQogIH0KfQ==
 
 # Everything below is passed straight through to the matching subchart
 # (charts/api, charts/web) as its own root values -- see each subchart's
