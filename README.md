@@ -785,16 +785,15 @@ for a photo — its `vlm_description`, the names of any individuals tagged
 in it, its `location_name`, and its filename — into one short,
 natural-language description.
 
-This is recomputed every time any of those facts can change for a photo,
-not just once at index time: a sync that (re)generates `vlm_description`,
-tagging or untagging a face, "Refresh Faces" auto-matching a face, or
-deleting a tagged individual. Each of those calls is synchronous (an LLM
-call over text only, no image — cheap enough to make inline, the same way
-`POST /api/photos/{id}/chat` already makes its own openai call
-synchronously) and best-effort: if the openai backend isn't configured, or
-a call fails, `description` is simply left as whatever it already was
-(`null` if it's never succeeded yet) rather than the tag/untag/sync/refresh
-failing.
+It is recomputed when a sync (re)generates `vlm_description`, when
+"Refresh Faces" auto-matches a face, and by the worker's daily
+`descriptions` step. Manual tagging does **not** recompute it: the LLM call
+and embeddings are too heavy to run in the API during a tagging session, so
+a new name appears after the next worker run. Removing a name (untag,
+re-tag to someone else, deleting an individual) clears the description at
+once, and it stays empty until that run. Each call is best-effort: if the
+openai backend isn't configured, or a call fails, `description` is left as
+it was.
 
 No separate configuration beyond `LUMINARY_OPENAI_API_KEY`/`_MODEL`/
 `_BASE_URL` (see "Photo chat" above) — if those aren't set, description

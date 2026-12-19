@@ -77,8 +77,8 @@ at runtime.
 
 embed_description(photo_id) is called from enrich.enrich_description()
 immediately after a new `description` is stored, for every one of that
-function's own call sites (a sync's first description, tag/untag,
-"Refresh Faces" auto-tagging, deleting an individual, and the bulk
+function's own call sites (a sync's first description,
+"Refresh Faces" auto-tagging, and the bulk
 "Refresh Descriptions" job -- see enrich.py's module docstring for the
 full list). The embedding always describes the *current* description
 text, so it's regenerated in lockstep with it rather than on any separate

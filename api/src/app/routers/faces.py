@@ -13,8 +13,8 @@ router = APIRouter()
 @router.post("/faces/{face_id}/tag", response_model=FaceBox)
 def tag_face(face_id: str, body: TagFaceRequest, background_tasks: BackgroundTasks) -> dict:
     # The tag itself is a quick DB write; the crop (reads the original off
-    # the photos backend) and the description rewrite (LLM + embeddings)
-    # run after the response is sent.
+    # the photos backend) runs after the response is sent. The description
+    # is left to the worker's daily `descriptions` step.
     try:
         face = people.tag_face(face_id, body.person_id, defer_slow_work=True)
     except people.KindMismatch as exc:

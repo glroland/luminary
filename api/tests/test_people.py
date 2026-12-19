@@ -111,18 +111,40 @@ def test_tag_face_also_stores_a_per_face_thumbnail(client, tmp_path, monkeypatch
     assert len(response.content) > 0
 
 
-def test_tag_face_triggers_description_enrichment_for_its_photo(client, tmp_path, monkeypatch):
+def _set_description(photo_id, text):
+    from app.database import get_connection
+
+    with get_connection() as conn:
+        conn.execute("UPDATE photos SET description = %s WHERE id = %s", (text, photo_id))
+        conn.commit()
+
+
+def test_tag_face_leaves_the_description_to_the_worker(client, tmp_path, monkeypatch):
     from app import enrich
 
     photo_id, face = _sync_one_detected_face(client, tmp_path, monkeypatch)
     person_id = client.post("/api/individuals", json={"name": "Quinn"}).json()["id"]
+    _set_description(photo_id, "A day out.")
 
     calls = []
     monkeypatch.setattr(enrich, "enrich_description", lambda pid: calls.append(pid))
 
     client.post(f"/api/faces/{face['id']}/tag", json={"person_id": person_id})
 
-    assert calls == [photo_id]
+    assert calls == []
+    assert client.get(f"/api/photos/{photo_id}").json()["description"] == "A day out."
+
+
+def test_retagging_a_face_to_someone_else_clears_the_description(client, tmp_path, monkeypatch):
+    photo_id, face = _sync_one_detected_face(client, tmp_path, monkeypatch)
+    first = client.post("/api/individuals", json={"name": "Quinn"}).json()["id"]
+    second = client.post("/api/individuals", json={"name": "Rory"}).json()["id"]
+    client.post(f"/api/faces/{face['id']}/tag", json={"person_id": first})
+    _set_description(photo_id, "Quinn at the beach.")
+
+    client.post(f"/api/faces/{face['id']}/tag", json={"person_id": second})
+
+    assert client.get(f"/api/photos/{photo_id}").json()["description"] is None
 
 
 def test_list_faces_for_individual(client, tmp_path, monkeypatch):
@@ -230,32 +252,21 @@ def test_delete_individual_untags_their_faces(client, tmp_path, monkeypatch):
     assert client.get(f"/api/faces/{face['id']}/thumbnail").status_code == 404
 
 
-def test_delete_individual_triggers_description_enrichment_once_per_affected_photo(client, tmp_path, monkeypatch):
-    # Two faces in the *same* photo, both tagged to the individual being
-    # deleted -- enrich_description must be called once for that photo,
-    # not once per face (it already reads every tagged individual for a
-    # photo in one query, see enrich.py's module docstring).
-    from app import chat, enrich, face_detection
+def test_delete_individual_clears_descriptions_without_enriching(client, tmp_path, monkeypatch):
+    from app import enrich
 
-    box_a = {"x1": 1.0, "y1": 1.0, "x2": 5.0, "y2": 5.0}
-    box_b = {"x1": 6.0, "y1": 6.0, "x2": 9.0, "y2": 9.0}
-    monkeypatch.setattr(chat, "caption_image", lambda image: "two people")
-    monkeypatch.setattr(face_detection, "detect_faces", lambda image: [box_a, box_b])
-    write_image(tmp_path / "photos" / "sample.jpg", size=(20, 20))
-    sync_and_wait(client)
-
-    photo_id = client.get("/api/photos").json()["photos"][0]["id"]
-    faces = client.get(f"/api/photos/{photo_id}/faces").json()["faces"]
+    photo_id, face = _sync_one_detected_face(client, tmp_path, monkeypatch)
     person_id = client.post("/api/individuals", json={"name": "Sybil"}).json()["id"]
-    client.post(f"/api/faces/{faces[0]['id']}/tag", json={"person_id": person_id})
-    client.post(f"/api/faces/{faces[1]['id']}/tag", json={"person_id": person_id})
+    client.post(f"/api/faces/{face['id']}/tag", json={"person_id": person_id})
+    _set_description(photo_id, "Sybil at the beach.")
 
     calls = []
     monkeypatch.setattr(enrich, "enrich_description", lambda pid: calls.append(pid))
 
     client.delete(f"/api/individuals/{person_id}")
 
-    assert calls == [photo_id]
+    assert calls == []
+    assert client.get(f"/api/photos/{photo_id}").json()["description"] is None
 
 
 def test_delete_unknown_individual_returns_404(client):

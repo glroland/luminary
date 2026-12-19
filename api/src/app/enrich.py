@@ -24,13 +24,12 @@ from can change for a photo:
    and face set are written -- the first description for a newly indexed
    or changed photo, generated even before anyone is tagged in it
    (individuals is simply empty at that point).
-2. people.py's tag_face/untag_face -- a face's identity changed, so the
-   "individuals in this photo" fact changed.
+2. (people.py does not call it: manual tagging is left to the worker's daily
+   `descriptions` step, to keep LLM and embedding work out of the API.)
 3. recognition.py's auto-tagging, once per photo (not once per face) after
-   a "Refresh Faces" run auto-matches at least one of its faces -- same
-   reason as #2, the automatic path.
-4. people.py's delete_individual, for every photo that had a face tagged
-   to the individual being deleted -- same reason, the bulk version.
+   a "Refresh Faces" run auto-matches at least one of its faces, since who
+   is in the photo changed.
+4. The worker's `descriptions` step (start_refresh below), for every photo.
 
 Best-effort throughout, same shape as every other derived field computed
 in this app (geocode.py's reverse_geocode, chat.py's caption_image/
@@ -38,7 +37,7 @@ detect_faces): a failure (missing config, network error, malformed
 response) is logged and leaves `description` as whatever it already was
 (not cleared to NULL -- a stale-but-present description beats losing it to
 a transient failure), never raised to the caller. None of the call sites
-above treat this as something whose failure should fail the tag/untag/
+above treat this as something whose failure should fail the
 sync/refresh it's attached to.
 
 On every successful generation, `_compose` logs the full prompt sent to
@@ -190,7 +189,7 @@ def _compose(photo_id: str, facts: dict) -> str:
 def enrich_description(photo_id: str) -> bool:
     """Best-effort: regenerate and store photos.description for one photo.
     Never raises -- every call site treats this as a side effect, not
-    something whose failure should fail the tag/untag/sync/refresh it's
+    something whose failure should fail the sync/refresh it's
     attached to (see this module's docstring for the full list). Returns
     whether a description was actually (re)generated -- start_refresh()
     below uses this to report how many of the library it actually updated,

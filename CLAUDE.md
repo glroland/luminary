@@ -714,20 +714,18 @@ cached) is also per-pod, in-memory state — same caveat.
   composes from can change for a photo: `sync.py`'s
   `_run_florence_pipeline` right after a fresh `vlm_description`/face set
   is written (even before anyone is tagged — `individuals` is just empty
-  at that point); `people.py`'s `tag_face`, since a face's
-  identity changed; `recognition.py`'s auto-tagging, once per *photo* (not
+  at that point); `recognition.py`'s auto-tagging, once per *photo* (not
   once per face matched — `enrich_description` already reads every tagged
   individual for a photo in one query) after a "Refresh Faces" run
-  auto-matches at least one of a photo's faces; and `people.py`'s
-  `delete_individual`, for every photo that had a face tagged to the
-  individual being deleted (photo ids collected *before* the bulk
-  `UPDATE ... SET person_id = NULL` that would otherwise make them
-  unfindable). Best-effort throughout, same shape as `geocode.py`/
+  auto-matches at least one of a photo's faces; and the worker's
+  `descriptions` step. **`people.py` never calls it** (explicit requirement:
+  no LLM/embedding work in the API for tagging): the daily worker run picks
+  tag changes up. Best-effort throughout, same shape as `geocode.py`/
   `chat.py`'s own derived fields: a failure (missing config, network
   error, malformed response) is logged and leaves `description` as
   whatever it already was — not cleared to `NULL` — never raised to any
   of those callers. None of them treat this as something whose failure
-  should fail the tag/untag/sync/refresh it's attached to.
+  should fail the sync/refresh it's attached to.
 
   The split into `vlm_description` (Florence-2's raw caption, not shown in
   the UI) and `description` (this module's rewrite, what's actually
@@ -1066,14 +1064,10 @@ cached) is also per-pod, in-memory state — same caveat.
   `DELETE /api/individuals/{id}`/`delete_individual`, both of which clear
   `person_id`/`thumbnail`/`tag_source`/`match_confidence` together.)
 
-  (As of `enrich.py` above, `tag_face`/`delete_individual` also call
-  `enrich.enrich_description` for every photo they affect; `untag_face` does
-  *not* (an LLM call plus per-sentence embeddings made unmatching take
-  seconds) — it sets that photo's `description` to `NULL` and deletes its
-  description `photo_embeddings` rows in the same transaction, and Refresh
-  Descriptions regenerates it —
-  "who's in this photo" changing is one of the facts `photos.description`
-  is composed from.)
+  (`people.py` never rewrites `photos.description`: `tag_face` leaves it,
+  while `untag_face`, `delete_individual` and a re-tag to someone else set it
+  to `NULL` and delete its description `photo_embeddings` rows in the same
+  transaction. The worker's `descriptions` step regenerates it.)
 
 - **Individual groups** (`people.py`'s "Groups" section, `routers/individuals.py`'s
   `/individual-groups`, `web/src/individuals.js`): optional. `individual_groups`
@@ -1154,7 +1148,7 @@ cached) is also per-pod, in-memory state — same caveat.
   must never become a future reference that reinforces itself. Whenever
   `_process_photo_faces` auto-tags at least one face in a photo, it also
   calls `enrich.enrich_description(photo_id)` once for that photo (not
-  once per face) — same reasoning as `people.py`'s manual tag/untag, see
+  once per face) — see
   `enrich.py`'s entry above.
 
   `start_refresh(full: bool = False)` has two callers with two very
@@ -1290,8 +1284,8 @@ cached) is also per-pod, in-memory state — same caveat.
   with it and a mismatch recomputes. Re-detection gives new face ids, so stale
   embeddings go with the old rows. References and rejections are still embedded
   each run. Scoring is numpy (`_reference_matrix`/`_rank_references`).
-  `POST /faces/{id}/tag` does only the DB write inline; the crop and description
-  rewrite run as a background task (`people.finish_tag`).
+  `POST /faces/{id}/tag` does only the DB write inline; the crop runs as
+  a background task (`people.finish_tag`).
 
   `_backfill_missing_reference_thumbnails()` (called at the top of
   `_run_refresh`, before `_reference_embeddings()`) exists because of a

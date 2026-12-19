@@ -18,20 +18,13 @@ People list, not a gallery). `faces.thumbnail` is only ever non-NULL while
 `person_id` is also set -- untag_face/delete_individual clear both
 together, so that pairing is never violated.
 
-Every function here that changes "who's tagged in a photo" --
-tag_face for one face, delete_individual for however many faces
-were tagged to the deleted individual -- also calls
-enrich.enrich_description(photo_id) for each affected photo afterward:
-`photos.description` (see enrich.py's module docstring) is partly composed
-from the names of individuals tagged in a photo, so a tagging change here
-is one of the things that has to invalidate/recompute it, same as a sync
-re-detecting faces does. That call is synchronous, inline, on the same
-request this module is already handling (an LLM call, same as
-POST /api/photos/{id}/chat already makes synchronously) -- and best-effort,
-so a failure there never turns a successful tag/delete into an error
-response. untag_face is the exception: it only clears the photo's
-description and description embeddings (a cheap SQL write) and leaves
-regenerating them to the next "Refresh Descriptions" run.
+Nothing here rewrites `photos.description` (see enrich.py), even though it
+names the people tagged in a photo: that is an LLM call plus one embedding
+per sentence, too heavy to run in the API during a tagging session. The
+worker's daily `descriptions` step rewrites every description. Until then,
+adding a tag leaves the old text in place, while removing a name from a
+photo (untag, re-tag to someone else, deleting an individual) clears the
+description and its embeddings, so a wrong name is never shown or searched.
 
 Untagging a face that recognition.py *auto*-tagged also records a
 `face_rejections` row (the crop, the wrong match's score and the threshold
@@ -51,7 +44,7 @@ from typing import Optional
 
 from PIL import Image, ImageOps
 
-from . import embeddings, enrich, storage
+from . import embeddings, storage
 from .config import get_face_match_threshold, get_pet_match_threshold
 from .database import get_connection
 
@@ -221,19 +214,25 @@ def delete_group(group_id: str) -> bool:
         return cursor.rowcount > 0
 
 
+def _clear_description(conn, photo_id: str) -> None:
+    """Drop a description that may name the wrong person, with its search
+    embeddings, inside the caller's transaction. The worker's `descriptions`
+    step writes a new one."""
+    conn.execute("UPDATE photos SET description = NULL WHERE id = %s", (photo_id,))
+    conn.execute(
+        "DELETE FROM photo_embeddings WHERE photo_id = %s AND source_type = %s",
+        (photo_id, embeddings.SOURCE_DESCRIPTION),
+    )
+
+
 def delete_individual(person_id: str) -> bool:
     """Delete an individual and untag every face tagged to them, manual or
     auto (no FK cascade -- see db/create_tables.sql -- so that's done
     explicitly here, same pattern as storage.delete_photo clearing a
     photo's faces). Returns whether the individual existed.
 
-    Regenerates photos.description (enrich.py, see this module's
-    docstring) for every photo that had a face tagged to this individual --
-    read *before* the UPDATE below clears person_id, since that's the only
-    way to find them afterward. Once per affected photo, not once per
-    face: enrich_description already reads every tagged individual for a
-    photo in one query, so two faces in the same photo tagged to the
-    individual being deleted only need one regeneration."""
+    Clears the description of every photo that had a face tagged to them
+    (read *before* the UPDATE below clears person_id)."""
     with get_connection() as conn:
         affected_photo_ids = [
             row["photo_id"]
@@ -249,13 +248,11 @@ def delete_individual(person_id: str) -> bool:
         conn.execute("DELETE FROM face_rejections WHERE person_id = %s", (person_id,))
         conn.execute("DELETE FROM album_individuals WHERE individual_id = %s", (person_id,))
         cursor = conn.execute("DELETE FROM individuals WHERE id = %s", (person_id,))
+        for photo_id in affected_photo_ids:
+            _clear_description(conn, photo_id)
         conn.commit()
 
-    existed = cursor.rowcount > 0
-    if existed:
-        for photo_id in affected_photo_ids:
-            enrich.enrich_description(photo_id)
-    return existed
+    return cursor.rowcount > 0
 
 
 def get_representative_thumbnail(person_id: str) -> Optional[bytes]:
@@ -321,13 +318,9 @@ def untag_face(face_id: str) -> bool:
     was manual or recognition.py's auto-match. Returns whether the face
     existed.
 
-    Does *not* regenerate photos.description inline -- that is an LLM call
-    plus one embedding call per sentence, which made unmatching take
-    seconds. Instead the photo's description (which named the person) and
-    its description embeddings are cleared, in the same transaction, so
-    nothing stale is shown or searched; "Refresh Descriptions" writes a
-    new one. `RETURNING photo_id` gives the photo without a second
-    query."""
+    Clears the photo's description (which named the person) in the same
+    transaction -- see this module's docstring. `RETURNING photo_id` gives
+    the photo without a second query."""
     with get_connection() as conn:
         # The match threshold in force when the (wrong) auto-match was made
         # is the one for the face's own kind -- pets use a different scale.
@@ -355,11 +348,7 @@ def untag_face(face_id: str) -> bool:
         )
         row = cursor.fetchone()
         if row:
-            conn.execute("UPDATE photos SET description = NULL WHERE id = %s", (row["photo_id"],))
-            conn.execute(
-                "DELETE FROM photo_embeddings WHERE photo_id = %s AND source_type = %s",
-                (row["photo_id"], embeddings.SOURCE_DESCRIPTION),
-            )
+            _clear_description(conn, row["photo_id"])
         conn.commit()
 
     return row is not None
@@ -441,7 +430,7 @@ def finish_tag(face_id: str, person_id: str) -> None:
     """The slow half of `tag_face(..., defer_slow_work=True)`: store the face
     crop (on the face, and as the individual's representative thumbnail --
     only when the crop succeeds, so a transient failure doesn't blank that
-    person's avatar) and regenerate the photo's description. Best-effort,
+    person's avatar). Best-effort,
     never raises. Skips quietly if the face was re-tagged or untagged in the
     meantime, so a stale task can't overwrite newer state."""
     try:
@@ -464,7 +453,6 @@ def finish_tag(face_id: str, person_id: str) -> None:
                         (thumbnail, person_id),
                     )
                 conn.commit()
-        enrich.enrich_description(face["photo_id"])
     except Exception:
         logger.warning("Deferred work after tagging face %s failed", face_id, exc_info=True)
 
@@ -475,13 +463,12 @@ def tag_face(face_id: str, person_id: str, defer_slow_work: bool = False) -> Opt
 
     With `defer_slow_work=False` (the default) this also crops the face out
     of the original (stored as `faces.thumbnail` and as the individual's
-    representative thumbnail) and regenerates photos.description before
-    returning. With `defer_slow_work=True` only the cheap database write
+    representative thumbnail) before returning. With `defer_slow_work=True` only the cheap database write
     happens here -- `faces.thumbnail` is cleared so a stale crop from an
     earlier tagging never survives -- and the caller must run
     `finish_tag(face_id, person_id)` afterwards (routers/faces.py does, as a
-    background task). Reading the original off the photos backend and the
-    LLM + embedding calls are what made tagging slow on a large library.
+    background task). Reading the original off the photos backend is what
+    made this slow on a large library.
 
     Always sets `tag_source = 'manual'` (and clears `match_confidence`),
     even if the face was previously auto-tagged by recognition.py -- a
@@ -491,7 +478,7 @@ def tag_face(face_id: str, person_id: str, defer_slow_work: bool = False) -> Opt
     individual's."""
     with get_connection() as conn:
         face = conn.execute(
-            "SELECT id, photo_id, x1, y1, x2, y2, kind, species FROM faces WHERE id = %s", (face_id,)
+            "SELECT id, photo_id, x1, y1, x2, y2, kind, species, person_id FROM faces WHERE id = %s", (face_id,)
         ).fetchone()
         if not face:
             return None
@@ -522,15 +509,14 @@ def tag_face(face_id: str, person_id: str, defer_slow_work: bool = False) -> Opt
             "WHERE id = %s",
             (person_id, thumbnail, face_id),
         )
+        if face["person_id"] not in (None, person_id):
+            _clear_description(conn, face["photo_id"])
         if thumbnail:
             conn.execute(
                 "UPDATE individuals SET representative_thumbnail = %s WHERE id = %s",
                 (thumbnail, person_id),
             )
         conn.commit()
-
-    if not defer_slow_work:
-        enrich.enrich_description(face["photo_id"])
 
     return {
         "id": face["id"],
