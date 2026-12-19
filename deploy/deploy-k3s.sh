@@ -2,8 +2,8 @@
 # Deploys luminary to the "evolved" k3s cluster with Helm (values-k3s.yaml).
 #
 # The cluster's kubeconfig lives in the home-utils repo, looked up in order:
-#   1. ~/Projects/github.com/home-utils/evolved/k3s/kubeconfigs/evolved
-#   2. ../home-utils/evolved/k3s/kubeconfigs/evolved (relative to this repo)
+#   1. ~/Projects/github.com/home-utils/evolved/k3s/kubeconfig
+#   2. ../home-utils/evolved/k3s/kubeconfig (relative to this repo)
 # Override with KUBECONFIG_FILE=/path/to/kubeconfig.
 #
 # Sign-in is SSO (OIDC): the kubeconfig runs `kubectl oidc-login`, which opens
@@ -50,7 +50,7 @@ VALUES_FILE="${CHART_DIR}/values-k3s.yaml"
 NAMESPACE="${NAMESPACE:-luminary}"
 RELEASE="${RELEASE:-luminary}"
 TIMEOUT="${TIMEOUT:-10m}"
-KUBECONFIG_REL="home-utils/evolved/k3s/kubeconfigs/evolved"
+KUBECONFIG_REL="home-utils/evolved/k3s/kubeconfig"
 
 find_kubeconfig() {
   if [ -n "${KUBECONFIG_FILE:-}" ]; then

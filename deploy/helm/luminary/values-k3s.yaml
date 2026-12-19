@@ -58,7 +58,9 @@ api:
       # (deploy/create-secrets.sh, choose "oidc") before the api pod will
       # let anyone in. Set mode: "" to go back to the shared passwords.
       mode: oidc
-      publicUrl: https://evolved.home.glroland.com/luminary
+      # Empty: the sign-in address follows the name the browser used
+      # (X-Luminary-Host), internal or public.
+      publicUrl: ""
       oidc:
         issuer: https://my.glroland.com:24348/sso/realms/glroland.com
         clientId: luminary-prod
