@@ -14,8 +14,13 @@
 # `sudo k3s ctr` and tags it as <repository>/luminary-<name>:<build>, the
 # name the chart expects. Nothing opens a network path to the node.
 #
-# Prompts (all up front, before the long downloads): Jenkins username/password,
-# the SSH password (one shared connection) and the sudo password.
+# An image the node already has under this build's tag (k3s's store for api and
+# web, podman/docker for the worker) is not sent again; with all three there,
+# Jenkins isn't contacted or asked for at all.
+#
+# Prompts (all up front, before the long downloads): the SSH password (one shared
+# connection), the sudo password and, if anything is missing, Jenkins
+# username/password.
 #
 # Optional environment:
 #   NODE_SSH         ssh target of the k3s node (default: evolved)
@@ -27,8 +32,17 @@
 #   JENKINS_JOB      job name, "folder/job" for a folder (default: luminary)
 #   JENKINS_USER     username (asked if unset)
 #   (the password is only ever read from the prompt)
+# --force (or FORCE=1) sends all three even if the node already has them, and
+# removes the node's copy under this tag before loading the new one.
 # Jenkins keeps only the last 3 builds' artifacts (Jenkinsfile buildDiscarder).
 set -euo pipefail
+
+for arg in "$@"; do
+  case "${arg}" in
+    --force) FORCE=1 ;;
+    *) echo "usage: $0 [--force]" >&2; exit 2 ;;
+  esac
+done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VALUES_FILE="${SCRIPT_DIR}/helm/luminary/values-k3s.yaml"
@@ -43,31 +57,6 @@ ask() { # ask VAR "prompt" [silent]
   if [ "${3:-}" = silent ]; then read -r -s -p "${prompt}: " value </dev/tty; echo >&2
   else read -r -p "${prompt}: " value </dev/tty; fi
   printf -v "${var}" '%s' "${value}"
-}
-
-JENKINS_URL="${JENKINS_URL:-http://build.home.glroland.com:8080}"
-JENKINS_URL="${JENKINS_URL%/}"
-JENKINS_JOB="${JENKINS_JOB:-luminary}"
-[ -n "${JENKINS_USER:-}" ] || ask JENKINS_USER "Jenkins username"
-ask jenkins_password "Jenkins password (or API token) for ${JENKINS_USER}" silent
-
-job_path=""
-IFS=/ read -r -a job_parts <<<"${JENKINS_JOB}"
-for part in "${job_parts[@]}"; do job_path+="/job/${part}"; done
-build_url="${JENKINS_URL}${job_path}/${tag}"
-
-# curl reads the credentials from a config on stdin, so they never appear in
-# the process list.
-jenkins_curl() {
-  local escaped
-  escaped="$(printf '%s:%s' "${JENKINS_USER}" "${jenkins_password}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-  printf 'user = "%s"\n' "${escaped}" | curl --fail --show-error --location -K - "$@"
-}
-
-echo "Checking Jenkins build ${tag}..."
-jenkins_curl --silent --output /dev/null "${build_url}/api/json" || {
-  echo "error: cannot read ${build_url} (wrong URL/job/credentials, or build ${tag} was discarded)" >&2
-  exit 1
 }
 
 # One SSH connection (password asked once) shared by every ssh below.
@@ -97,25 +86,90 @@ printf '%s\n' "${sudo_password}" | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "sudo -S -
 # bin/luminary-worker.sh) goes into the node's podman/docker store instead.
 names=(luminary-api luminary-web)
 worker=luminary-worker
-dl_names=("${names[@]}" "${worker}")
-dl_artifacts=("api/luminary-api-dockerimage.tar" "web/luminary-web-dockerimage.tar" "api/luminary-worker-dockerimage.tar")
-for i in "${!dl_names[@]}"; do
-  echo "${dl_names[$i]}: Jenkins build ${tag} -> ${NODE_SSH}..."
-  jenkins_curl --progress-bar "${build_url}/artifact/${dl_artifacts[$i]}" \
-    | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "cat > '${remote_dir}/${dl_names[$i]}.tar'"
-  ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "test -s '${remote_dir}/${dl_names[$i]}.tar'" \
-    || { echo "error: ${dl_names[$i]} tarball is empty" >&2; exit 1; }
+
+engine="$(ssh "${SSH_OPTS[@]}" "${NODE_SSH}" 'command -v podman >/dev/null && echo podman || { command -v docker >/dev/null && echo docker; }' || true)"
+[ -n "${engine}" ] || { echo "error: neither podman nor docker is installed on ${NODE_SSH} (needed for the worker image)" >&2; exit 1; }
+runner=""
+if ! ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "${engine} info >/dev/null 2>&1"; then
+  runner="sudo -S -p ''"   # the password comes from stdin
+fi
+
+# What is already there.
+present="$(printf '%s\n' "${sudo_password}" \
+  | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "sudo -S -p '' k3s ctr -n k8s.io images ls -q" | tr -d '\r')"
+missing=""   # api/web images to send to k3s
+for name in "${names[@]}"; do
+  if [ "${FORCE:-0}" != 1 ] && grep -qxF "${repository}/${name}:${tag}" <<<"${present}"; then
+    echo "${name}:${tag} is already in k3s, skipping."
+  else
+    missing="${missing} ${name}"
+  fi
 done
+need_worker=1
+if [ "${FORCE:-0}" != 1 ] && printf '%s\n' "${sudo_password}" \
+  | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "${runner} ${engine} image inspect '${repository}/${worker}:${tag}' >/dev/null 2>&1"; then
+  need_worker=0
+  echo "${worker}:${tag} is already in ${engine}, skipping."
+fi
+
+if [ -n "${missing}" ] || [ "${need_worker}" = 1 ]; then
+JENKINS_URL="${JENKINS_URL:-http://build.home.glroland.com:8080}"
+JENKINS_URL="${JENKINS_URL%/}"
+JENKINS_JOB="${JENKINS_JOB:-luminary}"
+[ -n "${JENKINS_USER:-}" ] || ask JENKINS_USER "Jenkins username"
+ask jenkins_password "Jenkins password (or API token) for ${JENKINS_USER}" silent
+
+job_path=""
+IFS=/ read -r -a job_parts <<<"${JENKINS_JOB}"
+for part in "${job_parts[@]}"; do job_path+="/job/${part}"; done
+build_url="${JENKINS_URL}${job_path}/${tag}"
+
+# curl reads the credentials from a config on stdin, so they never appear in
+# the process list.
+jenkins_curl() {
+  local escaped
+  escaped="$(printf '%s:%s' "${JENKINS_USER}" "${jenkins_password}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  printf 'user = "%s"\n' "${escaped}" | curl --fail --show-error --location -K - "$@"
+}
+
+echo "Checking Jenkins build ${tag}..."
+jenkins_curl --silent --output /dev/null "${build_url}/api/json" || {
+  echo "error: cannot read ${build_url} (wrong URL/job/credentials, or build ${tag} was discarded)" >&2
+  exit 1
+}
+
+  dl_names="${missing}"
+  [ "${need_worker}" = 0 ] || dl_names="${dl_names} ${worker}"
+  for name in ${dl_names}; do
+    case "${name}" in
+      luminary-web) artifact="web/${name}-dockerimage.tar" ;;
+      *) artifact="api/${name}-dockerimage.tar" ;;
+    esac
+    echo "${name}: Jenkins build ${tag} -> ${NODE_SSH}..."
+    jenkins_curl --progress-bar "${build_url}/artifact/${artifact}" \
+      | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "cat > '${remote_dir}/${name}.tar'"
+    ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "test -s '${remote_dir}/${name}.tar'" \
+      || { echo "error: ${name} tarball is empty" >&2; exit 1; }
+  done
+fi
 
 # docker save names the image luminary-<name>:<build>; ctr stores that as
 # docker.io/library/luminary-<name>:<build>. Tag it as the chart's reference.
 # ctr has no progress bar, so the import runs in the background while an
 # elapsed-time line ticks. The script runs as root, base64-encoded so no quoting
 # layer can mangle it; its output is shown live and also saved to check below.
+import_missing() {
 echo "Importing into k3s..."
 remote_script='set -e
 for name in NAMES; do
   f="REMOTE_DIR/$name.tar"
+  if [ FORCEVALUE = 1 ]; then
+    # Removed only now that the new tarball has arrived.
+    for ref in "docker.io/library/$name:TAG" "REPO/$name:TAG" "$name:TAG"; do
+      k3s ctr -n k8s.io images rm "$ref" >/dev/null 2>&1 || true
+    done
+    echo "$name: removed the old image"
+  fi
   echo "$name: importing $(du -h "$f" | cut -f1) into k3s..."
   start=$(date +%s)
   k3s ctr -n k8s.io images import "$f" >/dev/null &
@@ -133,7 +187,8 @@ for name in NAMES; do
 done
 echo "== images =="
 k3s ctr -n k8s.io images ls -q'
-remote_script="${remote_script//NAMES/${names[*]}}"
+remote_script="${remote_script//NAMES/${missing}}"
+remote_script="${remote_script//FORCEVALUE/${FORCE:-0}}"
 remote_script="${remote_script//REMOTE_DIR/${remote_dir}}"
 remote_script="${remote_script//TAG/${tag}}"
 remote_script="${remote_script//REPO/${repository}}"
@@ -143,30 +198,35 @@ printf '%s\n' "${sudo_password}" \
   | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "sudo -S -p '' sh -c \"\$(echo ${script_b64} | base64 -d)\"" \
   | tee "${out_file}"
 present="$(tr -d '\r' <"${out_file}")"
+}
+[ -z "${missing}" ] || import_missing
 
 for name in "${names[@]}"; do
   grep -qxF "${repository}/${name}:${tag}" <<<"${present}" \
     || { echo "error: ${repository}/${name}:${tag} is not on ${NODE_SSH} after import" >&2; exit 1; }
 done
-echo "Images ${tag} are on ${NODE_SSH}."
+echo "api and web images ${tag} are in k3s on ${NODE_SSH}."
 
 # The worker image: load it into podman (rootless, as your user) or docker
 # (through sudo only if the daemon needs it), tagged <repository>/luminary-worker
 # :<build> and :latest -- bin/luminary-worker.sh's default is :latest.
-engine="$(ssh "${SSH_OPTS[@]}" "${NODE_SSH}" 'command -v podman >/dev/null && echo podman || { command -v docker >/dev/null && echo docker; }' || true)"
-[ -n "${engine}" ] || { echo "error: neither podman nor docker is installed on ${NODE_SSH} (needed for the worker image)" >&2; exit 1; }
-runner=""
-if ! ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "${engine} info >/dev/null 2>&1"; then
-  runner="sudo -S -p ''"   # the password comes from stdin below
-fi
+load_worker() {
 echo "${worker}: loading into ${NODE_SSH}'s ${engine}${runner:+ (via sudo)}..."
 worker_script='set -e
+if [ FORCEVALUE = 1 ]; then
+  # No -f: a running worker keeps its image, and load moves the tags anyway.
+  for ref in "REPO/WORKER:TAG" "REPO/WORKER:latest" "localhost/WORKER:TAG" "docker.io/library/WORKER:TAG"; do
+    ENGINE rmi "$ref" >/dev/null 2>&1 || true
+  done
+  echo "WORKER: removed the old image"
+fi
 ENGINE load -i "REMOTE_DIR/WORKER.tar" >/dev/null
 src=$(ENGINE images --format "{{.Repository}}:{{.Tag}}" | grep -xE "(localhost/|docker.io/library/)?WORKER:TAG" | head -1)
 [ -n "$src" ] || { echo "loaded image WORKER:TAG not found" >&2; exit 1; }
 ENGINE tag "$src" "REPO/WORKER:TAG"
 ENGINE tag "$src" "REPO/WORKER:latest"
 ENGINE images --format "{{.Repository}}:{{.Tag}}" | grep -x "REPO/WORKER:\(TAG\|latest\)"'
+worker_script="${worker_script//FORCEVALUE/${FORCE:-0}}"
 worker_script="${worker_script//ENGINE/${engine}}"
 worker_script="${worker_script//REMOTE_DIR/${remote_dir}}"
 worker_script="${worker_script//WORKER/${worker}}"
@@ -175,6 +235,14 @@ worker_script="${worker_script//REPO/${repository}}"
 worker_b64="$(printf '%s' "${worker_script}" | base64 | tr -d '\n')"
 printf '%s\n' "${sudo_password}" \
   | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "${runner} sh -c \"\$(echo ${worker_b64} | base64 -d)\""
+}
+if [ "${need_worker}" = 1 ]; then
+  load_worker
+else
+  # Keep :latest on the build being deployed.
+  printf '%s\n' "${sudo_password}" \
+    | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "${runner} ${engine} tag '${repository}/${worker}:${tag}' '${repository}/${worker}:latest'"
+fi
 echo "Worker image ${repository}/${worker}:${tag} (and :latest) is in ${NODE_SSH}'s ${engine}."
 
 # The script that runs that image goes alongside it: /mnt/data/luminary-worker.sh

@@ -990,7 +990,9 @@ with `values-k3s.yaml`; `IMAGE_TAG=<n>` overrides the image tag.
 If the node cannot reach the registry (it is in the DMZ), run
 `deploy/deploy-k3s.sh` (image loading is the default; `LOAD_IMAGES=0` skips it,
 and the Jenkins build number is `global.image.tag` in `values-k3s.yaml`, or
-`IMAGE_TAG=<n>`): it first asks for
+`IMAGE_TAG=<n>`; images the node already has under that tag are not sent again,
+`deploy/deploy-k3s.sh --force` removes and resends them
+and restarts the pods): it first asks for
 your Jenkins username and password, downloads that build's archived api and web
 image tarballs (`deploy/load-images-k3s.sh`; defaults to
 `http://build.home.glroland.com:8080`, job `luminary`, overridable with

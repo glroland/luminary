@@ -9,6 +9,11 @@
 # Sign-in is SSO (OIDC): the kubeconfig runs `kubectl oidc-login`, which opens
 # a browser the first time (and whenever its cached token expires).
 #
+# Usage: deploy-k3s.sh [--force]
+#   --force     send the images again even if the node has them (the node's copy
+#               under that tag is removed first) and restart the pods, since
+#               Helm alone doesn't when the tag is unchanged
+#
 # Optional environment:
 #   NAMESPACE   target namespace (default: luminary)
 #   RELEASE     Helm release name (default: luminary)
@@ -25,6 +30,18 @@
 # After the Helm upgrade it shows pod changes live until both Deployments have
 # rolled out, and exits non-zero (with pod details) if one doesn't.
 set -euo pipefail
+
+for arg in "$@"; do
+  case "${arg}" in
+    --force) FORCE=1 ;;
+    *) echo "usage: $0 [--force]" >&2; exit 2 ;;
+  esac
+done
+if [ "${FORCE:-0}" = 1 ] && [ "${LOAD_IMAGES:-1}" != 1 ]; then
+  echo "error: --force loads the images; don't combine it with LOAD_IMAGES=0" >&2
+  exit 2
+fi
+export FORCE="${FORCE:-0}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -139,6 +156,17 @@ deployments="$(kubectl get deployments --namespace "${NAMESPACE}" \
 if [ -z "${deployments}" ]; then
   echo "error: no Deployments found for release '${RELEASE}' in '${NAMESPACE}'" >&2
   exit 1
+fi
+
+if [ "${FORCE}" = 1 ]; then
+  case " ${HELM_ARGS:-} " in
+    *" --dry-run"*) ;;
+    *)
+      echo "Restarting pods so they use the reloaded images..."
+      # shellcheck disable=SC2086
+      kubectl rollout restart ${deployments} --namespace "${NAMESPACE}"
+      ;;
+  esac
 fi
 
 echo
