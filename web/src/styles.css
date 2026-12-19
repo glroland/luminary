@@ -2424,6 +2424,12 @@ textarea {
   min-width: 160px;
 }
 
+.management-refresh-control-stacked {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
 .management-refresh-description {
   margin: 0;
   font-size: 0.85rem;

@@ -449,7 +449,17 @@ export default function ManagementPage({ jobs, onJobsChange, onBack, onNavigateT
 
       <div className="management-refresh-zone">
         <div className="management-refresh-row">
-          <div className="management-refresh-control">
+          <div className="management-refresh-control management-refresh-control-stacked">
+            <select
+              aria-label="Duplicate type"
+              value={duplicatesMode}
+              onChange={(event) => setDuplicatesMode(event.target.value)}
+              disabled={duplicatesLoading || jobs?.active === "duplicates"}
+            >
+              <option value="exact">Exact copies only</option>
+              <option value="all">All duplicates</option>
+              <option value="similar">Resized / re-encoded only</option>
+            </select>
             <JobControl
               kind="duplicates"
               jobs={jobs}
@@ -461,16 +471,6 @@ export default function ManagementPage({ jobs, onJobsChange, onBack, onNavigateT
               onStart={duplicatesLoading ? undefined : handleIdentifyDuplicates}
               onCancel={handleCancel}
             />
-            <select
-              aria-label="Duplicate type"
-              value={duplicatesMode}
-              onChange={(event) => setDuplicatesMode(event.target.value)}
-              disabled={duplicatesLoading || jobs?.active === "duplicates"}
-            >
-              <option value="exact">Exact copies only</option>
-              <option value="all">All duplicates</option>
-              <option value="similar">Resized / re-encoded only</option>
-            </select>
             {jobs?.duplicates?.status === "completed" && jobs.active !== "duplicates" && (
               <button type="button" className="refresh-button" onClick={handleDownloadDuplicates}>
                 Download CSV ({jobs.duplicates.found})
