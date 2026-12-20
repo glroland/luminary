@@ -15,7 +15,7 @@
 # name the chart expects. Nothing opens a network path to the node.
 #
 # An image the node already has under this build's tag (k3s's store for api and
-# web, podman/docker for the worker) is not sent again; with all three there,
+# web, WORKER_USER's podman or docker for the worker) is not sent again; with all three there,
 # Jenkins isn't contacted or asked for at all.
 #
 # Prompts (all up front, before the long downloads): the SSH password (one shared
@@ -24,6 +24,7 @@
 #
 # Optional environment:
 #   NODE_SSH         ssh target of the k3s node (default: evolved)
+#   WORKER_USER      node user who gets the worker image and runs it (default: cloudsync)
 #   DATA_DIR         where bin/luminary-worker.sh is copied on the node (default: /mnt/data)
 #   IMAGE_TAG        Jenkins build number to load (default: global.image.tag in
 #                    values-k3s.yaml)
@@ -86,12 +87,39 @@ printf '%s\n' "${sudo_password}" | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "sudo -S -
 # bin/luminary-worker.sh) goes into the node's podman/docker store instead.
 names=(luminary-api luminary-web)
 worker=luminary-worker
+worker_user="${WORKER_USER:-cloudsync}"
 
 engine="$(ssh "${SSH_OPTS[@]}" "${NODE_SSH}" 'command -v podman >/dev/null && echo podman || { command -v docker >/dev/null && echo docker; }' || true)"
 [ -n "${engine}" ] || { echo "error: neither podman nor docker is installed on ${NODE_SSH} (needed for the worker image)" >&2; exit 1; }
-runner=""
-if ! ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "${engine} info >/dev/null 2>&1"; then
-  runner="sudo -S -p ''"   # the password comes from stdin
+if [ "${engine}" = podman ]; then store="${worker_user}'s podman"; else store="docker"; fi
+ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "id -u '${worker_user}' >/dev/null 2>&1" \
+  || { echo "error: user '${worker_user}' does not exist on ${NODE_SSH} (set WORKER_USER)" >&2; exit 1; }
+
+# Runs a sh script on the node with eng() standing for the container engine that
+# holds the worker image. Rootless podman keeps images per user, so there eng()
+# is podman as ${worker_user}; docker's store is shared, so it is just docker.
+# The script goes through sudo, base64-encoded so no quoting layer can mangle it.
+node_engine() {
+  local preamble b64
+  if [ "${engine}" = podman ]; then
+    preamble="cd /
+u='${worker_user}'"'
+home=$(getent passwd "$u" | cut -d: -f6)
+run="/run/user/$(id -u "$u")"
+eng() {
+  if [ -d "$run" ]; then runuser -u "$u" -- env HOME="$home" XDG_RUNTIME_DIR="$run" podman "$@"
+  else runuser -u "$u" -- env -u XDG_RUNTIME_DIR HOME="$home" podman "$@"; fi
+}'
+  else
+    preamble='eng() { docker "$@"; }'
+  fi
+  b64="$(printf '%s\n%s\n' "${preamble}" "$1" | base64 | tr -d '\n')"
+  printf '%s\n' "${sudo_password}" \
+    | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "sudo -S -p '' sh -c \"\$(echo ${b64} | base64 -d)\""
+}
+if [ "${engine}" = docker ]; then
+  ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "id -nG '${worker_user}' | tr ' ' '\n' | grep -qx docker" \
+    || echo "warning: ${worker_user} is not in the docker group on ${NODE_SSH}, so it cannot run the worker" >&2
 fi
 
 # What is already there.
@@ -106,10 +134,9 @@ for name in "${names[@]}"; do
   fi
 done
 need_worker=1
-if [ "${FORCE:-0}" != 1 ] && printf '%s\n' "${sudo_password}" \
-  | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "${runner} ${engine} image inspect '${repository}/${worker}:${tag}' >/dev/null 2>&1"; then
+if [ "${FORCE:-0}" != 1 ] && node_engine "eng image inspect '${repository}/${worker}:${tag}' >/dev/null 2>&1"; then
   need_worker=0
-  echo "${worker}:${tag} is already in ${engine}, skipping."
+  echo "${worker}:${tag} is already in ${store}, skipping."
 fi
 
 if [ -n "${missing}" ] || [ "${need_worker}" = 1 ]; then
@@ -207,43 +234,40 @@ for name in "${names[@]}"; do
 done
 echo "api and web images ${tag} are in k3s on ${NODE_SSH}."
 
-# The worker image: load it into podman (rootless, as your user) or docker
-# (through sudo only if the daemon needs it), tagged <repository>/luminary-worker
-# :<build> and :latest -- bin/luminary-worker.sh's default is :latest.
+# The worker image: load it into ${worker_user}'s podman (or docker), tagged
+# <repository>/luminary-worker:<build> and :latest -- bin/luminary-worker.sh's
+# default is :latest. The tarball is in the SSH user's private directory, so
+# root opens it and hands it to the engine on stdin.
 load_worker() {
-echo "${worker}: loading into ${NODE_SSH}'s ${engine}${runner:+ (via sudo)}..."
+echo "${worker}: loading into ${store} on ${NODE_SSH}..."
 worker_script='set -e
 if [ FORCEVALUE = 1 ]; then
   # No -f: a running worker keeps its image, and load moves the tags anyway.
   for ref in "REPO/WORKER:TAG" "REPO/WORKER:latest" "localhost/WORKER:TAG" "docker.io/library/WORKER:TAG"; do
-    ENGINE rmi "$ref" >/dev/null 2>&1 || true
+    eng rmi "$ref" >/dev/null 2>&1 || true
   done
   echo "WORKER: removed the old image"
 fi
-ENGINE load -i "REMOTE_DIR/WORKER.tar" >/dev/null
-src=$(ENGINE images --format "{{.Repository}}:{{.Tag}}" | grep -xE "(localhost/|docker.io/library/)?WORKER:TAG" | head -1)
+eng load < "REMOTE_DIR/WORKER.tar" >/dev/null
+src=$(eng images --format "{{.Repository}}:{{.Tag}}" | grep -xE "(localhost/|docker.io/library/)?WORKER:TAG" | head -1)
 [ -n "$src" ] || { echo "loaded image WORKER:TAG not found" >&2; exit 1; }
-ENGINE tag "$src" "REPO/WORKER:TAG"
-ENGINE tag "$src" "REPO/WORKER:latest"
-ENGINE images --format "{{.Repository}}:{{.Tag}}" | grep -x "REPO/WORKER:\(TAG\|latest\)"'
+eng tag "$src" "REPO/WORKER:TAG"
+eng tag "$src" "REPO/WORKER:latest"
+eng images --format "{{.Repository}}:{{.Tag}}" | grep -x "REPO/WORKER:\(TAG\|latest\)"'
 worker_script="${worker_script//FORCEVALUE/${FORCE:-0}}"
-worker_script="${worker_script//ENGINE/${engine}}"
 worker_script="${worker_script//REMOTE_DIR/${remote_dir}}"
 worker_script="${worker_script//WORKER/${worker}}"
 worker_script="${worker_script//TAG/${tag}}"
 worker_script="${worker_script//REPO/${repository}}"
-worker_b64="$(printf '%s' "${worker_script}" | base64 | tr -d '\n')"
-printf '%s\n' "${sudo_password}" \
-  | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "${runner} sh -c \"\$(echo ${worker_b64} | base64 -d)\""
+node_engine "${worker_script}"
 }
 if [ "${need_worker}" = 1 ]; then
   load_worker
 else
   # Keep :latest on the build being deployed.
-  printf '%s\n' "${sudo_password}" \
-    | ssh "${SSH_OPTS[@]}" "${NODE_SSH}" "${runner} ${engine} tag '${repository}/${worker}:${tag}' '${repository}/${worker}:latest'"
+  node_engine "eng tag '${repository}/${worker}:${tag}' '${repository}/${worker}:latest'"
 fi
-echo "Worker image ${repository}/${worker}:${tag} (and :latest) is in ${NODE_SSH}'s ${engine}."
+echo "Worker image ${repository}/${worker}:${tag} (and :latest) is in ${store} on ${NODE_SSH}."
 
 # The script that runs that image goes alongside it: /mnt/data/luminary-worker.sh
 # (DATA_DIR overrides /mnt/data). Written as your user if the directory allows,

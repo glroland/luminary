@@ -19,10 +19,14 @@
 #   75 another worker is already running   130/143 interrupted (SIGINT/SIGTERM)
 #   125-127 the container engine itself failed (image missing, etc.)
 #
-# Configuration, all optional environment variables:
+# Configuration, all optional. Under cron nothing needs to be exported: put the
+# settings in ~/luminary-worker.env. The LUMINARY_WORKER_IMAGE, _PULL, _ARGS,
+# LUMINARY_PHOTOS_MOUNT and CONTAINER_ENGINE lines there configure this script
+# too (values unquoted; a variable set in the environment wins).
 #   LUMINARY_WORKER_IMAGE   image to run (default: registry.home.glroland.com/luminary/luminary-worker:latest)
 #   CONTAINER_ENGINE        podman or docker (default: podman if installed, else docker)
-#   LUMINARY_ENV_FILE       a KEY=value file handed to the container (--env-file):
+#   LUMINARY_ENV_FILE       a KEY=value file handed to the container (--env-file),
+#                           default ~/luminary-worker.env if that exists:
 #                           LUMINARY_DATABASE_*, LUMINARY_PHOTOS_*, LUMINARY_OPENAI_*, ...
 #   LUMINARY_PHOTOS_MOUNT   a host directory to mount READ-ONLY at /photos. Set
 #                           LUMINARY_PHOTOS_URI=/photos with it (the default when
@@ -36,6 +40,33 @@
 # up in the process list).
 set -uo pipefail
 
+log() { printf '%s luminary-worker: %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$*" >&2; }
+
+if [ -z "${LUMINARY_ENV_FILE:-}" ] && [ -f "${HOME:-}/luminary-worker.env" ]; then
+  LUMINARY_ENV_FILE="$HOME/luminary-worker.env"
+fi
+if [ -n "${LUMINARY_ENV_FILE:-}" ]; then
+  if [ ! -r "$LUMINARY_ENV_FILE" ]; then
+    log "cannot read LUMINARY_ENV_FILE=$LUMINARY_ENV_FILE"
+    exit 2
+  fi
+  # This script's own settings. Read line by line, never sourced: the file also
+  # holds passwords, which the shell must not interpret.
+  while IFS='=' read -r key value || [ -n "$key" ]; do
+    case "$key" in
+      LUMINARY_WORKER_IMAGE|LUMINARY_WORKER_PULL|LUMINARY_WORKER_ARGS|LUMINARY_PHOTOS_MOUNT|CONTAINER_ENGINE)
+        [ -n "${!key:-}" ] || printf -v "$key" '%s' "$value" ;;
+    esac
+  done < "$LUMINARY_ENV_FILE"
+fi
+
+# cron gives no XDG_RUNTIME_DIR, which rootless podman wants (the directory
+# exists once lingering is enabled: loginctl enable-linger <user>).
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+  XDG_RUNTIME_DIR="/run/user/$(id -u)"
+  export XDG_RUNTIME_DIR
+fi
+
 image="${LUMINARY_WORKER_IMAGE:-registry.home.glroland.com/luminary/luminary-worker:latest}"
 engine="${CONTAINER_ENGINE:-}"
 if [ -z "$engine" ]; then
@@ -46,15 +77,9 @@ if ! command -v "$engine" >/dev/null 2>&1; then
   exit 127
 fi
 
-log() { printf '%s luminary-worker: %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$*" >&2; }
-
 args=(run --rm --pull "${LUMINARY_WORKER_PULL:-missing}" --name "luminary-worker-$$")
 
 if [ -n "${LUMINARY_ENV_FILE:-}" ]; then
-  if [ ! -r "$LUMINARY_ENV_FILE" ]; then
-    log "cannot read LUMINARY_ENV_FILE=$LUMINARY_ENV_FILE"
-    exit 2
-  fi
   args+=(--env-file "$LUMINARY_ENV_FILE")
 fi
 

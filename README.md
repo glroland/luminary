@@ -131,7 +131,10 @@ default chain.
 
 `bin/luminary-worker.sh` is configured by environment variables (image,
 container engine, an env file, a read-only photos mount: see the header of the
-script) and passes the container's exit code straight through:
+script). By default it reads `~/luminary-worker.env`, which can hold both the
+container's settings and the script's own (photos mount, engine arguments), so a
+cron entry is just the script's path. It passes the container's exit code
+straight through:
 
 | Exit | Meaning |
 |------|---------|
@@ -1007,7 +1010,9 @@ image tarballs (`deploy/load-images-k3s.sh`; defaults to
 `JENKINS_URL`/`JENKINS_JOB`), streams them to the node over SSH and imports them into
 k3s, so the pods start from the node's own store. The worker image
 (`luminary-worker`, run by `bin/luminary-worker.sh`) is loaded too, into the
-node's podman (or docker) store as `<repository>/luminary-worker:<n>` and
+podman store of the node's `cloudsync` user (`WORKER_USER` overrides; run the
+worker as that user; with docker the store is shared and the user needs the
+`docker` group) as `<repository>/luminary-worker:<n>` and
 `:latest`, the script's default image, and `bin/luminary-worker.sh` is copied to
 `/mnt/data/luminary-worker.sh` on the node (`DATA_DIR` overrides). It also asks once for the SSH
 password (`NODE_SSH`, default `evolved`) and once for sudo's. No container
