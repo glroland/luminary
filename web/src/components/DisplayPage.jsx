@@ -65,7 +65,7 @@ export default function DisplayPage() {
     try {
       const params = new URLSearchParams({ max_dimension: String(maxDimension()) });
       if (s.lastId) params.set("exclude", s.lastId);
-      const response = await fetch(`/api/remote/album/image?${params}`, {
+      const response = await fetch(`${appBase()}/api/remote/album/image?${params}`, {
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
       });

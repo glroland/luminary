@@ -134,6 +134,23 @@ describe("DisplayPage", () => {
 describe("mount prefix", () => {
   afterEach(() => document.querySelector('meta[name="luminary-base"]')?.remove());
 
+  it("fetches images through the prefix", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "luminary-base";
+    meta.content = "/luminary/";
+    document.head.appendChild(meta);
+    window.location.hash = "#token=abcdefghijklmnop";
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<DisplayPage />);
+    await screen.findByText("This link is no longer valid.");
+
+    expect(fetchMock.mock.calls[0][0]).toMatch(/^\/luminary\/api\/remote\/album\/image\?/);
+    vi.unstubAllGlobals();
+    window.location.hash = "";
+  });
+
   it("puts the public prefix in the shareable link", async () => {
     const meta = document.createElement("meta");
     meta.name = "luminary-base";
