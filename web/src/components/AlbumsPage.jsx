@@ -7,7 +7,7 @@ import {
   thumbnailUrl,
   updateAlbumToken,
 } from "../api/client.js";
-import { parentChoices } from "../albums.js";
+import { albumTree, parentChoices } from "../albums.js";
 import { useAuth } from "../auth.jsx";
 import { displayUrl } from "./DisplayPage.jsx";
 
@@ -169,11 +169,16 @@ export default function AlbumsPage({
             date, use <em>Open album</em> &rarr; <em>Edit album</em>.
           </p>
           <ul className="management-individuals">
-            {albums.map((album) => {
+            {albumTree(albums).map(({ album, depth }) => {
+              const parent = albums.find((item) => item.id === album.parent_id);
               const expanded = expandedIds.has(album.id);
               const ids = manualByAlbum[album.id];
               return (
-                <li key={album.id} className="management-individual">
+                <li
+                  key={album.id}
+                  className="management-individual"
+                  style={depth ? { marginLeft: `${depth * 1.5}rem` } : undefined}
+                >
                   <div className="management-individual-header">
                     <button
                       type="button"
@@ -195,6 +200,7 @@ export default function AlbumsPage({
                         {album.photo_count.toLocaleString()} {album.photo_count === 1 ? "photo" : "photos"},{" "}
                         {album.manual_photo_count.toLocaleString()} added by hand
                       </span>
+                      {parent && <span className="management-hint">Inherits from {parent.name}</span>}
                     </div>
                     <span className="management-individual-actions">
                       <button type="button" onClick={() => onOpenAlbum(album.id)}>

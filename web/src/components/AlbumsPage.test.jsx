@@ -285,4 +285,22 @@ describe("AlbumsPage", () => {
     expect(screen.queryByText("Remote access")).not.toBeInTheDocument();
     expect(client.fetchAlbumTokens).not.toHaveBeenCalled();
   });
+
+  it("orders sub-albums under their parents, alphabetically, and names the parent", () => {
+    const album = (id, name, parent_id = null) => ({ ...ALBUMS[0], id, name, parent_id });
+    setup({
+      albums: [
+        album("1", "Zoo"),
+        album("2", "beach", "4"),
+        album("3", "Dunes", "2"),
+        album("4", "Trips"),
+        album("5", "Alps", "4"),
+        album("6", "Animals"),
+      ],
+    });
+    const names = screen.getAllByRole("button", { name: /^Expand / }).map((b) => b.getAttribute("aria-label").slice(7));
+    expect(names).toEqual(["Animals", "Trips", "Alps", "beach", "Dunes", "Zoo"]);
+    expect(screen.getByText("Inherits from beach")).toBeInTheDocument();
+    expect(screen.getAllByText("Inherits from Trips")).toHaveLength(2);
+  });
 });
