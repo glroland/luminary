@@ -6,6 +6,7 @@ struct GalleryView: View {
     /// Set on a narrow screen, where the filters are behind a button.
     var showFilters: Binding<Bool>?
     @State private var opened: Opened?
+    @State private var showChat = false
     @Namespace private var zoom
 
     private struct Opened: Identifiable {
@@ -68,11 +69,12 @@ struct GalleryView: View {
                 }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("Ask Luminary", systemImage: "mic") { showChat = true }
                 if library.filter != .all {
                     Button("Show all images", systemImage: "xmark.circle") { library.select(.all) }
                 }
                 // A trip keeps its own chronological order.
-                if library.currentTrip == nil {
+                if library.currentTrip == nil, !isSearch {
                     Menu("Sort", systemImage: "arrow.up.arrow.down") {
                         Picker("Sort by", selection: $library.sort) {
                             ForEach(GallerySort.allCases) { Text($0.label).tag($0) }
@@ -81,10 +83,19 @@ struct GalleryView: View {
                 }
             }
         }
+        .sheet(isPresented: $showChat) {
+            ChatView(photoId: nil, onShowPhotos: {})
+                .environment(library)
+                .presentationDetents([.medium, .large])
+        }
         .fullScreenCover(item: $opened) { opened in
             PhotoViewer(photos: opened.photos, start: opened.id, zoom: zoom)
                 .environment(library)
         }
+    }
+
+    private var isSearch: Bool {
+        if case .search = library.filter { true } else { false }
     }
 
     private func grid(@ViewBuilder _ content: () -> some View) -> some View {

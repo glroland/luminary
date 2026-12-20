@@ -11,6 +11,8 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Luminary connects to your photo server on the local network.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Lets you ask Luminary for photos by voice. Speech is turned into text on this device.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Lets you save a photo you share to your library.</string>
 	<key>UIAppFonts</key>

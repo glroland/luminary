@@ -12,6 +12,12 @@ struct FilterList: View {
         @Bindable var library = library
         List {
             row("All Images", symbol: "square.grid.2x2", count: library.photos.count, filter: .all)
+            if let results = library.chat.searchList {
+                FilterRow(label: "Search Results", count: results.count, isSelected: isSearch, symbol: "magnifyingglass") {
+                    library.showSearch(results)
+                    onPick()
+                }
+            }
 
             section("By Date", "calendar") {
                 TreeRows(nodes: library.dates, kind: "date", depth: 1, make: PhotoFilter.date, row: treeRow)
@@ -111,6 +117,10 @@ struct FilterList: View {
                 ? library.client.individualThumbnailURL(individual.id) : nil,
             symbol: individual.hasRepresentativeThumbnail == true ? nil : "person.crop.circle"
         ) { pick(.individual(individual.id)) }
+    }
+
+    private var isSearch: Bool {
+        if case .search = library.filter { true } else { false }
     }
 
     private var selectedOnMap: Set<String> {

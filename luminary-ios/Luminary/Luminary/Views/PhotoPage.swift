@@ -149,7 +149,7 @@ private struct StillPage: View {
         ZStack {
             // The thumbnail stands in until the original arrives.
             if let shown = image ?? ImageLoader.shared.cached(library.client.thumbnailURL(photo)) {
-                ZoomableImage(image: shown, animation: animation, boxes: showFaces ? overlays : [], onTap: onTap)
+                ZoomableImage(image: shown, animation: animation, boxes: (showFaces ? overlays : []) + located, onTap: onTap)
             }
             if image == nil {
                 if failed {
@@ -180,14 +180,30 @@ private struct StillPage: View {
         guard let width = photo.width, let height = photo.height, width > 0, height > 0 else { return [] }
         let size = CGSize(width: width, height: height)
         return faces.map { face in
-            let box = CGRect(x: face.x1, y: face.y1, width: face.x2 - face.x1, height: face.y2 - face.y1)
-            let (turned, canvas) = rotatedBox(box, in: size, degrees: photo.rotation ?? 0)
-            return ImageBox(
-                rect: CGRect(
-                    x: turned.minX / canvas.width, y: turned.minY / canvas.height,
-                    width: turned.width / canvas.width, height: turned.height / canvas.height),
+            overlay(
+                CGRect(x: face.x1, y: face.y1, width: face.x2 - face.x1, height: face.y2 - face.y1), in: size,
                 label: face.personId.flatMap { id in library.individuals.first { $0.id == id }?.name })
         }
+    }
+
+    /// What the chat located in this photo.
+    private var located: [ImageBox] {
+        guard library.chat.boxesPhotoId == photo.id,
+              let width = photo.width, let height = photo.height, width > 0, height > 0 else { return [] }
+        return library.chat.boxes.map { found in
+            overlay(
+                CGRect(x: found.x1, y: found.y1, width: found.x2 - found.x1, height: found.y2 - found.y1),
+                in: CGSize(width: width, height: height), label: found.label)
+        }
+    }
+
+    private func overlay(_ box: CGRect, in size: CGSize, label: String?) -> ImageBox {
+        let (turned, canvas) = rotatedBox(box, in: size, degrees: photo.rotation ?? 0)
+        return ImageBox(
+            rect: CGRect(
+                x: turned.minX / canvas.width, y: turned.minY / canvas.height,
+                width: turned.width / canvas.width, height: turned.height / canvas.height),
+            label: label)
     }
 }
 

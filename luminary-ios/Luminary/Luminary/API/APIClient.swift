@@ -159,6 +159,44 @@ nonisolated struct APIClient: Sendable, Equatable {
         try await (get("/photos/\(photoId)/tags") as PhotoTagList).tags
     }
 
+    /// A chat reply as it arrives. With no photo, the chat is about the library.
+    func chat(photoId: String?, body: ChatRequestBody) -> AsyncThrowingStream<ChatEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    var request = URLRequest(url: url(photoId.map { "/photos/\($0)/chat" } ?? "/chat"))
+                    request.httpMethod = "POST"
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.httpBody = try JSONEncoder().encode(body)
+                    // A model can think for a while before its first word.
+                    request.timeoutInterval = 300
+                    let (bytes, response) = try await session.bytes(for: request)
+                    guard let http = response as? HTTPURLResponse else { throw APIError.notLuminary }
+                    guard http.statusCode == 200 else {
+                        var data = Data()
+                        for try await byte in bytes { data.append(byte) }
+                        struct Detail: Decodable { var detail: String }
+                        let message = (try? JSONDecoder().decode(Detail.self, from: data))?.detail
+                            ?? "The server answered with HTTP \(http.statusCode)."
+                        if http.statusCode == 401 { throw APIError.unauthorized(message) }
+                        throw APIError.server(status: http.statusCode, message: message)
+                    }
+                    for try await line in bytes.lines {
+                        if let event = ChatEvent.parse(line) { continuation.yield(event) }
+                    }
+                    continuation.finish()
+                } catch let error as URLError {
+                    continuation.finish(
+                        throwing: error.code == .cancelled
+                            ? CancellationError() : APIError.unreachable(error.localizedDescription))
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     func data(from url: URL) async throws -> Data { try await send(URLRequest(url: url)).0 }
 
     /// Saves a photo's original under its own file name, for sharing.

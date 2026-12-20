@@ -14,6 +14,8 @@ struct PhotoViewer: View {
     @State private var shared: SharedFile?
     @State private var preparingShare = false
     @State private var shareError: String?
+    @State private var showChat = false
+    @State private var closeAfterChat = false
 
     init(photos: [Photo], start: String, zoom: Namespace.ID) {
         self.photos = photos
@@ -60,10 +62,16 @@ struct PhotoViewer: View {
                     } else {
                         Button("Share", systemImage: "square.and.arrow.up", action: share)
                     }
+                    Button("Ask Luminary", systemImage: "mic") { showChat = true }
                     Button("Info", systemImage: state.showingDetails ? "info.circle.fill" : "info.circle") {
                         state.detailsToggles += 1
                     }
                 }
+            }
+            .sheet(isPresented: $showChat, onDismiss: { if closeAfterChat { dismiss() } }) {
+                ChatView(photoId: photo.id) { closeAfterChat = true }
+                    .environment(library)
+                    .presentationDetents([.medium, .large])
             }
             .sheet(item: $shared) { ShareSheet(url: $0.url) }
             .alert("Couldn't share", isPresented: .constant(shareError != nil)) {

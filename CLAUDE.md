@@ -1640,7 +1640,7 @@ cached) is also per-pod, in-memory state — same caveat.
 ## iOS app (`luminary-ios/`)
 
 Native SwiftUI app for iPhone and iPad giving the web app's **guest**
-experience (browse, filter, view; no chat, no editing, no Manage). It talks to
+experience (browse, filter, view, chat by voice or text; no editing, no Manage). It talks to
 the same `/api` (never `/api/remote/*`), so an API change to a route it reads
 must keep `API/Models.swift` decoding. Dark theme only.
 
@@ -1658,6 +1658,12 @@ must keep `API/Models.swift` decoding. Dark theme only.
   string (wall clock), never converted to the phone's time zone.
 - Like the web `Logo.jsx`, `Views/Logo.swift` shares the flame frame rectangle
   with `bin/render-logo-flames.py`, which writes its sprite sheet.
+- **Chat** (`Chat/`, `Views/ChatView.swift`; the mic button in the gallery and the viewer) uses
+  the web's chat endpoints and NDJSON events, so a new event, tool name or library-link kind needs
+  its twin in `Chat/ChatProtocol.swift`. `VoiceRecorder` transcribes **on the device**
+  (`SpeechAnalyzer`; audio is never stored or sent), `Speaker` reads replies to dictated
+  questions aloud. The conversation and search list live on `LibraryModel.chat`; results are the
+  `.search` filter, in the server's order.
 - SSO uses `ASWebAuthenticationSession` (`LoginView.swift`), not a web view: the app sends a PKCE
   `app_challenge` to `/auth/oidc/login`; the callback ends at `luminary://auth?code=` (a sealed,
   60s code carrying the principal, no session) and the app POSTs code + verifier to

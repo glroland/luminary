@@ -51,6 +51,17 @@ struct PhotoTile: View {
                     .padding(4)
                 }
             }
+            .overlay(alignment: .topTrailing) {
+                if case .search = library.filter, let score = library.searchScores[photo.id] {
+                    Text(score, format: .percent.precision(.fractionLength(0)))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .background(.black.opacity(0.6), in: .capsule)
+                        .padding(4)
+                }
+            }
             .contentShape(.rect)
     }
 }

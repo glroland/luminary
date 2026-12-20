@@ -222,3 +222,85 @@ struct ViewerPagingTests {
         #expect(abs(now.y) < 2)
     }
 }
+
+struct ChatTests {
+    @Test func parsesEveryKindOfLineAndSkipsKeepalives() {
+        #expect(ChatEvent.parse("") == nil)
+        #expect(ChatEvent.parse(#"{"text": "Hi"}"#) == .text("Hi"))
+        #expect(ChatEvent.parse(#"{"tool": {"index": 0, "name": "search_photos_by_text", "arguments": {"text": "dog", "path_only": true}, "status": "running"}}"#)
+            == .tool(ToolCall(index: 0, name: "search_photos_by_text", arguments: ["text": "dog", "path_only": "true"], running: true)))
+        #expect(ChatEvent.parse(#"{"search_results": [{"id": "a", "filename": "a.jpg", "score": 0.5}]}"#)
+            == .searchResults([SearchEntry(id: "a", filename: "a.jpg", score: 0.5)]))
+        #expect(ChatEvent.parse(#"{"boxes": [{"label": "dog", "x1": 1, "y1": 2, "x2": 3, "y2": 4}]}"#)
+            == .boxes([ChatBox(label: "dog", x1: 1, y1: 2, x2: 3, y2: 4)]))
+    }
+
+    @Test func aReplySplitByAToolCallGoesBackAsOne() {
+        var items: [ChatItem] = [.user("find dogs")]
+        var call = ToolCall(index: 0, name: "list_tags", arguments: [:], running: true)
+        apply(.text("Looking"), to: &items)
+        apply(.tool(call), to: &items)
+        call.running = false
+        apply(.tool(call), to: &items)
+        apply(.text("Found "), to: &items)
+        apply(.text("two."), to: &items)
+        #expect(items == [.user("find dogs"), .assistant("Looking"), .tool(call), .assistant("Found two.")])
+        #expect(history(of: items) == [
+            ChatTurn(role: "user", text: "find dogs"), ChatTurn(role: "assistant", text: "Looking\nFound two."),
+        ])
+    }
+
+    @Test func markdownIsNotReadAloud() {
+        #expect(speakable("- **Two** in [Paris](luminary:trip/1)") == "Two in Paris")
+    }
+
+    @Test func searchResultsKeepTheirOrderUngrouped() {
+        #expect(ids(.search(["root.jpg", "gone", "a/beach.jpg"])) == ["root.jpg", "a/beach.jpg"])
+        #expect(grouping(for: .search([]), sort: .dateDescending) == .none)
+    }
+}
+
+/// Answers every request with a canned chat stream.
+private nonisolated final class ChatStub: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let chat = request.url?.path == "/api/chat"
+        let body = chat
+            ? """
+            {"tool": {"index": 0, "name": "search_photos_by_tag", "arguments": {"name": "Dogs"}, "status": "running"}}
+
+            {"search_results": [{"id": "a", "filename": "a.jpg", "score": 1}]}
+            {"text": "Found one."}
+
+            """
+            : #"{"detail": "Sign in required"}"#
+        let response = HTTPURLResponse(url: request.url!, statusCode: chat ? 200 : 401, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+struct ChatStreamTests {
+    private var client: APIClient {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ChatStub.self]
+        return APIClient(base: URL(string: "http://stub")!, session: URLSession(configuration: configuration))
+    }
+    private let body = ChatRequestBody(message: "dogs", history: [], searchList: nil, timezone: "UTC")
+
+    @Test func streamsEventsInOrder() async throws {
+        var events: [ChatEvent] = []
+        for try await event in client.chat(photoId: nil, body: body) { events.append(event) }
+        #expect(events.count == 3)
+        #expect(events.last == .text("Found one."))
+    }
+
+    @Test func anExpiredSessionIsReportedAsSuch() async {
+        await #expect(throws: APIError.unauthorized("Sign in required")) {
+            for try await _ in client.chat(photoId: "x", body: body) {}
+        }
+    }
+}

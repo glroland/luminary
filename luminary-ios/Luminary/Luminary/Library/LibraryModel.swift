@@ -36,6 +36,10 @@ final class LibraryModel {
     private(set) var isLoadingFilter = false
     var errorMessage: String?
 
+    let chat = ChatModel()
+    /// Match scores (0-1) for the search results on show.
+    private(set) var searchScores: [String: Double] = [:]
+
     /// Rows the user has opened in the filter list, kept while it is closed.
     var expanded: Set<String> = []
     var showOutings = UserDefaults.standard.bool(forKey: "showDayOutings") {
@@ -95,6 +99,16 @@ final class LibraryModel {
             return
         }
         filterTask = Task { await loadServerIds() }
+    }
+
+    func showSearch(_ results: [SearchEntry]) {
+        searchScores = Dictionary(results.map { ($0.id, $0.score) }, uniquingKeysWith: max)
+        select(.search(results.map(\.id)))
+    }
+
+    func sessionEnded() {
+        chat.clear()
+        onUnauthorized()
     }
 
     private func loadServerIds() async {
@@ -188,6 +202,7 @@ final class LibraryModel {
         case .mapSelection(let ids): return "Map selection (\(ids.count))"
         case .folder(let folder): return folder.isEmpty ? "(Root)" : (folder as NSString).lastPathComponent
         case .type(let type): return type.label
+        case .search: return "Search Results"
         }
     }
 

@@ -16,6 +16,7 @@ nonisolated enum PhotoFilter: Hashable, Sendable {
     case locationUnknown
     case mapSelection(Set<String>)
     case folder(String)  // "" is the photos root itself
+    case search([String])  // the chat's results, best first
     case type(MediaType)
 
     /// Whether the server has to say which photos belong.
@@ -83,6 +84,10 @@ nonisolated func filteredPhotos(
     switch filter {
     case .all:
         matches = photos
+    case .search(let ids):
+        // Results keep the order the search gave them.
+        let byId = Dictionary(photos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return ids.compactMap { byId[$0] }
     case .trip:
         // A trip keeps its own chronological order, never the sort control's.
         let byId = Dictionary(photos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -145,6 +150,7 @@ nonisolated func sorted(_ photos: [Photo], by order: GallerySort) -> [Photo] {
 
 nonisolated func grouping(for filter: PhotoFilter, sort: GallerySort) -> Grouping {
     if case .trip = filter { return .day }
+    if case .search = filter { return .none }
     return switch sort {
     case .dateAscending, .dateDescending: .month
     case .folderAscending, .folderDescending: .folder
