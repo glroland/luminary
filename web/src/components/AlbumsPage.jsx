@@ -84,6 +84,15 @@ export default function AlbumsPage({
     }
   }
 
+  async function handleInternalChange(albumId, isInternal) {
+    try {
+      await onUpdateAlbum(albumId, { is_internal: isInternal });
+      setError(null);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   async function handleRulesChange(albumId, patch) {
     try {
       await onUpdateAlbum(albumId, patch);
@@ -195,6 +204,7 @@ export default function AlbumsPage({
                           {album.name}
                         </span>
                         {album.is_default && <span className="management-album-default-badge">default</span>}
+                        {album.is_internal && <span className="management-album-default-badge">internal</span>}
                       </div>
                       <span className="management-hint">
                         {album.photo_count.toLocaleString()} {album.photo_count === 1 ? "photo" : "photos"},{" "}
@@ -206,12 +216,22 @@ export default function AlbumsPage({
                       <button type="button" onClick={() => onOpenAlbum(album.id)}>
                         Open album
                       </button>
+                      {!album.is_internal && (
+                        <button
+                          type="button"
+                          onClick={() => handleDefaultChange(album.id, !album.is_default)}
+                          aria-label={album.is_default ? `Remove ${album.name} as default` : `Set ${album.name} as default`}
+                        >
+                          {album.is_default ? "Remove default" : "Set as default"}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => handleDefaultChange(album.id, !album.is_default)}
-                        aria-label={album.is_default ? `Remove ${album.name} as default` : `Set ${album.name} as default`}
+                        onClick={() => handleInternalChange(album.id, !album.is_internal)}
+                        aria-label={album.is_internal ? `Show ${album.name} in menus` : `Make ${album.name} internal`}
+                        title="Internal albums are left out of the sidebar and the iPhone app"
                       >
-                        {album.is_default ? "Remove default" : "Set as default"}
+                        {album.is_internal ? "Show in menus" : "Make internal"}
                       </button>
                     </span>
                   </div>

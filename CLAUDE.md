@@ -252,6 +252,10 @@ auth is on and they're missing/weak.
   itself refuses a query param. The link is still a credential (anyone holding it sees the album
   until the token is regenerated/deleted). `AlbumsPage.jsx`'s token rows (admin-only) carry
   "Open display" (`target="_blank"`) and "Copy link" via `displayUrl()`.
+  **Internal albums**: `albums.is_internal` (editor-writable via PATCH; a button on `AlbumsPage.jsx`)
+  keeps tablet/display albums out of menus: `GET /albums` omits them unless `include_internal=true`
+  (the web passes it and filters only the sidebar; the iOS app doesn't). Not access control, not
+  inherited, and never also the default (setting it clears `is_default`; setting default is `422`).
   **Default album**: `albums.is_default` (at most one, partial unique index; editor-writable via
   PATCH, which moves the flag). `App.jsx`'s `loadAlbums` selects it on the page's *first* album
   load only (`defaultAlbumAppliedRef`), so later reloads never pull the gallery back to it.
@@ -1644,6 +1648,10 @@ must keep `API/Models.swift` decoding. Dark theme only.
   `GET /api/auth/session` -> sign-in if `authenticated` is false (password, or
   SSO in a `WKWebView` whose session cookie is copied to
   `HTTPCookieStorage`) -> gallery. `AppModel.swift` owns this.
+- The viewer (`Views/PhotoViewer.swift`) pages sideways; each page (`PhotoScreens` in
+  `PhotoPage.swift`) is two screens stacked vertically, the picture then its details
+  (`PhotoInfo.swift`; two columns from 700pt), snapping between them. The details map takes no
+  gestures, so a swipe over it still scrolls.
 - `Library/` is the port of `App.jsx`/`Sidebar.jsx`'s filtering, trees, sorting
   and grouping as pure functions (tested in `LuminaryTests`); a new sidebar
   filter in the web app needs its twin here. Dates are read off the timestamp

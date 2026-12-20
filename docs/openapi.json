@@ -149,6 +149,11 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "is_internal": {
+            "default": false,
+            "title": "Is Internal",
+            "type": "boolean"
+          },
           "manual_photo_count": {
             "default": 0,
             "title": "Manual Photo Count",
@@ -2445,6 +2450,17 @@
             ],
             "title": "Is Default"
           },
+          "is_internal": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Internal"
+          },
           "name": {
             "anyOf": [
               {
@@ -2646,7 +2662,20 @@
     },
     "/api/albums": {
       "get": {
+        "description": "Internal albums are left out unless asked for, so a client that only\nbuilds a menu from this (the iOS app) never shows them.",
         "operationId": "get_albums_api_albums_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_internal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Internal",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2657,6 +2686,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Get Albums"

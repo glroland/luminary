@@ -298,6 +298,7 @@ never touch the photos backend.
 | `parent_id` | `TEXT` | yes | The album whose rules this one inherits (see Inheritance below). Never forms a loop. |
 | `rotation_minutes` | `INTEGER` | no    | How long a remote display shows each image from this album (default `15`, 1–1440). Returned as seconds in `X-Luminary-Display-Seconds` by `GET /api/remote/album/image`. |
 | `is_default` | `BOOLEAN` | no    | The album the web UI opens the gallery on when the page first loads (default `FALSE`). At most one row is `TRUE` (partial unique index `idx_albums_one_default`); `PATCH {"is_default": true}` moves it, `false` clears it. |
+| `is_internal` | `BOOLEAN` | no | Internal album, e.g. one that only feeds a tablet display (default `FALSE`). Left out of the web sidebar and of `GET /api/albums` unless `include_internal=true` (so the iOS app never lists it); still on the Albums page. Never also the default: setting it clears `is_default`. Not inherited by sub-albums. |
 | `transition` | `TEXT` | no (`fade`) | How a remote display changes slides: `fade`, `fade_through_black`, `slide`, `zoom` or `random`. Returned in `X-Luminary-Transition` by `GET /api/remote/album/image`. |
 | `created_at`       | `TEXT` | no       | ISO timestamp. |
 

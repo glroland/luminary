@@ -437,6 +437,8 @@ class Album(BaseModel):
     transition: str = "fade"
     # The album the gallery opens on when the page first loads (at most one).
     is_default: bool = False
+    # Left out of the album menus (sidebar, iOS app); never also the default.
+    is_internal: bool = False
     tag_ids: list[str] = []
     # Tags whose photos are removed from the album (applied after everything
     # else; with no other source, the album starts from the whole library).
@@ -486,6 +488,8 @@ class UpdateAlbumRequest(BaseModel):
     transition: Optional[str] = None
     # True makes this the default album (clearing any other); false clears it.
     is_default: Optional[bool] = None
+    # True hides the album from the album menus and clears is_default.
+    is_internal: Optional[bool] = None
     tag_ids: Optional[list[str]] = None
     excluded_tag_ids: Optional[list[str]] = None
     individual_ids: Optional[list[str]] = None

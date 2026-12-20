@@ -8,8 +8,8 @@ struct PhotoViewer: View {
     let zoom: Namespace.ID
 
     @State private var index: Int
+    @State private var state: ViewerState
     @State private var showChrome = true
-    @State private var showInfo = false
     @State private var showFaces = false
     @State private var shared: SharedFile?
     @State private var preparingShare = false
@@ -18,24 +18,33 @@ struct PhotoViewer: View {
     init(photos: [Photo], start: String, zoom: Namespace.ID) {
         self.photos = photos
         self.zoom = zoom
-        _index = State(initialValue: photos.firstIndex { $0.id == start } ?? 0)
+        let first = photos.firstIndex { $0.id == start } ?? 0
+        _index = State(initialValue: first)
+        _state = State(initialValue: ViewerState(currentID: photos[first].id))
     }
 
     private var photo: Photo { photos[index] }
+    /// The bars always show over the details.
+    private var chromeShown: Bool { showChrome || state.showingDetails }
 
     var body: some View {
         NavigationStack {
-            Pager(count: photos.count, index: $index, version: showFaces ? 1 : 0) { page in
-                PhotoPage(photo: photos[page], showFaces: showFaces) { showChrome.toggle() }
-                    .environment(library)
+            Pager(count: photos.count, index: $index, version: (showFaces ? 1 : 0) + (showChrome ? 2 : 0)) { page in
+                PhotoScreens(photo: photos[page], showFaces: showFaces, state: state, chromeShown: showChrome) {
+                    showChrome.toggle()
+                }
+                .environment(library)
             }
             .ignoresSafeArea()
             .background(Color.black)
+            .onChange(of: index) {
+                state.currentID = photo.id
+            }
             .navigationTitle(WallClock.day(photo.createdAt) ?? (photo.filename as NSString).lastPathComponent)
             .navigationSubtitle("\(index + 1) of \(photos.count)")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(showChrome ? .visible : .hidden, for: .navigationBar)
-            .statusBarHidden(!showChrome)
+            .toolbar(chromeShown ? .visible : .hidden, for: .navigationBar)
+            .statusBarHidden(!chromeShown)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close", systemImage: "xmark") { dismiss() }
@@ -51,15 +60,10 @@ struct PhotoViewer: View {
                     } else {
                         Button("Share", systemImage: "square.and.arrow.up", action: share)
                     }
-                    Button("Info", systemImage: "info.circle") { showInfo.toggle() }
+                    Button("Info", systemImage: state.showingDetails ? "info.circle.fill" : "info.circle") {
+                        state.detailsToggles += 1
+                    }
                 }
-            }
-            .inspector(isPresented: $showInfo) {
-                PhotoInfo(photo: photo)
-                    .environment(library)
-                    .id(photo.id)
-                    .presentationDetents([.medium, .large])
-                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
             .sheet(item: $shared) { ShareSheet(url: $0.url) }
             .alert("Couldn't share", isPresented: .constant(shareError != nil)) {

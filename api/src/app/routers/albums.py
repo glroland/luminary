@@ -30,8 +30,10 @@ def _name(raw: str) -> str:
 
 
 @router.get("/albums", response_model=AlbumList)
-def get_albums() -> dict:
-    return {"albums": albums.list_albums()}
+def get_albums(include_internal: bool = False) -> dict:
+    """Internal albums are left out unless asked for, so a client that only
+    builds a menu from this (the iOS app) never shows them."""
+    return {"albums": [a for a in albums.list_albums() if include_internal or not a["is_internal"]]}
 
 
 @router.post("/albums", response_model=Album, status_code=201)
@@ -71,7 +73,7 @@ def update_album(album_id: str, body: UpdateAlbumRequest) -> dict:
     fields = {key: getattr(body, key) for key in body.model_fields_set}
     if "name" in fields:
         fields["name"] = _name(fields["name"] or "")
-    for key in ("tag_match", "individual_match", "rotation_minutes", "transition", "is_default"):
+    for key in ("tag_match", "individual_match", "rotation_minutes", "transition", "is_default", "is_internal"):
         if key in fields and fields[key] is None:
             del fields[key]
     try:

@@ -1,6 +1,125 @@
 import AVKit
 import SwiftUI
 
+/// What the viewer and its pages share.
+@Observable
+final class ViewerState {
+    var currentID: String
+    /// The current page has been swiped up to its details.
+    var showingDetails = false
+    /// Bumped to move the current page between the photo and its details.
+    var detailsToggles = 0
+
+    init(currentID: String) { self.currentID = currentID }
+}
+
+/// One photo's two screens, one above the other: the picture, and everything
+/// known about it.
+struct PhotoScreens: View {
+    @Environment(LibraryModel.self) private var library
+    var photo: Photo
+    var showFaces: Bool
+    var state: ViewerState
+    var chromeShown: Bool
+    var onTap: () -> Void
+
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var offset: CGFloat = 0
+
+    private var isCurrent: Bool { state.currentID == photo.id }
+
+    var body: some View {
+        GeometryReader { safe in
+            let insets = safe.safeAreaInsets
+            GeometryReader { full in
+                let page = full.size.height
+                ScrollView {
+                    VStack(spacing: 0) {
+                        PhotoPage(photo: photo, showFaces: showFaces, onTap: onTap)
+                            .frame(width: full.size.width, height: page)
+                            .overlay(alignment: .bottom) {
+                                if chromeShown && !photo.isVideo { caption(bottom: insets.bottom) }
+                            }
+                        PhotoInfo(photo: photo, width: full.size.width, load: offset > 0)
+                            .padding(.top, insets.top + 16)
+                            .padding(.bottom, insets.bottom + 24)
+                            .frame(minHeight: page, alignment: .top)
+                            .background { backdrop }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .scrollPosition($position)
+                .scrollTargetBehavior(SnapToDetails(page: page))
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
+                    offset = y
+                    if isCurrent { state.showingDetails = y > page / 2 }
+                }
+                .onChange(of: state.detailsToggles) {
+                    guard isCurrent else { return }
+                    withAnimation(.snappy) { position.scrollTo(y: offset > page / 2 ? 0 : page) }
+                }
+                // The other pages stay on the same screen as the current one,
+                // so a sideways swipe from the details lands on details.
+                .onAppear { follow(page) }
+                .onChange(of: isCurrent) { follow(page) }
+                .onChange(of: state.showingDetails) { follow(page) }
+            }
+            .ignoresSafeArea()
+        }
+        .background(Color.black)
+    }
+
+    private func follow(_ page: CGFloat) {
+        guard !isCurrent else { return }
+        position.scrollTo(y: state.showingDetails ? page : 0)
+    }
+
+    private func caption(bottom: CGFloat) -> some View {
+        VStack(spacing: 2) {
+            if let place = photo.locationName {
+                Text(place).font(.subheadline.weight(.semibold)).lineLimit(1)
+            }
+            if let date = WallClock.format(photo.createdAt, .dateTime.month(.wide).day().year().hour().minute()) {
+                Text(date).font(.caption).opacity(0.85)
+            }
+            Image(systemName: "chevron.compact.up").font(.title2).opacity(0.7).padding(.top, 4)
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        .padding(.top, 40)
+        .padding(.bottom, bottom + 4)
+        .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom))
+        .allowsHitTesting(false)
+    }
+
+    /// The picture, blurred and dimmed, so the details still belong to it.
+    private var backdrop: some View {
+        RemoteImage(url: library.client.thumbnailURL(photo))
+            .blur(radius: 60, opaque: true)
+            .overlay(.black.opacity(0.65))
+            .clipped()
+    }
+}
+
+/// Between the picture and the details the scroll settles on one or the other;
+/// within the details it scrolls freely.
+private struct SnapToDetails: ScrollTargetBehavior {
+    var page: CGFloat
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        guard target.rect.minY < page else { return }
+        if context.originalTarget.rect.minY > page + 1 {
+            // A fling up from far down stops at the top of the details.
+            target.rect.origin.y = page
+        } else if context.velocity.dy != 0 {
+            target.rect.origin.y = context.velocity.dy > 0 ? page : 0
+        } else {
+            target.rect.origin.y = target.rect.minY > page / 2 ? page : 0
+        }
+    }
+}
+
 struct PhotoPage: View {
     var photo: Photo
     var showFaces: Bool

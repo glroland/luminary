@@ -183,6 +183,24 @@ describe("App", () => {
     await waitFor(() => expect(addAlbumPhotos).toHaveBeenCalledWith("a1", ["1"]));
   });
 
+  it("leaves internal albums out of the sidebar", async () => {
+    vi.spyOn(client, "fetchPhotos").mockResolvedValue([
+      { id: "1", filename: "beach.jpg", width: 100, height: 100, created_at: new Date().toISOString() },
+    ]);
+    vi.spyOn(client, "fetchAlbums").mockResolvedValue([
+      { id: "a1", name: "Summer", photo_count: 1, is_internal: false },
+      { id: "a2", name: "Kitchen tablet", photo_count: 1, is_internal: true },
+    ]);
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByAltText("beach.jpg")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /toggle sidebar/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^by album$/i }));
+
+    expect(screen.getByRole("button", { name: "Summer" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Kitchen tablet" })).not.toBeInTheDocument();
+  });
+
   it("opens on the default album when the page first loads, and only then", async () => {
     vi.spyOn(client, "fetchPhotos").mockResolvedValue([
       { id: "1", filename: "beach.jpg", width: 100, height: 100, created_at: new Date().toISOString() },

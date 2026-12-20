@@ -279,6 +279,28 @@ def test_at_most_one_default_album(client):
     assert defaults() == []
 
 
+def test_internal_albums_are_left_out_of_the_menu_listing(client):
+    album = make_album(client, name="Tablet")
+    make_album(client, name="Family")
+    assert album["is_internal"] is False
+    url = f"/api/albums/{album['id']}"
+    client.patch(url, json={"is_default": True})
+
+    patched = client.patch(url, json={"is_internal": True}).json()
+    assert patched["is_internal"] is True and patched["is_default"] is False
+    assert [a["name"] for a in client.get("/api/albums").json()["albums"]] == ["Family"]
+    everything = client.get("/api/albums?include_internal=true").json()["albums"]
+    assert [a["name"] for a in everything] == ["Family", "Tablet"]
+    # Still openable directly, and never the default while internal.
+    assert client.get(url).status_code == 200
+    assert client.get(f"{url}/photos").status_code == 200
+    assert client.patch(url, json={"is_default": True}).status_code == 422
+    assert client.patch(url, json={"is_internal": None}).json()["is_internal"] is True
+
+    assert client.patch(url, json={"is_internal": False}).json()["is_internal"] is False
+    assert len(client.get("/api/albums").json()["albums"]) == 2
+
+
 def test_rotation_minutes_defaults_to_15_and_validates(client):
     album = make_album(client)
     assert album["rotation_minutes"] == 15

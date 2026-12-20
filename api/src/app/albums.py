@@ -308,6 +308,7 @@ def _row_to_album(conn, row: dict) -> dict:
         "rotation_minutes": row["rotation_minutes"],
         "transition": row["transition"],
         "is_default": row["is_default"],
+        "is_internal": row["is_internal"],
         "tag_ids": tag_ids,
         "excluded_tag_ids": _excluded_tag_ids(conn, row["id"]),
         "individual_ids": individual_ids,
@@ -453,6 +454,14 @@ def update_album(album_id: str, **fields) -> Optional[dict]:
             if parent_id:
                 _check_parent(conn, album_id, parent_id)
             conn.execute("UPDATE albums SET parent_id = %s WHERE id = %s", (parent_id, album_id))
+        internal = bool(fields.get("is_internal", row["is_internal"]))
+        if internal and fields.get("is_default"):
+            raise AlbumInvalid("An internal album can't be the default album")
+        if "is_internal" in fields:
+            conn.execute(
+                "UPDATE albums SET is_internal = %s, is_default = is_default AND NOT %s WHERE id = %s",
+                (internal, internal, album_id),
+            )
         if "is_default" in fields:
             # At most one default album (partial unique index): setting it
             # moves the flag here; false clears it.

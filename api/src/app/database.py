@@ -356,6 +356,8 @@ def init_db() -> None:
         conn.execute("ALTER TABLE albums ADD COLUMN IF NOT EXISTS parent_id TEXT")
         conn.execute("ALTER TABLE albums ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT FALSE")
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_one_default ON albums ((TRUE)) WHERE is_default")
+        # Hidden from the album menus (tablet/slideshow albums).
+        conn.execute("ALTER TABLE albums ADD COLUMN IF NOT EXISTS is_internal BOOLEAN NOT NULL DEFAULT FALSE")
         # 'include' | 'exclude' (albums.member_ids).
         conn.execute("ALTER TABLE album_tags ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'include'")
         conn.execute("ALTER TABLE album_individuals ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'include'")

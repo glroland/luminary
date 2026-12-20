@@ -238,6 +238,8 @@ export default function Sidebar({
     return { video: movies, photo: photos.length - movies };
   }, [photos]);
   const shownTrips = useMemo(() => visibleTrips(trips, showOutings), [trips, showOutings]);
+  // Internal albums (tablet displays and the like) aren't browsed from here.
+  const menuAlbums = albums.filter((album) => !album.is_internal);
   const noFilter =
     selectedDirectory === null &&
     selectedIndividual === null &&
@@ -317,11 +319,11 @@ export default function Sidebar({
           expanded={albumsExpanded}
           onToggle={() => setAlbumsExpanded((prev) => !prev)}
         >
-          {albums.length === 0 ? (
+          {menuAlbums.length === 0 ? (
             <p className="sidebar-individuals-empty">No albums created yet.</p>
           ) : (
             <ul className="directory-tree">
-              {albums.map((album) => (
+              {menuAlbums.map((album) => (
                 <li key={album.id}>
                   <div
                     className={`directory-tree-item${selectedAlbum === album.id ? " directory-tree-item-active" : ""}`}

@@ -645,6 +645,11 @@ API: `GET`/`POST /api/albums`, `GET`/`PATCH`/`DELETE /api/albums/{id}`,
 `GET /api/albums/{id}/photos`, `GET /api/albums/{id}/manual-photos` (hand-added only),
 `POST /api/albums/{id}/photos/add` and `/remove`.
 
+**Internal albums.** An album that only exists to feed a tablet or other display can be
+marked *internal* (Albums page → **Make internal**). It is left out of the sidebar and
+the iPhone app, stays on the Albums page, can't be the default album, and its display
+links work as before. `GET /api/albums` omits it unless `include_internal=true`.
+
 **Remote displays.** For the phone/tablet slideshow apps, each album has a *slideshow
 interval* (minutes each image is shown, default 15; set on the **Albums** page by
 editors and admins) and, for admins, **remote-access tokens** (Albums page → expand an

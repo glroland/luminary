@@ -530,7 +530,7 @@ export async function cancelJob() {
 // Albums (albums.py): named, dynamic views. Membership is computed by the
 // server each time an album's photos are fetched.
 export async function fetchAlbums() {
-  const data = await request("/albums");
+  const data = await request("/albums?include_internal=true");
   return data.albums;
 }
 

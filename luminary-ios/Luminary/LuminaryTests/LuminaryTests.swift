@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import Luminary
 
@@ -130,5 +131,94 @@ struct GeometryAndAddressTests {
         (far.latitude, far.longitude) = (500, 500)
         let clusters = clusterPhotos([near, also, far, photo("none")]) { CGPoint(x: $0, y: $1) }
         #expect(clusters.map(\.count).sorted() == [1, 2])
+    }
+}
+
+/// Answers as a server with two albums, the second of them the default.
+private nonisolated final class AlbumServer: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let body = switch request.url!.path {
+        case "/api/photos": #"{"photos":[{"id":"1","filename":"in.jpg"},{"id":"2","filename":"out.jpg"}]}"#
+        case "/api/albums":
+            #"{"albums":[{"id":"a","name":"Other","is_default":false},{"id":"b","name":"Family","is_default":true}]}"#
+        case "/api/albums/b/photos": #"{"photo_ids":["1"]}"#
+        case "/api/tags": #"{"tags":[]}"#
+        case "/api/trips": #"{"trips":[]}"#
+        case "/api/individuals": #"{"individuals":[]}"#
+        case "/api/individual-groups": #"{"groups":[]}"#
+        default: "{}"
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@MainActor
+struct DefaultAlbumTests {
+    @Test func opensOnTheDefaultAlbumOnlyOnce() async {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AlbumServer.self]
+        let client = APIClient(base: URL(string: "https://host")!, session: URLSession(configuration: configuration))
+        let library = LibraryModel(client: client) {}
+
+        await library.load()
+        #expect(library.filter == .album("b"))
+        #expect(library.visible.map(\.id) == ["1"])
+
+        // A reload (pull to refresh) doesn't pull the gallery back to it.
+        library.select(.all)
+        await library.load()
+        #expect(library.filter == .all)
+    }
+}
+
+@MainActor
+struct ViewerPagingTests {
+    /// A neighbouring page must already be on the details when it slides in.
+    @Test func otherPagesFollowTheCurrentOne() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AlbumServer.self]
+        let client = APIClient(base: URL(string: "https://host")!, session: URLSession(configuration: configuration))
+        let library = LibraryModel(client: client) {}
+        let state = ViewerState(currentID: "other")
+        state.showingDetails = true
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: PhotoScreens(
+            photo: Photo(id: "1", filename: "a.jpg"), showFaces: false, state: state, chromeShown: false, onTap: {}
+        ).environment(library))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        func scroller(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView, !(view is ZoomView), scroll.contentSize.height > scroll.bounds.height {
+                return scroll
+            }
+            return view.subviews.lazy.compactMap(scroller).first
+        }
+        func offset() async throws -> (y: CGFloat, page: CGFloat) {
+            try await Task.sleep(for: .seconds(1))
+            let scroll = try #require(scroller(window))
+            return (scroll.contentOffset.y + scroll.adjustedContentInset.top, scroll.bounds.height)
+        }
+
+        var now = try await offset()
+        #expect(abs(now.y - now.page) < 2)
+
+        state.currentID = "1"  // swiped to
+        now = try await offset()
+        #expect(state.showingDetails && abs(now.y - now.page) < 2)
+
+        state.currentID = "other"
+        state.showingDetails = false  // swiped back down on another photo
+        now = try await offset()
+        #expect(abs(now.y) < 2)
     }
 }
