@@ -21,12 +21,21 @@ object HomeApp {
         false
     }
 
+    /** Opens Android's main Settings screen (Wi-Fi, display, updates...). */
+    fun openAndroidSettings(context: Context) {
+        open(context, listOf(Intent(AndroidSettings.ACTION_SETTINGS)))
+    }
+
     /** Opens Android's "Home app" chooser, falling back to the main settings screen where it doesn't exist. */
     fun openChooser(context: Context) {
-        val candidates = listOf(
-            Intent(AndroidSettings.ACTION_HOME_SETTINGS),
-            Intent(AndroidSettings.ACTION_SETTINGS),
+        open(
+            context,
+            listOf(Intent(AndroidSettings.ACTION_HOME_SETTINGS), Intent(AndroidSettings.ACTION_SETTINGS)),
         )
+    }
+
+    /** Starts the first of [candidates] this device can show. */
+    private fun open(context: Context, candidates: List<Intent>) {
         for (intent in candidates) {
             try {
                 context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

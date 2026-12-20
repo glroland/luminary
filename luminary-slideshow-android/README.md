@@ -38,6 +38,7 @@ once every field is valid.
 | Keep screen on | On by default; applies to the slideshow screen. |
 | Orientation | *Landscape* (the default) or *Portrait*: fixed, but either way up, by the sensor, so a stand works in both directions. *Auto* follows how the device is held, as long as Android's auto-rotate is on. Applies to the whole app, Settings included, as soon as it's saved. |
 | Test connection | One real request (at the same size the slideshow asks for), reported in plain words, with the underlying reason for a failure (DNS, refused, timeout, certificate, the server's own message) just below it. Sits under the display token. Doesn't touch the running slideshow. |
+| Android settings | **Open** goes to the tablet's own Settings (Wi-Fi, display, updates), so you needn't leave the slideshow for the launcher first. Back returns. Unsaved edits aren't applied by opening it. |
 | Save / Cancel | Save applies the settings and restarts the loop with a fresh fetch. Cancel and Back discard edits. |
 
 ### Setting the URL and token from a computer

@@ -230,6 +230,8 @@ fun SettingsScreen(
 
             HomeScreenRow()
 
+            AndroidSettingsRow()
+
             Column {
                 Text("Transition length: %.1f s".format(form.transitionMillis / 1000f))
                 Slider(
@@ -311,5 +313,19 @@ private fun HomeScreenRow() {
             },
             style = MaterialTheme.typography.bodySmall,
         )
+    }
+}
+
+/** A way into Android's own settings, which matters when the slideshow is the home screen. */
+@Composable
+private fun AndroidSettingsRow() {
+    val context = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Android settings")
+        OutlinedButton(onClick = { HomeApp.openAndroidSettings(context) }) { Text("Open") }
     }
 }
