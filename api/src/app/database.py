@@ -320,6 +320,21 @@ def init_db() -> None:
             """
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photo_tags_tag_id ON photo_tags (tag_id)")
+        # Notes people write about a photo (notes.py). No FK, like photo_tags.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS photo_notes (
+                id TEXT PRIMARY KEY,
+                photo_id TEXT NOT NULL,
+                author_subject TEXT NOT NULL,
+                author_name TEXT NOT NULL,
+                body TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_at TIMESTAMPTZ
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_photo_notes_photo_id ON photo_notes (photo_id)")
         # Albums -- see db/create_tables.sql's matching tables and albums.py.
         # No FK constraints (explicit cleanup, like photo_tags above).
         conn.execute(
@@ -530,6 +545,8 @@ def init_db() -> None:
             """
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_photo_embeddings_photo_id ON photo_embeddings (photo_id)")
+        # The note a source_type 'N' row came from (embeddings.embed_note).
+        conn.execute("ALTER TABLE photo_embeddings ADD COLUMN IF NOT EXISTS source_id TEXT")
         # Row-level data backfills (tag_source, face_detection_done) are
         # deliberately *not* here -- see backfill_data() below for why they
         # must stay off the startup path.

@@ -183,8 +183,11 @@ def embed_text(text: str, is_query: bool = False):
     return Vector(embedding.tolist())
 
 
-# photo_embeddings.source_type value for rows derived from photos.description.
+# photo_embeddings.source_type values: rows derived from photos.description,
+# and from one note (notes.py; `source_id` is the note's id). Both are searched;
+# only the description ones count towards "similar photos".
 SOURCE_DESCRIPTION = "D"
+SOURCE_NOTE = "N"
 
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
 
@@ -247,3 +250,48 @@ def embed_description(photo_id: str) -> bool:
         logger.warning("Could not store description embeddings for photo %s", photo_id, exc_info=True)
         return False
     return True
+
+
+def embed_note(note_id: str) -> bool:
+    """Best-effort, like embed_description: replace one note's rows with one
+    per sentence of its current text. Never raises. Embeds with no lock held,
+    then writes only if the note still says the same thing, so a note edited or
+    deleted meanwhile can't leave its old text searchable."""
+    try:
+        with get_connection() as conn:
+            note = conn.execute("SELECT photo_id, body FROM photo_notes WHERE id = %s", (note_id,)).fetchone()
+        if not note:
+            return False
+        sentences = split_sentences(note["body"])
+        vectors = [embed_text(sentence) for sentence in sentences]
+        with get_connection() as conn:
+            current = conn.execute("SELECT body FROM photo_notes WHERE id = %s FOR UPDATE", (note_id,)).fetchone()
+            if not current or current["body"] != note["body"]:
+                return False
+            conn.execute("DELETE FROM photo_embeddings WHERE source_id = %s", (note_id,))
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    "INSERT INTO photo_embeddings "
+                    "(id, photo_id, source_type, source_id, sentence_index, sentence_text, embedding) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    [
+                        (str(uuid.uuid4()), note["photo_id"], SOURCE_NOTE, note_id, index, sentence, vector)
+                        for index, (sentence, vector) in enumerate(zip(sentences, vectors))
+                    ],
+                )
+            conn.commit()
+    except EmbeddingNotConfigured as exc:
+        logger.debug("Skipping embedding for note %s: %s", note_id, exc)
+        return False
+    except Exception:
+        logger.warning("Could not embed note %s", note_id, exc_info=True)
+        return False
+    return True
+
+
+def embed_all_notes() -> int:
+    """(Re-)embed every note: the worker's catch-up for a failed embed on save
+    or a changed model. Notes are few, so it doesn't track which need it."""
+    with get_connection() as conn:
+        ids = [row["id"] for row in conn.execute("SELECT id FROM photo_notes").fetchall()]
+    return sum(embed_note(note_id) for note_id in ids)

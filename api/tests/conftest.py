@@ -125,7 +125,7 @@ def client(tmp_path, monkeypatch):
             # near-empty tables against a remote server, on every test. There
             # are no foreign keys, so order doesn't matter.
             for table in (
-                "photos", "faces", "face_rejections", "individuals", "individual_groups", "tags", "photo_tags",
+                "photos", "faces", "face_rejections", "individuals", "individual_groups", "tags", "photo_tags", "photo_notes",
                 "photo_embeddings", "homes", "trips", "trip_photos", "trip_exclusions", "albums", "album_photos",
                 "album_tags", "album_individuals", "album_tokens",
             ):

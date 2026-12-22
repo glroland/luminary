@@ -339,6 +339,19 @@ textarea {
   opacity: 0.8;
 }
 
+/* Marks a photo with notes. Literal colours: it sits on a photo. */
+.photo-card-note {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  display: flex;
+  padding: 3px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.68);
+  color: #ffffff;
+}
+
 .photo-card-check {
   position: absolute;
   top: 6px;
@@ -1143,6 +1156,74 @@ textarea {
   margin-top: 0.5rem;
   color: var(--text);
   line-height: 1.4;
+}
+
+.photo-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.photo-note {
+  border-left: 3px solid var(--accent);
+  padding-left: 0.6rem;
+}
+
+.photo-note-body {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.photo-note-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 0.6rem;
+  margin-top: 0.2rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.photo-note-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.photo-note-actions button,
+.photo-note-add {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.photo-note-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.photo-note-add {
+  align-self: flex-start;
+}
+
+.photo-note-editor textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 0.3rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  resize: vertical;
 }
 
 .photo-map,

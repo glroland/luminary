@@ -13,7 +13,7 @@ import psycopg
 from PIL import Image, ImageOps
 from PIL.ExifTags import IFD
 
-from . import albums, backend_connection, config, embeddings, perceptual
+from . import albums, backend_connection, config, embeddings, notes, perceptual
 from . import rerank as rerank_module
 from .database import get_connection
 
@@ -420,6 +420,7 @@ def find_similar_photos(photo_id: str, limit: int = SIMILAR_PHOTOS_LIMIT) -> lis
                         FROM photo_embeddings s
                         JOIN photo_embeddings o ON o.photo_id != s.photo_id AND o.embedding IS NOT NULL
                         WHERE s.photo_id = %s AND s.embedding IS NOT NULL
+                          AND s.source_type = 'D' AND o.source_type = 'D'
                         GROUP BY o.photo_id, s.id
                     ) per_sentence
                     GROUP BY photo_id
@@ -525,7 +526,15 @@ def search_photos(
     candidates = _search_by_embedding(
         query, min(threshold, RERANK_RETRIEVAL_FLOOR), config.get_rerank_candidates(), photo_ids
     )
-    scores = rerank_module.rerank_scores(query, [c.get("description") or "" for c in candidates])
+    # The description and each note are scored separately and the best counts,
+    # so a photo found through a note isn't ranked out by its description.
+    noted = notes.bodies_for_photos([c["id"] for c in candidates]) if candidates else {}
+    texts = [[c.get("description") or "", *noted.get(c["id"], [])] for c in candidates]
+    flat = rerank_module.rerank_scores(query, [text for group in texts for text in group])
+    scores = None
+    if flat is not None:
+        remaining = iter(flat)
+        scores = [max(next(remaining) for _ in group) for group in texts]
     if scores is None:
         return [c for c in candidates if c["similarity"] >= threshold][:limit]
 
@@ -565,6 +574,10 @@ _TEXT_SEARCH_TERM = """(
         WHERE f.photo_id = p.id AND i.name ILIKE %(t{n})s
     )
     OR EXISTS (
+        SELECT 1 FROM photo_notes n
+        WHERE n.photo_id = p.id AND (n.body ILIKE %(t{n})s OR n.author_name ILIKE %(t{n})s)
+    )
+    OR EXISTS (
         SELECT 1 FROM photo_tags pt JOIN tags t ON t.id = pt.tag_id
         WHERE pt.photo_id = p.id AND t.name ILIKE %(t{n})s
     )
@@ -579,7 +592,8 @@ def search_photos_by_text(
 ) -> list[dict]:
     """Plain case-insensitive text search across everything textual known
     about a photo: filename/path, description, the raw Florence-2 caption,
-    location name, tagged individuals' names, and tag names. Every word of
+    location name, tagged individuals' names, tag names, and notes (their
+    text and author). Every word of
     `text` must appear somewhere, though not all in the same field
     ("beach alice" matches a beach photo Alice is tagged in). Newest
     first. With `path_only`, only `filename` -- the path relative to the
@@ -1010,6 +1024,7 @@ def delete_photo(photo_id: str) -> bool:
         conn.execute("DELETE FROM faces WHERE photo_id = %s", (photo_id,))
         conn.execute("DELETE FROM face_rejections WHERE photo_id = %s", (photo_id,))
         conn.execute("DELETE FROM photo_tags WHERE photo_id = %s", (photo_id,))
+        conn.execute("DELETE FROM photo_notes WHERE photo_id = %s", (photo_id,))
         conn.execute("DELETE FROM album_photos WHERE photo_id = %s", (photo_id,))
         conn.execute("DELETE FROM trip_photos WHERE photo_id = %s", (photo_id,))
         conn.execute("DELETE FROM trip_exclusions WHERE photo_id = %s", (photo_id,))
@@ -1031,6 +1046,7 @@ def purge_all() -> None:
         conn.execute("DELETE FROM individuals")
         conn.execute("DELETE FROM individual_groups")
         conn.execute("DELETE FROM photo_tags")
+        conn.execute("DELETE FROM photo_notes")
         conn.execute("DELETE FROM tags")
         conn.execute("DELETE FROM album_photos")
         conn.execute("DELETE FROM album_tags")

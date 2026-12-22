@@ -194,3 +194,4 @@ ALTER TABLE album_individuals ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAUL
 -- own rules win conflicts (albums.py). No FK: albums.delete_album refuses to
 -- delete an album that others inherit from.
 ALTER TABLE albums ADD COLUMN IF NOT EXISTS parent_id TEXT;
+ALTER TABLE photo_embeddings ADD COLUMN IF NOT EXISTS source_id TEXT;

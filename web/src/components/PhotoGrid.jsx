@@ -94,6 +94,7 @@ export default function PhotoGrid({
   onToggleSidebar = null,
   sidebarOpen = false,
   keysEnabled = true,
+  notedIds = null,
   // Trips (all optional). `trips` is every trip a photo can be added to;
   // `currentTripId` is the trip being browsed, if any. Each handler returns
   // a promise: a rejection's message is shown in the menu.
@@ -421,6 +422,7 @@ export default function PhotoGrid({
       <PhotoCard
         key={photo.id}
         photo={photo}
+        hasNote={notedIds?.has(photo.id) ?? false}
         selected={selection.ids.has(photo.id)}
         onSelect={handleCardSelect}
         onContextMenu={(event) => handleContextMenu(event, photo)}

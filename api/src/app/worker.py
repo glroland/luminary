@@ -159,10 +159,11 @@ def _run_job(name: str, module, start: Callable[[], dict]) -> dict:
 
 
 def _step_backfill(options: Options) -> dict:
-    from . import database
+    from . import database, embeddings
 
     database.init_db()
     database.backfill_data()
+    embeddings.embed_all_notes()
     return {"status": "completed"}
 
 

@@ -198,6 +198,20 @@ auth is on and they're missing/weak.
   `LoginScreen` replaces the app when sign-in is required. GUI checks are
   convenience only — the API is the authority.
 
+- **Photo notes** (`notes.py`, `routers/notes.py`, `PhotoNotes.jsx`): `photo_notes`
+  rows, Postgres only. Reads are `USER`; writes are `USER` in `ROUTE_POLICY` (and in
+  `NON_ADMIN_MUTATIONS`) with the real rule in `notes.py`: SSO users of any role and
+  editor/admin add; anonymous and shared-password guests only read; editor/admin change
+  any note, others only their own (`author_subject`). The viewer shows nothing but
+  "+ Add note" until a note exists (explicit choice: few photos have notes); the gallery
+  badges noted photos (`GET /api/notes/photos`). Deleting photos must delete their notes.
+  **Search**: text search covers note text and author; each note's sentences are also
+  `photo_embeddings` rows (`source_type 'N'`, `source_id` = note id), written in a
+  background task on save (the deliberate exception to "no model work on tagging") and
+  re-embedded by the worker's `backfill` step. The reranker takes the best of the
+  description and each note; "similar photos" uses descriptions only. Chat's `get_notes`
+  reads notes by author and/or photo. Notes are never folded into `description`.
+
 - **Albums** (`albums.py`, `routers/albums.py`, `web/src/components/AlbumHeader.jsx`,
   the sidebar's "By Album"): named, *dynamic* views — see `docs/database-schema.md`.
   **Membership is never stored; it is computed in `albums.member_ids` on every open**

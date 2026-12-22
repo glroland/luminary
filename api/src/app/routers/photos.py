@@ -296,7 +296,7 @@ def chat_about_photo(photo_id: str, body: ChatRequest, request: Request):
     if original_bytes is None:
         raise HTTPException(status_code=404, detail="Photo not found")
 
-    return _chat(original_bytes, photo["content_type"], body, f"photo {photo_id}", auth.current_principal(request))
+    return _chat(original_bytes, photo["content_type"], body, f"photo {photo_id}", auth.current_principal(request), photo_id=photo_id)
 
 
 # How long the chat stream may go quiet before a blank line is sent. A slow
@@ -329,7 +329,9 @@ def _with_keepalive(events):
         executor.shutdown(wait=False)
 
 
-def _chat(photo_bytes, content_type, body: ChatRequest, subject: str, principal: auth.Principal):
+def _chat(
+    photo_bytes, content_type, body: ChatRequest, subject: str, principal: auth.Principal, photo_id: Optional[str] = None
+):
     """Shared by both chat routes. `photo_bytes`/`content_type` are None
     when no photo is open; `subject` only labels log lines. `role` is the
     caller's, from their session -- it decides which chat tools run. Their
@@ -354,7 +356,7 @@ def _chat(photo_bytes, content_type, body: ChatRequest, subject: str, principal:
     # subclass the openai SDK raises when parsing a non-conforming response
     # from a self-hosted server -- a backend failure, not a bad request.
     try:
-        events = iter(chat.ask_events(photo_bytes, content_type, body.message, history, search_list, role=role, timezone=body.timezone, user_name=user_name))
+        events = iter(chat.ask_events(photo_bytes, content_type, body.message, history, search_list, role=role, timezone=body.timezone, user_name=user_name, photo_id=photo_id))
         first = next(events, None)
     except chat.ChatNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc))

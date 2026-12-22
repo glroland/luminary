@@ -877,6 +877,9 @@ def _delete_missing(existing: dict, seen: set) -> int:
                 "DELETE FROM photo_tags WHERE photo_id = %s", [(photo_id,) for photo_id in missing_ids]
             )
             cursor.executemany(
+                "DELETE FROM photo_notes WHERE photo_id = %s", [(photo_id,) for photo_id in missing_ids]
+            )
+            cursor.executemany(
                 "DELETE FROM album_photos WHERE photo_id = %s", [(photo_id,) for photo_id in missing_ids]
             )
             cursor.executemany(

@@ -173,6 +173,8 @@ CREATE TABLE IF NOT EXISTS photo_embeddings (
     sentence_text TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_photo_embeddings_photo_id ON photo_embeddings (photo_id);
+-- The note a source_type 'N' row came from (embeddings.embed_note).
+ALTER TABLE photo_embeddings ADD COLUMN IF NOT EXISTS source_id TEXT;
 
 -- Migration: the old single-vector photos.description_embedding column is
 -- superseded by the table above (its values aren't converted; "Refresh
@@ -499,3 +501,16 @@ ALTER TABLE album_individuals ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAUL
 -- own rules win conflicts (albums.py). No FK: albums.delete_album refuses to
 -- delete an album that others inherit from.
 ALTER TABLE albums ADD COLUMN IF NOT EXISTS parent_id TEXT;
+
+-- Notes people write about a photo (notes.py). No FK: deleting a photo
+-- deletes its notes explicitly.
+CREATE TABLE IF NOT EXISTS photo_notes (
+    id TEXT PRIMARY KEY,
+    photo_id TEXT NOT NULL,
+    author_subject TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_photo_notes_photo_id ON photo_notes (photo_id);

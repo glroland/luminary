@@ -16,6 +16,7 @@ import SortControl, { SORT_OPTIONS } from "./components/SortControl.jsx";
 import AlbumHeader from "./components/AlbumHeader.jsx";
 import TripHeader from "./components/TripHeader.jsx";
 import {
+  fetchNotedPhotoIds,
   fetchIndividualPhotoIds,
   fetchUnmatchedPhotoIds,
   fetchIndividualGroups,
@@ -140,6 +141,16 @@ export default function App() {
   const [loginOpen, setLoginOpen] = useState(false);
   const [photos, setPhotos] = useState([]);
   const [selectedPhoto, setSelectedPhoto] = useState(null);
+  // Photos with a note, for the gallery's badge.
+  const [notedIds, setNotedIds] = useState(() => new Set());
+  const handleHasNotesChange = useCallback((photoId, hasNotes) => {
+    setNotedIds((prev) => {
+      const next = new Set(prev);
+      if (hasNotes) next.add(photoId);
+      else next.delete(photoId);
+      return next;
+    });
+  }, []);
   // Boxes the floating chat's object search located in selectedPhoto
   // for its latest turn; PhotoModal draws them. PhotoChat clears them
   // itself whenever the open photo changes.
@@ -383,6 +394,10 @@ export default function App() {
     loadTags();
     loadTrips();
     refreshJobs();
+    // Only drives a badge, so a failure is ignored.
+    fetchNotedPhotoIds()
+      .then((ids) => setNotedIds(new Set(ids)))
+      .catch(() => {});
   }, [authenticated, loadPhotos, loadIndividuals, loadTags, loadTrips, refreshJobs]);
 
   // Keep the job snapshot fresh while it can matter: any job running (it
@@ -1178,6 +1193,7 @@ export default function App() {
             onToggleSidebar={handleToggleSidebar}
             sidebarOpen={sidebarOpen}
             keysEnabled={!selectedPhoto}
+            notedIds={notedIds}
             onSelect={handleSelectPhoto}
             trips={trips}
             currentTripId={selectedTrip}
@@ -1207,6 +1223,7 @@ export default function App() {
           chatBoxes={chatBoxes}
           facesOnOpen={view === "faces"}
           onNavigate={setSelectedPhoto}
+          onHasNotesChange={handleHasNotesChange}
           onRotate={isAdmin ? handleRotatePhoto : null}
           onClose={() => {
             setSelectedPhoto(null);

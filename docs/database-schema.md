@@ -277,6 +277,24 @@ No foreign key, same explicit-cleanup rationale as `faces.photo_id`/
 alongside its `faces` rows, and `tags.delete_tag` deletes a removed tag's
 `photo_tags` rows before deleting the `tags` row itself.
 
+## `photo_notes`
+
+Notes people write about a photo (`notes.py`).
+
+| Column | Type | Nullable | Description |
+|---|---|---|---|
+| `id` | `TEXT` | no | Primary key, a `uuid4` string. |
+| `photo_id` | `TEXT` | no | Logically references `photos.id`. Indexed. No foreign key: deleting or purging a photo deletes its notes explicitly. |
+| `author_subject` | `TEXT` | no | The author's principal subject (the SSO `sub`, or `editor`/`admin` for a shared password). Decides who owns a note; never sent to clients. |
+| `author_name` | `TEXT` | no | Display name when the note was written. |
+| `body` | `TEXT` | no | Plain text, at most 4000 characters. |
+| `created_at` | `TIMESTAMPTZ` | no | When added. |
+| `updated_at` | `TIMESTAMPTZ` | yes | Last edit; `NULL` if never edited. |
+
+Each note is also searchable by meaning: one `photo_embeddings` row per sentence with
+`source_type = 'N'` and `source_id` the note's id (description rows are `'D'`, with no
+`source_id`). Editing or deleting a note removes its rows at once.
+
 ## `albums` / `album_photos` / `album_tags` / `album_individuals`
 
 Albums are named, **dynamic** views of the library. Nothing about an album's

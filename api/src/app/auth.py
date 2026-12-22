@@ -451,6 +451,13 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/api/photos/{photo_id}/faces"): USER,
     ("GET", "/api/photos/{photo_id}/tags"): USER,
     ("GET", "/api/tags"): USER,
+    ("GET", "/api/notes/photos"): USER,
+    ("GET", "/api/photos/{photo_id}/notes"): USER,
+    # notes: any signed-in person writes their own; notes.py decides who may
+    # add one and who may change which
+    ("POST", "/api/photos/{photo_id}/notes"): USER,
+    ("PATCH", "/api/notes/{note_id}"): USER,
+    ("DELETE", "/api/notes/{note_id}"): USER,
     ("GET", "/api/tags/{tag_id}/photos"): USER,
     ("GET", "/api/individuals"): USER,
     ("GET", "/api/individuals/unmatched/photos"): USER,
@@ -529,6 +536,9 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
 
 # Non-GET routes that are not admin-only, and why (checked by the tests).
 NON_ADMIN_MUTATIONS = {
+    ("POST", "/api/photos/{photo_id}/notes"),
+    ("PATCH", "/api/notes/{note_id}"),
+    ("DELETE", "/api/notes/{note_id}"),
     ("POST", "/api/faces/{face_id}/tag"),
     ("DELETE", "/api/faces/{face_id}/tag"),
     ("POST", "/api/albums"),

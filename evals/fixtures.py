@@ -326,3 +326,6 @@ STORAGE_PATCHES = {
     "search_photos_by_trip": search_photos_by_trip,
     "search_photos_by_details": search_photos_by_details,
 }
+
+# notes.py functions; the fixture library has no notes.
+NOTE_PATCHES = {"find_notes": lambda **kwargs: []}

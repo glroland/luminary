@@ -470,6 +470,7 @@ _SEARCH_TOOL_NAMES = [
     "search_photos_by_trip",
     "search_photos_by_details",
     "search_photos_by_repeated_individual",
+    "get_notes",
     "search_list_stats",
     "truncate_search_list",
 ]

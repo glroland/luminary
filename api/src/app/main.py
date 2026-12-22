@@ -11,7 +11,7 @@ from .database import close_pool, init_db
 from .logging_config import configure_logging
 from .tracing import configure_tracing
 from . import trips as trips_module
-from .routers import about, albums, auth as auth_router, backend, duplicates, faces, health, homes, individuals, jobs as jobs_router, photos, rejections, remote, tags, trips
+from .routers import about, albums, auth as auth_router, backend, duplicates, faces, health, homes, individuals, jobs as jobs_router, notes, photos, rejections, remote, tags, trips
 
 configure_logging()
 
@@ -84,6 +84,7 @@ app.include_router(health.router, prefix="/api")
 app.include_router(auth_router.router, prefix="/api")
 app.include_router(about.router, prefix="/api")
 app.include_router(backend.router, prefix="/api")
+app.include_router(notes.router, prefix="/api")
 app.include_router(photos.router, prefix="/api")
 app.include_router(jobs_router.router, prefix="/api")
 app.include_router(individuals.router, prefix="/api")

@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT / "api" / "src"))
 sys.path.insert(0, str(HERE))
 
 import fixtures  # noqa: E402
-from app import chat, storage  # noqa: E402
+from app import chat, notes, storage  # noqa: E402
 
 SEARCH_TOOLS = {
     "search_photos_semantic", "search_photos_by_text", "search_photos_by_individual", "search_photos_by_tag",
@@ -52,6 +52,8 @@ _local = threading.local()
 def install_hooks(args) -> None:
     for name, fn in fixtures.STORAGE_PATCHES.items():
         setattr(storage, name, fn)
+    for name, fn in fixtures.NOTE_PATCHES.items():
+        setattr(notes, name, fn)
 
     real_datetime = chat.datetime
 

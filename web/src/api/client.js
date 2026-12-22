@@ -609,3 +609,35 @@ export async function updateAlbumToken(albumId, token, patch) {
 export async function deleteAlbumToken(albumId, token) {
   await request(`/albums/${albumId}/tokens/${encodeURIComponent(token)}`, { method: "DELETE" });
 }
+
+// --- Notes on a photo ---
+
+// Ids of every photo that has a note, for the gallery's badge.
+export async function fetchNotedPhotoIds() {
+  const data = await request("/notes/photos");
+  return data.photo_ids;
+}
+
+export async function fetchPhotoNotes(photoId) {
+  return request(`/photos/${photoId}/notes`);
+}
+
+export async function createNote(photoId, body) {
+  return request(`/photos/${photoId}/notes`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ body }),
+  });
+}
+
+export async function updateNote(noteId, body) {
+  return request(`/notes/${noteId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ body }),
+  });
+}
+
+export async function deleteNote(noteId) {
+  await request(`/notes/${noteId}`, { method: "DELETE" });
+}

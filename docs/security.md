@@ -37,6 +37,10 @@ connection.
 | `editor` | Everything a guest can, plus correcting face tagging: tag/untag a face to an *existing* individual, read an individual's tagged faces and face crops, and the Faces page; and creating, editing and deleting **albums** and adding photos to them (`/albums` writes). No creating/renaming/deleting individuals or groups, nothing else that changes data |
 | `admin` | Everything an editor can, plus every other mutation and the Manage page |
 
+**Photo notes** are the one thing a guest can write, and only an SSO guest: add a note, and
+edit or delete their own. Anonymous guests and the shared guest password can't be told apart,
+so they only read notes. Editors and admins can change any note. The rule is in `notes.py`.
+
 Roles are ordered guest < editor < admin; a policy level means "this role or above".
 
 ## Deployment configuration

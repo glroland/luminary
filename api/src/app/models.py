@@ -1,6 +1,6 @@
 from typing import Literal, Optional
 
-from datetime import date
+from datetime import date, datetime
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -522,3 +522,28 @@ class CreateAlbumTokenRequest(BaseModel):
 class UpdateAlbumTokenRequest(BaseModel):
     token: Optional[str] = None
     label: Optional[str] = None
+
+
+class Note(BaseModel):
+    id: str
+    photo_id: str
+    author_name: str
+    body: str
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+    # Whether the caller may edit and delete this note.
+    can_edit: bool
+
+
+class NoteList(BaseModel):
+    notes: list[Note]
+    # Whether the caller may add a note.
+    can_add: bool
+
+
+class NoteRequest(BaseModel):
+    body: str
+
+
+class NotedPhotoIds(BaseModel):
+    photo_ids: list[str]

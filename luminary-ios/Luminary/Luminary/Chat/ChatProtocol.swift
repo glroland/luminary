@@ -61,6 +61,7 @@ nonisolated struct ToolCall: Sendable, Equatable {
         case "search_photos_by_album": text = quoted("Searching the album", "name")
         case "search_photos_by_trip": text = quoted("Searching the trip", "name")
         case "search_photos_by_details": text = "Searching by date, place or type"
+        case "get_notes": text = "Reading notes"
         case "search_photos_by_repeated_individual": text = "Searching for repeated tags"
         case "list_individuals": text = "Listing people and pets"
         case "list_tags": text = "Listing tags"

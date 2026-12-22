@@ -39,7 +39,7 @@ function formatDate(createdAt) {
 // drives the fade-in and the end of the shimmer placeholder. The ref
 // callback covers a thumbnail already complete from cache by the time
 // React attaches onLoad.
-export default function PhotoCard({ photo, onSelect, onContextMenu, selected = false }) {
+export default function PhotoCard({ photo, onSelect, onContextMenu, selected = false, hasNote = false }) {
   const [loaded, setLoaded] = useState(false);
   const date = formatDate(photo.created_at);
   const hasScore = typeof photo.search_score === "number";
@@ -136,6 +136,13 @@ export default function PhotoCard({ photo, onSelect, onContextMenu, selected = f
             {date && <span className="photo-card-overlay-date">{date}</span>}
             {photo.location_name && <span>{photo.location_name}</span>}
           </div>
+        )}
+        {hasNote && (
+          <span className="photo-card-note" role="img" aria-label="Has notes" title="Has notes">
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">
+              <path fill="currentColor" d="M5 3h14a2 2 0 0 1 2 2v10l-6 6H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm9 16.5L19.5 14H14zM7 8v2h10V8zm0 4v2h6v-2z" />
+            </svg>
+          </span>
         )}
         {selected && (
           <span className="photo-card-check" aria-hidden="true">

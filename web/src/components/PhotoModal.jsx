@@ -18,6 +18,7 @@ import { isVideo } from "../media.js";
 import { useAuth } from "../auth.jsx";
 import { ROTATION_STEP, canRotate, rotateBox, rotatedBy } from "../rotation.js";
 import PhotoMap from "./PhotoMap.jsx";
+import PhotoNotes from "./PhotoNotes.jsx";
 import VideoPlayer from "./VideoPlayer.jsx";
 
 // Sentinel `hoveredId` for the face menu's "Unmatch" entry (never a real
@@ -123,6 +124,7 @@ export default function PhotoModal({
   chatBoxes: boxes = NO_BOXES,
   onRotate: onRotateProp = null,
   facesOnOpen = false,
+  onHasNotesChange = null,
 }) {
   // Everything that changes data (rotate, tag, add people/tags) is for
   // admins; the API refuses it to anyone else too (docs/security.md).
@@ -831,6 +833,8 @@ export default function PhotoModal({
             {photo.location_name && <p className="photo-modal-location">{photo.location_name}</p>}
             {photo.description && <p className="photo-modal-description">{photo.description}</p>}
           </div>
+
+          <PhotoNotes key={photo.id} photoId={photo.id} onHasNotesChange={onHasNotesChange} />
 
           <div className="photo-modal-people-in-photo">
             <h3>{peopleInPhotoHavePets ? "People and pets in this photo" : "People in this photo"}</h3>
