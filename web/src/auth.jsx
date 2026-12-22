@@ -3,6 +3,7 @@ import {
   fetchSession,
   login as apiLogin,
   logout as apiLogout,
+  oidcChangePasswordUrl,
   oidcLoginUrl,
   oidcLogoutUrl,
   redirectTo,
@@ -31,6 +32,9 @@ const OPEN_SESSION = {
   signedIn: false,
   // Whether a "Sign in" control makes sense (auth on and not already admin).
   canSignIn: false,
+  // Only a signed-in SSO user has a password of their own to change.
+  canChangePassword: false,
+  changePassword: () => {},
   login: async () => {},
   loginWithSso: () => {},
   logout: async () => {},
@@ -79,6 +83,8 @@ export function AuthProvider({ children }) {
 
   const loginWithSso = useCallback(() => redirectTo(oidcLoginUrl()), []);
 
+  const changePassword = useCallback(() => redirectTo(oidcChangePasswordUrl()), []);
+
   const logout = useCallback(async () => {
     // An SSO session also ends at the IdP, so that is a page navigation.
     if (state.methods.includes("oidc") && state.signedIn) {
@@ -92,11 +98,13 @@ export function AuthProvider({ children }) {
     () => ({
       ...state,
       canSignIn: state.authEnabled && !state.isAdmin,
+      canChangePassword: state.signedIn && state.methods.includes("oidc"),
+      changePassword,
       login,
       loginWithSso,
       logout,
     }),
-    [state, login, loginWithSso, logout]
+    [state, changePassword, login, loginWithSso, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

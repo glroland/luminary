@@ -165,9 +165,37 @@ def test_logout_goes_through_the_idp_and_clears_the_session(idp):
     assert "post_logout_redirect_uri=https%3A%2F%2Fpub.test%2Fluminary%2F" in response.headers["location"]
 
 
+def _change_password(idp, status, return_to="/luminary/?a=1"):
+    response = idp["client"].get("/api/auth/oidc/change-password", params={"return_to": return_to})
+    query = parse_qs(urlparse(response.headers["location"]).query)
+    assert query["kc_action"] == ["UPDATE_PASSWORD"] and query["code_challenge_method"] == ["S256"]
+    idp["nonce"] = query["nonce"][0]
+    params = {"code": "c0de", "state": query["state"][0], "kc_action_status": status}
+    return idp["client"].get("/api/auth/oidc/callback", params=params)
+
+
+@pytest.mark.parametrize(
+    "status, location",
+    [("success", "/luminary/?a=1&password=updated"), ("error", "/luminary/?a=1&password=failed"),
+     ("cancelled", "/luminary/?a=1")],
+)
+def test_change_password_goes_to_keycloak_and_reports_back(idp, status, location):
+    response = _change_password(idp, status)
+    assert response.headers["location"] == location
+    assert auth.read_session(idp["client"].cookies.get(auth.SESSION_COOKIE)).subject == "u-1"
+
+
+def test_a_plain_sign_in_neither_asks_for_nor_reports_a_password_change(idp):
+    _, query = _start(idp)
+    assert "kc_action" not in query
+    params = {"code": "c0de", "state": query["state"][0], "kc_action_status": "success"}
+    assert idp["client"].get("/api/auth/oidc/callback", params=params).headers["location"] == "/"
+
+
 def test_sso_routes_are_404_outside_oidc_mode(idp, monkeypatch):
     monkeypatch.setenv("LUMINARY_AUTH_MODE", "off")
     assert idp["client"].get("/api/auth/oidc/login").status_code == 404
+    assert idp["client"].get("/api/auth/oidc/change-password").status_code == 404
 
 
 def test_redirect_uri_is_derived_from_forwarded_headers_when_no_public_url(idp, monkeypatch):

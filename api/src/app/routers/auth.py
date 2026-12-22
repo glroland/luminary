@@ -117,9 +117,20 @@ def _error_page(request: Request, message: str, status: int) -> HTMLResponse:
 
 @router.get("/auth/oidc/login", include_in_schema=False)
 def oidc_login(request: Request, return_to: Optional[str] = None, app_challenge: Optional[str] = None):
+    return _start_sign_in(request, return_to, app_challenge=app_challenge)
+
+
+@router.get("/auth/oidc/change-password", include_in_schema=False)
+def oidc_change_password(request: Request, return_to: Optional[str] = None):
+    """Send the user to Keycloak to set a new password, then back here.
+    Luminary never sees the password."""
+    return _start_sign_in(request, return_to, change_password=True)
+
+
+def _start_sign_in(request: Request, return_to: Optional[str], **options):
     _require_oidc()
     try:
-        url, state_cookie = oidc.begin(request, return_to, app_challenge)
+        url, state_cookie = oidc.begin(request, return_to, **options)
     except oidc.OidcError as exc:
         return _error_page(request, str(exc), exc.status)
     response = RedirectResponse(url, status_code=302)
@@ -143,6 +154,7 @@ def oidc_callback(
     code: Optional[str] = None,
     state: Optional[str] = None,
     error: Optional[str] = None,
+    kc_action_status: Optional[str] = None,
 ):
     _require_oidc()
     if error or not code or not state:
@@ -158,6 +170,7 @@ def oidc_callback(
         response = RedirectResponse(f"{APP_SCHEME}://auth?code={oidc.app_code(principal, app_challenge)}", status_code=302)
         response.delete_cookie(oidc.STATE_COOKIE, path=auth.cookie_path(request))
         return response
+    return_to = oidc.password_change_return(request, return_to, kc_action_status)
     response = RedirectResponse(return_to, status_code=302)
     response.delete_cookie(oidc.STATE_COOKIE, path=auth.cookie_path(request))
     response.set_cookie(

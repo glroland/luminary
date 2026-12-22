@@ -204,6 +204,33 @@ describe("authentication in the GUI", () => {
       expect(logout).not.toHaveBeenCalled();
     });
 
+    it("sends an SSO user to the IdP to change their password", async () => {
+      vi.spyOn(client, "fetchSession").mockResolvedValue(SSO_EDITOR);
+      const redirect = vi.spyOn(client, "redirectTo").mockImplementation(() => {});
+      renderApp();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Change password" }));
+      expect(redirect.mock.calls[0][0]).toMatch(/^\/api\/auth\/oidc\/change-password\?return_to=/);
+    });
+
+    it("reports a changed password once and drops it from the address", async () => {
+      window.history.replaceState(null, "", "/?password=updated");
+      vi.spyOn(client, "fetchSession").mockResolvedValue(SSO_EDITOR);
+      renderApp();
+
+      expect(await screen.findByText("Your password was changed.")).toBeInTheDocument();
+      expect(window.location.search).toBe("");
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(screen.queryByText("Your password was changed.")).not.toBeInTheDocument();
+    });
+
+    it("offers no password change to a password-mode sign-in", async () => {
+      vi.spyOn(client, "fetchSession").mockResolvedValue({ ...EDITOR, signed_in: true });
+      renderApp();
+      await screen.findByAltText("beach.jpg");
+      expect(screen.queryByRole("button", { name: "Change password" })).not.toBeInTheDocument();
+    });
+
     it("gives an SSO guest a Sign out button, but an anonymous guest only Sign in", async () => {
       vi.spyOn(client, "fetchSession").mockResolvedValue({ ...GUEST, methods: ["oidc"], signed_in: true, display_name: "Pat" });
       const { unmount } = renderApp();

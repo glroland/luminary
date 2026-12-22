@@ -168,7 +168,10 @@ auth is on and they're missing/weak.
   The flow's state cookie is `SameSite=Lax` (cross-site callback), the session cookie
   stays Strict. Cookie `Path` and the redirect URI follow `X-Forwarded-Prefix`/
   `LUMINARY_PUBLIC_URL`. The web shows an SSO button when `methods` has `oidc`; sign-out is
-  a navigation to `/api/auth/oidc/logout`. Setup checklist: docs/security.md.
+  a navigation to `/api/auth/oidc/logout`. "Change password" (SSO users) navigates to
+  `/api/auth/oidc/change-password`: the login flow plus Keycloak's `kc_action=UPDATE_PASSWORD`,
+  returning with `?password=updated|failed`. Luminary never handles the password.
+  Setup checklist: docs/security.md.
 - `auth.py`: `Principal`, `AuthProvider` (v1 `PasswordProvider`; OIDC would be
   a second provider issuing the *same* signed session cookie), HMAC cookie
   sessions, login throttle, and `ROUTE_POLICY` — the single table of

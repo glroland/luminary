@@ -59,6 +59,10 @@ export function oidcLoginUrl(returnTo = `${window.location.pathname}${window.loc
   return `${API_BASE}/auth/oidc/login?return_to=${encodeURIComponent(returnTo)}`;
 }
 
+export function oidcChangePasswordUrl(returnTo = `${window.location.pathname}${window.location.search}`) {
+  return `${API_BASE}/auth/oidc/change-password?return_to=${encodeURIComponent(returnTo)}`;
+}
+
 export function oidcLogoutUrl() {
   return `${API_BASE}/auth/oidc/logout`;
 }

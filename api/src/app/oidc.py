@@ -20,7 +20,7 @@ import secrets
 import threading
 import time
 from typing import Optional
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
@@ -163,12 +163,17 @@ APP_CODE_TTL_SECONDS = 60
 _APP_CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 
-def begin(request, return_to: Optional[str], app_challenge: Optional[str] = None) -> tuple[str, str]:
+def begin(
+    request, return_to: Optional[str], app_challenge: Optional[str] = None, change_password: bool = False
+) -> tuple[str, str]:
     """Start a sign-in. Returns (IdP URL to redirect to, state cookie value).
 
     `app_challenge` (base64url SHA-256, 43 chars) marks a native-app sign-in:
     the callback then hands a short-lived code back to the app instead of
-    setting the cookie, see `app_code`/`redeem_app_code`."""
+    setting the cookie, see `app_code`/`redeem_app_code`.
+
+    `change_password` asks Keycloak to have the user set a new password on the
+    way (an application-initiated action); it then returns as a normal sign-in."""
     if app_challenge is not None and not _APP_CHALLENGE_RE.match(app_challenge):
         raise OidcError("Invalid app sign-in request.", 400)
     doc = discover()
@@ -183,11 +188,13 @@ def begin(request, return_to: Optional[str], app_challenge: Optional[str] = None
             "verifier": verifier,
             "return_to": safe_return_to(return_to, app_home(request)),
             **({"app_challenge": app_challenge} if app_challenge else {}),
+            **({"change_password": True} if change_password else {}),
             "exp": int(time.time()) + STATE_TTL_SECONDS,
         }
     )
     query = urlencode(
         {
+            **({"kc_action": "UPDATE_PASSWORD"} if change_password else {}),
             "response_type": "code",
             "client_id": get_oidc_client_id(),
             "redirect_uri": redirect_uri(request),
@@ -288,6 +295,19 @@ def redeem_app_code(code: str, verifier: str) -> Optional[auth.Principal]:
     if body.get("role") not in ("guest", "editor", "admin") or not body.get("sub"):
         return None
     return auth.Principal(subject=str(body["sub"]), role=body["role"], provider="oidc", display_name=str(body.get("name", "")))
+
+
+def password_change_return(request, return_to: str, status: Optional[str]) -> str:
+    """`return_to` with the outcome of a password change added for the web app
+    to report: `?password=updated|failed`. Unchanged for any other sign-in and
+    for a cancelled change. `status` is Keycloak's `kc_action_status`."""
+    saved = _open(request.cookies.get(STATE_COOKIE))
+    outcome = {"success": "updated", "error": "failed"}.get(status or "")
+    if not outcome or not saved or not saved.get("change_password"):
+        return return_to
+    parts = urlsplit(return_to)
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "password"]
+    return urlunsplit(parts._replace(query=urlencode(query + [("password", outcome)])))
 
 
 def complete(request, code: str, state: str) -> tuple[auth.Principal, str]:

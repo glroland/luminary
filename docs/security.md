@@ -233,6 +233,14 @@ and the GUI's role checks are unchanged.
 3. `GET /api/auth/oidc/logout` clears the session and redirects to Keycloak's end-session
    endpoint (client id + post-logout redirect only; no `id_token_hint` is kept).
 
+**Changing a password**: the header's "Change password" (signed-in SSO users only) goes to
+`GET /api/auth/oidc/change-password`, the login flow plus `kc_action=UPDATE_PASSWORD`, so
+Keycloak shows its own form and Luminary never sees a password. The callback adds
+`?password=updated|failed` to `return_to` from `kc_action_status` (nothing when cancelled).
+It needs the realm's *Update Password* required action enabled (Authentication, Required
+actions; on by default). Accounts whose password lives elsewhere (read-only LDAP, an
+outside identity provider) must change it there. The iOS app has no such control.
+
 `return_to` must be a local absolute path (no scheme, host, `//` or backslash), else the
 app's home page is used, so the login route is not an open redirect. The redirect URI is
 `<public url>/api/auth/oidc/callback`, with the public URL from `LUMINARY_PUBLIC_URL` or the

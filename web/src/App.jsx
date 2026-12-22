@@ -137,7 +137,15 @@ function comparePhotos(a, b, sortOrder) {
 export default function App() {
   // Who is using the app. The API enforces the same rules (docs/security.md);
   // here it decides what to show.
-  const { loading: authLoading, authenticated, isAdmin, isEditor, canSignIn, authEnabled, signedIn, displayName, logout } = useAuth();
+  const { loading: authLoading, authenticated, isAdmin, isEditor, canSignIn, authEnabled, signedIn, displayName, logout, canChangePassword, changePassword } = useAuth();
+  // Set by the API when the user comes back from changing their password.
+  const [passwordResult, setPasswordResult] = useState(() => new URLSearchParams(window.location.search).get("password"));
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("password")) return;
+    url.searchParams.delete("password");
+    window.history.replaceState(window.history.state, "", url);
+  }, []);
   const [loginOpen, setLoginOpen] = useState(false);
   const [photos, setPhotos] = useState([]);
   const [selectedPhoto, setSelectedPhoto] = useState(null);
@@ -1066,6 +1074,11 @@ export default function App() {
                 {displayName}
               </span>
             )}
+            {canChangePassword && (
+              <button type="button" className="signin-button" onClick={() => changePassword()}>
+                Change password
+              </button>
+            )}
             {authEnabled && (isEditor || signedIn) && (
               <button type="button" className="signin-button" onClick={() => logout()}>
                 Sign out
@@ -1078,6 +1091,14 @@ export default function App() {
         {error && (
           <p className="error" role="alert">
             {error}
+          </p>
+        )}
+        {(passwordResult === "updated" || passwordResult === "failed") && (
+          <p className={passwordResult === "failed" ? "error" : "notice"} role="status">
+            {passwordResult === "updated" ? "Your password was changed." : "Your password could not be changed."}{" "}
+            <button type="button" className="signin-button" onClick={() => setPasswordResult(null)}>
+              Dismiss
+            </button>
           </p>
         )}
         {view === "albums" ? (
