@@ -378,7 +378,7 @@ def _sync_one_file(fs, path: str, relative_path: str, existing_row: Optional[dic
             missing.append("date")
         logger.info("%s: no content change, but backfilling missing %s", path, " and ".join(missing))
     else:
-        logger.info("%s: no change detected", path)
+        logger.debug("%s: no change detected", path)
 
     if (
         existing_row
@@ -640,7 +640,7 @@ def _sync_one_video(fs, path: str, relative_path: str, existing_row: Optional[di
     elif needs_thumbnail or needs_checksum or needs_date:
         logger.info("%s: no content change, but backfilling missing poster/checksum/date", path)
     else:
-        logger.info("%s: no change detected", path)
+        logger.debug("%s: no change detected", path)
     if existing_row and not (content_changed or needs_thumbnail or needs_checksum or needs_date):
         return "unchanged"
 
