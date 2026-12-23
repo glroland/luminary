@@ -5,7 +5,10 @@ from datetime import date, datetime
 from pydantic import BaseModel, Field, field_validator
 
 
-class Photo(BaseModel):
+class PhotoSummary(BaseModel):
+    # One photo as GET /api/photos lists it. The descriptions are left out
+    # (they were two thirds of a large library's download); GET
+    # /api/photos/{id} returns them.
     id: str
     filename: str
     content_type: str
@@ -28,20 +31,6 @@ class Photo(BaseModel):
     location_country: Optional[str] = None
     location_state: Optional[str] = None
     location_city: Optional[str] = None
-    # Florence-2's raw <MORE_DETAILED_CAPTION> output, generated during
-    # sync (see sync.py's _generate_vlm_description) -- null until a sync
-    # has run with Florence-2 available, or if captioning failed for this
-    # photo. Feeds into `description` below as one of its inputs; not
-    # shown directly in the UI.
-    vlm_description: Optional[str] = None
-    # The description actually shown in the UI: an LLM-composed rewrite
-    # (enrich.py, any OpenAI-*compatible* chat endpoint) weaving together
-    # vlm_description, the names of any individuals tagged in the photo,
-    # location_name, and the filename/path. Null until that's run
-    # successfully at least once for this photo (see enrich.py's module
-    # docstring for every point that (re)triggers it) -- a stale-but-
-    # present value is kept on a later failure rather than cleared.
-    description: Optional[str] = None
     # SHA-256 hex digest of the file's raw bytes (storage.compute_checksum)
     # -- lets two files be compared for byte-for-byte equality reliably,
     # unlike size_bytes alone. Null until a sync has computed it (see
@@ -63,6 +52,23 @@ class Photo(BaseModel):
     rotation: int = 0
 
 
+class Photo(PhotoSummary):
+    # Florence-2's raw <MORE_DETAILED_CAPTION> output, generated during
+    # sync (see sync.py's _generate_vlm_description) -- null until a sync
+    # has run with Florence-2 available, or if captioning failed for this
+    # photo. Feeds into `description` below as one of its inputs; not
+    # shown directly in the UI.
+    vlm_description: Optional[str] = None
+    # The description actually shown in the UI: an LLM-composed rewrite
+    # (enrich.py, any OpenAI-*compatible* chat endpoint) weaving together
+    # vlm_description, the names of any individuals tagged in the photo,
+    # location_name, and the filename/path. Null until that's run
+    # successfully at least once for this photo (see enrich.py's module
+    # docstring for every point that (re)triggers it) -- a stale-but-
+    # present value is kept on a later failure rather than cleared.
+    description: Optional[str] = None
+
+
 class RotationRequest(BaseModel):
     # Absolute, not relative, so a repeated request is harmless. Any sign is
     # accepted (-45 == 315); must be a multiple of 45.
@@ -78,6 +84,11 @@ class RotationRequest(BaseModel):
 
 class PhotoList(BaseModel):
     photos: list[Photo]
+
+
+class PhotoIndex(BaseModel):
+    # The whole library, for GET /api/photos.
+    photos: list[PhotoSummary]
 
 
 class PhotoSearchResult(Photo):

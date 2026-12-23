@@ -11,6 +11,7 @@ struct PhotoInfo: View {
     var load: Bool
     @State private var faces: [FaceBox]?
     @State private var tags: [PhotoTag]?
+    @State private var description: String?
 
     private var isWide: Bool { width >= 700 }
 
@@ -33,11 +34,13 @@ struct PhotoInfo: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)
         .task(id: load) {
-            guard load, faces == nil || tags == nil else { return }
+            guard load, faces == nil || tags == nil || description == nil else { return }
+            async let loadedPhoto = library.client.photo(photo.id)
             async let loadedFaces = library.client.faces(photo.id)
             async let loadedTags = library.client.photoTags(photo.id)
             faces = (try? await loadedFaces) ?? faces
             tags = (try? await loadedTags) ?? tags
+            description = (try? await loadedPhoto)?.description ?? description
         }
     }
 
@@ -59,7 +62,7 @@ struct PhotoInfo: View {
 
     /// What the picture shows and who is in it.
     @ViewBuilder private var story: some View {
-        if let description = photo.description {
+        if let description {
             Text(description)
                 .font(.body)
                 .lineSpacing(4)

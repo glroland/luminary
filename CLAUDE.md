@@ -1329,6 +1329,13 @@ cached) is also per-pod, in-memory state — same caveat.
 
 ## Web architecture (`web/src/`)
 
+- **The photo list is kept small** (slow connections): `GET /api/photos` returns
+  `PhotoSummary` (no `description`/`vlm_description`, via `storage.LIST_COLUMNS`)
+  with an `ETag`, so an unchanged library is a `304`. Descriptions come from
+  `GET /api/photos/{id}` when shown: `descriptions.js`'s `useDescription` (tile
+  hover, viewer) and `PhotoInfo.swift` on iOS. Don't add long per-photo text to
+  the list. Compression is done by the `evolved` edge proxy
+  (`home-utils/evolved/nginx`), not by this repo's nginx.
 - `api/client.js` is the only place that talks to the backend — all
   components call through it, never `fetch` directly. `API_BASE` defaults to
   `/api` (same-origin via the nginx proxy in prod, or Vite's dev proxy

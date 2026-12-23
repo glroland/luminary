@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { thumbnailUrl } from "../api/client.js";
+import { useDescription } from "../descriptions.js";
 import { formatDuration, isMoving, isVideo } from "../media.js";
 
 // Keep in step with .photo-card-tooltip's width/offset in styles.css.
 const TOOLTIP_WIDTH_PX = 280;
 const TOOLTIP_GAP_PX = 10;
+// How long the pointer rests on a tile before its description is fetched.
+const DESCRIPTION_DELAY_MS = 300;
 
 // Touch has no right-click, so a press held this long (without moving) opens
 // the same menu onContextMenu does.
@@ -98,7 +101,20 @@ export default function PhotoCard({ photo, onSelect, onContextMenu, selected = f
   // which case it flips to the left. Written straight onto the element as
   // a data attribute rather than React state, so hovering still never
   // re-renders anything; styles.css keys the placement off it.
+  // The description is asked for only once the pointer pauses on a tile, not
+  // for every tile it passes over. The tooltip itself appears after 1s.
+  const [wantsDescription, setWantsDescription] = useState(false);
+  const restTimer = useRef(null);
+  const description = useDescription(photo, wantsDescription);
+  useEffect(() => () => clearTimeout(restTimer.current), []);
+
+  function handleMouseLeave() {
+    clearTimeout(restTimer.current);
+  }
+
   function handleMouseEnter(event) {
+    clearTimeout(restTimer.current);
+    restTimer.current = setTimeout(() => setWantsDescription(true), DESCRIPTION_DELAY_MS);
     const card = event.currentTarget;
     const rect = card.getBoundingClientRect();
     const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
@@ -118,6 +134,7 @@ export default function PhotoCard({ photo, onSelect, onContextMenu, selected = f
       onPointerCancel={cancelLongPress}
       onPointerLeave={cancelLongPress}
       onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
     >
       <div className="photo-card-media" onClick={handleClick}>
         <img
@@ -173,7 +190,7 @@ export default function PhotoCard({ photo, onSelect, onContextMenu, selected = f
       </div>
       <div className="photo-card-tooltip" role="tooltip">
         <div className="photo-card-tooltip-path">{photo.filename}</div>
-        {photo.description && <div className="photo-card-tooltip-description">{photo.description}</div>}
+        {description && <div className="photo-card-tooltip-description">{description}</div>}
       </div>
     </div>
   );

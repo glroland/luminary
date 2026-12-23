@@ -14,6 +14,7 @@ import {
   untagFace,
   untagPhoto,
 } from "../api/client.js";
+import { useDescription } from "../descriptions.js";
 import { isVideo } from "../media.js";
 import { useAuth } from "../auth.jsx";
 import { ROTATION_STEP, canRotate, rotateBox, rotatedBy } from "../rotation.js";
@@ -203,6 +204,8 @@ export default function PhotoModal({
   // A guest right-clicking a face box gets this pointer to signing in
   // instead of the tag menu: {x, y} at the click, cleared after a few seconds.
   const [signInHint, setSignInHint] = useState(null);
+  const description = useDescription(photo, true, { refresh: true });
+
   useEffect(() => {
     if (!signInHint) return;
     const timer = setTimeout(() => setSignInHint(null), 3000);
@@ -831,7 +834,7 @@ export default function PhotoModal({
             </p>
             {photo.created_at && <p>{new Date(photo.created_at).toLocaleString()}</p>}
             {photo.location_name && <p className="photo-modal-location">{photo.location_name}</p>}
-            {photo.description && <p className="photo-modal-description">{photo.description}</p>}
+            {description && <p className="photo-modal-description">{description}</p>}
           </div>
 
           <PhotoNotes key={photo.id} photoId={photo.id} onHasNotesChange={onHasNotesChange} />

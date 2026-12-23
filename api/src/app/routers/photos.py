@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import io
 import json
 import logging
@@ -9,16 +10,26 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from .. import auth, chat, embeddings, storage, tags
-from ..models import ChatRequest, FaceList, Photo, PhotoList, PhotoSearchResults, PhotoTagList, RotationRequest
+from ..models import ChatRequest, FaceList, Photo, PhotoIndex, PhotoList, PhotoSearchResults, PhotoTagList, RotationRequest
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 
-@router.get("/photos", response_model=PhotoList)
-def get_photos() -> dict:
-    return {"photos": storage.list_photos()}
+@router.get("/photos", response_model=PhotoIndex)
+def get_photos(request: Request) -> Response:
+    # The list is large and rarely changes: an ETag over the body lets a repeat
+    # visit get a 304. `no-cache` = the browser must ask (and be authorized)
+    # every time before reusing its copy.
+    body = PhotoIndex.model_validate({"photos": storage.list_photos()}).model_dump_json().encode()
+    etag = f'"{hashlib.md5(body, usedforsecurity=False).hexdigest()}"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    # A compressing proxy turns the tag into a weak one (W/"...").
+    candidates = {t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")}
+    if etag in candidates:
+        return Response(status_code=304, headers=headers)
+    return Response(content=body, media_type="application/json", headers=headers)
 
 
 @router.get("/photos/search", response_model=PhotoSearchResults)

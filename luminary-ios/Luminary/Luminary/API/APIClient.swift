@@ -139,6 +139,8 @@ nonisolated struct APIClient: Sendable, Equatable {
 
     func about() async throws -> About { try await get("/about") }
     func photos() async throws -> [Photo] { try await (get("/photos") as PhotoList).photos }
+    /// One photo in full; `photos()` leaves the descriptions out.
+    func photo(_ id: String) async throws -> Photo { try await get("/photos/\(id)") }
     func tags() async throws -> [Tag] { try await (get("/tags") as TagList).tags }
     func albums() async throws -> [Album] { try await (get("/albums") as AlbumList).albums }
     func trips() async throws -> [Trip] { try await (get("/trips") as TripList).trips }

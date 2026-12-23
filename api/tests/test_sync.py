@@ -369,7 +369,8 @@ def test_sync_generates_vlm_description_via_florence_for_new_photos(client, tmp_
     write_image(tmp_path / "photos" / "sample.jpg")
     sync_and_wait(client)
 
-    photo = client.get("/api/photos").json()["photos"][0]
+    photo_id = client.get("/api/photos").json()["photos"][0]["id"]
+    photo = client.get(f"/api/photos/{photo_id}").json()
     assert photo["vlm_description"] == "a red square on a plain background"
 
 
@@ -411,7 +412,8 @@ def test_sync_leaves_vlm_description_null_when_florence_isnt_configured(client, 
     status = sync_and_wait(client)
     assert status["status"] == "completed"
 
-    photo = client.get("/api/photos").json()["photos"][0]
+    photo_id = client.get("/api/photos").json()["photos"][0]["id"]
+    photo = client.get(f"/api/photos/{photo_id}").json()
     assert photo["vlm_description"] is None
 
 
@@ -429,7 +431,8 @@ def test_sync_logs_but_does_not_fail_when_florence_raises_unexpectedly(client, t
         status = sync_and_wait(client)
 
     assert status["status"] == "completed"
-    photo = client.get("/api/photos").json()["photos"][0]
+    photo_id = client.get("/api/photos").json()["photos"][0]["id"]
+    photo = client.get(f"/api/photos/{photo_id}").json()
     assert photo["vlm_description"] is None
     assert any(
         record.levelno == logging.WARNING and "sample.jpg" in record.message
@@ -579,7 +582,8 @@ def test_sync_treats_zero_detected_faces_as_a_successful_result(client, tmp_path
     status = sync_and_wait(client)
 
     assert status["status"] == "completed"
-    photo = client.get("/api/photos").json()["photos"][0]
+    photo_id = client.get("/api/photos").json()["photos"][0]["id"]
+    photo = client.get(f"/api/photos/{photo_id}").json()
     assert photo["vlm_description"] == "an empty room"  # not left null just because there were no faces
     assert get_faces(photo["id"]) == []
 
@@ -605,7 +609,8 @@ def test_sync_does_not_store_vlm_description_or_faces_when_face_detection_fails(
     # persisted either -- otherwise a later sync would see description
     # IS NOT NULL and wrongly skip retrying face detection.
     assert status["status"] == "completed"
-    photo = client.get("/api/photos").json()["photos"][0]
+    photo_id = client.get("/api/photos").json()["photos"][0]["id"]
+    photo = client.get(f"/api/photos/{photo_id}").json()
     assert photo["vlm_description"] is None
     assert get_faces(photo["id"]) == []
     assert any(

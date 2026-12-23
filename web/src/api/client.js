@@ -80,6 +80,11 @@ export async function fetchPhotos() {
   return data.photos;
 }
 
+// One photo in full, including the description the list leaves out.
+export async function fetchPhoto(photoId) {
+  return request(`/photos/${photoId}`);
+}
+
 export async function deletePhoto(photoId) {
   await request(`/photos/${photoId}`, { method: "DELETE" });
 }

@@ -577,3 +577,24 @@ describe("PhotoGrid", () => {
     });
   });
 });
+
+describe("PhotoGrid descriptions", () => {
+  it("fetches a description only once the pointer rests on a tile", async () => {
+    vi.useFakeTimers();
+    const fetchPhoto = vi.spyOn(client, "fetchPhoto").mockResolvedValue({ description: "A quiet lake." });
+    render(<PhotoGrid photos={[{ id: "lake", filename: "lake.jpg" }]} onSelect={() => {}} />);
+    const card = document.querySelector(".photo-card");
+
+    fireEvent.mouseEnter(card);
+    fireEvent.mouseLeave(card);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(fetchPhoto).not.toHaveBeenCalled();
+
+    fireEvent.mouseEnter(card);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(fetchPhoto).toHaveBeenCalledWith("lake");
+    expect(card.querySelector(".photo-card-tooltip-description")).toHaveTextContent("A quiet lake.");
+    vi.useRealTimers();
+    fetchPhoto.mockRestore();
+  });
+});

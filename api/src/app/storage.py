@@ -30,6 +30,11 @@ METADATA_COLUMNS = (
     "media_kind, duration_seconds, rotation"
 )
 
+# What the whole-library listing selects: everything but the descriptions.
+LIST_COLUMNS = ", ".join(
+    column for column in METADATA_COLUMNS.split(", ") if column not in ("vlm_description", "description")
+)
+
 def _fs_and_root() -> tuple[fsspec.AbstractFileSystem, str]:
     """The photos backend's fsspec filesystem and root path. Read-only: the
     app never writes to, creates in, or deletes from this backend -- it's
@@ -226,7 +231,7 @@ def _extract_exif(image: Image.Image) -> tuple[Optional[datetime], Optional[floa
 def list_photos() -> list[dict]:
     with get_connection() as conn:
         rows = conn.execute(
-            f"SELECT {METADATA_COLUMNS} FROM photos ORDER BY created_at DESC NULLS LAST"
+            f"SELECT {LIST_COLUMNS} FROM photos ORDER BY created_at DESC NULLS LAST"
         ).fetchall()
         return [dict(row) for row in rows]
 

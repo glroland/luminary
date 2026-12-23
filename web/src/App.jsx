@@ -43,6 +43,7 @@ import {
   setPhotoRotation,
   updateTrip,
 } from "./api/client.js";
+import { clearDescriptions } from "./descriptions.js";
 import { applyTheme, getStoredTheme } from "./theme.js";
 import { getInitialSidebarOpen, storeSidebarOpen } from "./sidebar.js";
 
@@ -318,6 +319,7 @@ export default function App() {
     setIsLoading(true);
     try {
       const data = await fetchPhotos();
+      clearDescriptions();
       setPhotos(data);
       setError(null);
     } catch (err) {

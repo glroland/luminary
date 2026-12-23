@@ -255,3 +255,25 @@ def test_duplicate_photos_csv_similar_mode_has_extended_columns(client, tmp_path
 
 def test_duplicate_photos_csv_rejects_unknown_mode(client):
     assert client.get("/api/photos/duplicates/csv?mode=bogus").status_code == 422
+
+
+def test_list_leaves_descriptions_out_and_revalidates_with_an_etag(client, tmp_path):
+    write_image(tmp_path / "photos" / "a.jpg")
+    sync_and_wait(client)
+
+    first = client.get("/api/photos")
+    photo = first.json()["photos"][0]
+    assert "description" not in photo and "vlm_description" not in photo
+    assert "description" in client.get(f"/api/photos/{photo['id']}").json()
+    assert first.headers["cache-control"] == "private, no-cache"
+
+    etag = first.headers["etag"]
+    # A compressing proxy hands the tag back weakened.
+    for tag in (etag, f"W/{etag}"):
+        repeat = client.get("/api/photos", headers={"If-None-Match": tag})
+        assert repeat.status_code == 304 and not repeat.content
+
+    write_image(tmp_path / "photos" / "b.jpg")
+    sync_and_wait(client)
+    changed = client.get("/api/photos", headers={"If-None-Match": etag})
+    assert changed.status_code == 200 and len(changed.json()["photos"]) == 2
