@@ -21,7 +21,7 @@ global:
   # come from the same registry and build.
   image:
     repository: registry.home.glroland.com/luminary
-    tag: "43"
+    tag: "45"
 
 # Everything below is passed straight through to the matching subchart
 # (charts/api, charts/web) as its own root values -- see each subchart's
