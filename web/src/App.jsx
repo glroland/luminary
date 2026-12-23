@@ -974,7 +974,7 @@ export default function App() {
               <span />
             </span>
           </button>
-          <Logo />
+          <Logo animate={!isLoading} />
           {/* Right-aligned header controls (margin-left: auto pushes this
               group against the header's right edge, after the logo). The
               photo count and sort only apply to the gallery view once

@@ -1355,7 +1355,9 @@ cached) is also per-pod, in-memory state — same caveat.
   fire simulation), committed as `web/src/assets/logo-flames*.webp` (animated,
   plus a still for reduced motion) and the Android splash's sprite sheet
   `res/drawable-nodpi/logo_flames.webp`. Don't edit those by hand; the frame
-  rectangle is shared by the script, `Logo.jsx` and `SplashScreen.kt`.
+  rectangle is shared by the script, `Logo.jsx` and `SplashScreen.kt`. The web shows the still
+  first: `Logo` fetches the 1.5 MB loop only once `animate` is set (the header
+  passes `!isLoading`) and the thumbnails on screen have arrived.
 - **Gallery** (`PhotoGrid.jsx`/`PhotoCard.jsx`): `App.jsx` hands
   `PhotoGrid` the *whole* filtered+sorted list (`visiblePhotos`, memoised)
   — there is no pagination. `PhotoGrid` renders the first `BATCH_SIZE` and

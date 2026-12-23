@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 // Bundled (not a system font) so the cursive looks the same on every
 // machine -- system cursive faces vary wildly by OS. Only the one weight
 // and the Latin subset the wordmark actually uses.
@@ -88,7 +89,21 @@ const WORDMARK_PROPS = {
   fontWeight: 700,
 };
 
-export default function Logo() {
+// How often to look again while thumbnails on screen are still arriving.
+const SETTLE_POLL_MS = 250;
+
+// Lazy images further down never load, so only the ones in view are waited for.
+function thumbnailsPending() {
+  return [...document.querySelectorAll(".photo-card-media img")].some((img) => {
+    const rect = img.getBoundingClientRect();
+    return !img.complete && rect.bottom > 0 && rect.top < window.innerHeight;
+  });
+}
+
+// The loop is by far the largest file on the page (1.5 MB), so the still frame
+// is shown first and the loop is only fetched once `animate` is set and the
+// thumbnails on screen have arrived: on a slow line it would compete with them.
+export default function Logo({ animate = true }) {
   // An animated image can't be paused by CSS the way styles.css's
   // prefers-reduced-motion block stills everything else, so someone who has
   // asked for less motion gets a single frame of the fire instead.
@@ -96,6 +111,28 @@ export default function Logo() {
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const [loopReady, setLoopReady] = useState(false);
+
+  useEffect(() => {
+    if (still || !animate || loopReady) return undefined;
+    let timer;
+    let loader;
+    function start() {
+      if (thumbnailsPending()) {
+        timer = setTimeout(start, SETTLE_POLL_MS);
+        return;
+      }
+      // Downloaded in full before the swap, so the fire never blinks out.
+      loader = new window.Image();
+      loader.onload = () => setLoopReady(true);
+      loader.src = flamesLoop;
+    }
+    timer = setTimeout(start, 0);
+    return () => {
+      clearTimeout(timer);
+      if (loader) loader.onload = null;
+    };
+  }, [still, animate, loopReady]);
 
   return (
     <svg className="app-logo" viewBox="0 0 320 80" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Luminary">
@@ -108,7 +145,7 @@ export default function Logo() {
       </defs>
       <LanternArt />
       {/* The fire behind, then the crisp, readable lettering over it. */}
-      <image {...FLAME_FRAME} className="app-logo-flames" href={still ? flamesStill : flamesLoop} aria-hidden="true" />
+      <image {...FLAME_FRAME} className="app-logo-flames" href={!still && loopReady ? flamesLoop : flamesStill} aria-hidden="true" />
       <text {...WORDMARK_PROPS} className="app-logo-text" fill="url(#logo-wordmark)">
         Luminary
       </text>
