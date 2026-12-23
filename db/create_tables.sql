@@ -514,3 +514,10 @@ CREATE TABLE IF NOT EXISTS photo_notes (
     updated_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_photo_notes_photo_id ON photo_notes (photo_id);
+
+-- Incremental worker runs: what a description was built from, whether a
+-- photo's location has been looked up, and cached rejected-face embeddings.
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS description_facts_hash TEXT;
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS geocode_done BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE face_rejections ADD COLUMN IF NOT EXISTS embedding BYTEA;
+ALTER TABLE face_rejections ADD COLUMN IF NOT EXISTS embedding_model TEXT;

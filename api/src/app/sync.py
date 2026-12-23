@@ -61,6 +61,7 @@ the step after sync, in the default chain.
 """
 
 import asyncio
+import functools
 import contextlib
 import io
 import logging
@@ -421,6 +422,7 @@ def _sync_one_file(fs, path: str, relative_path: str, existing_row: Optional[dic
             checksum=None,
             phash=None,
             phash_done=False,
+            geocode_done=False,
         )
 
     if needs_checksum:
@@ -660,6 +662,7 @@ def _sync_one_video(fs, path: str, relative_path: str, existing_row: Optional[di
             checksum=None,
             phash=None,
             phash_done=False,
+            geocode_done=False,
         )
     if needs_checksum:
         fields["checksum"] = _compute_checksum(fs, path, relative_path)
@@ -896,16 +899,37 @@ def _delete_missing(existing: dict, seen: set) -> int:
     return len(missing_ids)
 
 
+def _log_pending(paths: list, root: str, listing: dict, existing: dict) -> None:
+    """Says up front how much model work this run has, from the listing and
+    the index alone (no file is opened)."""
+    new = changed = retry = 0
+    for path in paths:
+        row = existing.get(path[len(root) + 1 :])
+        if row is None:
+            new += 1
+        elif listing[path].get("size") != row["size_bytes"]:
+            changed += 1
+        elif not row["face_detection_done"]:
+            retry += 1
+    logger.info(
+        "Sync: %d new, %d changed and %d unfinished file(s) need captioning, face detection and an LLM description",
+        new,
+        changed,
+        retry,
+    )
+
+
 async def _run_sync() -> None:
     loop = asyncio.get_running_loop()
     try:
         fs, root = await loop.run_in_executor(_executor, _fs_and_root)
-        all_paths = await loop.run_in_executor(_executor, fs.find, root)
-        paths = select_media_paths(all_paths)
+        listing = await loop.run_in_executor(_executor, functools.partial(fs.find, root, detail=True))
+        paths = select_media_paths(list(listing))
         existing = await loop.run_in_executor(_executor, _load_existing)
 
         logger.info("Sync found %d photo(s) under %s", len(paths), root)
         progress.set_total(len(paths))
+        _log_pending(paths, root, listing, existing)
 
         seen: set = set()
         semaphore = asyncio.Semaphore(MAX_CONCURRENCY)

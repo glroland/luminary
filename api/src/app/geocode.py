@@ -29,21 +29,11 @@ client dependency for what's a small, optional, best-effort feature --
 every error (network failure, timeout, non-200, malformed JSON) is the
 caller's (sync.py's) responsibility to catch; this module only raises.
 
-start_refresh() (routers/locations.py's "Refresh Locations" button,
-POST /api/locations/refresh) is the bulk equivalent of sync.py's
-per-photo call above: it re-geocodes every photo that already has GPS
-coordinates, not just ones just (re)extracted during a sync -- e.g.
-after changing LUMINARY_GEOCODE_ZOOM or _PLACE_KEYS (such as the
-shop/street-address additions above) and wanting already-indexed photos
-to pick up the new result, since there's otherwise no backfill path for
-this field (same as latitude/longitude themselves -- see sync.py's
-module docstring). Same background-job shape as sync.py's start_sync()/
-recognition.py's/enrich.py's own start_refresh() (own thread + event
-loop, atomic try_start(), files fanned out across a thread pool) --
-copy that pattern, don't reinvent it. _rate_limit() above still caps
-this at one Nominatim request/second against the public instance, same
-as during a sync, so this is the long pole for a GPS-heavy library here
-too.
+start_refresh() is the worker's `locations` step: photos with coordinates but no
+location yet, or with `rescan` every photo with coordinates (e.g. after changing
+LUMINARY_GEOCODE_ZOOM or _PLACE_KEYS). Same background-job shape as sync.py's
+start_sync(); _rate_limit() caps it at one request/second against the public
+instance.
 """
 
 import asyncio
@@ -316,17 +306,15 @@ progress = _RefreshProgress()
 _thread: Optional[threading.Thread] = None
 
 
-def _geocoded_photo_ids() -> list[str]:
-    """Every photo with GPS coordinates to re-geocode. Deliberately not
-    gated on sync.py's content_changed the way the original geocode on
-    insert/update is -- the whole point of this bulk job is to pick up a
-    _describe()/LUMINARY_GEOCODE_ZOOM change (e.g. the shop/street-address
-    additions above) for photos that were already indexed before it
-    existed, with no file change of their own to trigger a re-sync."""
+def _photos_to_geocode(rescan: bool) -> list[str]:
+    """Photos with GPS coordinates that have no location yet and haven't been
+    looked up. `rescan` takes every photo with coordinates, e.g. to pick up a
+    _describe()/LUMINARY_GEOCODE_ZOOM change."""
+    where = "latitude IS NOT NULL AND longitude IS NOT NULL"
+    if not rescan:
+        where += " AND location_name IS NULL AND NOT geocode_done"
     with get_connection() as conn:
-        rows = conn.execute(
-            "SELECT id FROM photos WHERE latitude IS NOT NULL AND longitude IS NOT NULL"
-        ).fetchall()
+        rows = conn.execute(f"SELECT id FROM photos WHERE {where}").fetchall()
         return [row["id"] for row in rows]
 
 
@@ -353,14 +341,14 @@ def _refresh_one(photo_id: str) -> bool:
     with get_connection() as conn:
         fields = location_fields(place)
         set_clause = ", ".join(f"{column} = %s" for column in fields)
-        conn.execute(f"UPDATE photos SET {set_clause} WHERE id = %s", (*fields.values(), photo_id))
+        conn.execute(f"UPDATE photos SET {set_clause}, geocode_done = TRUE WHERE id = %s", (*fields.values(), photo_id))
         conn.commit()
     return True
 
 
-def start_refresh() -> dict:
-    """Kick off a background location refresh (every photo with GPS
-    coordinates) in its own thread/event loop if one isn't already
+def start_refresh(rescan: bool = False) -> dict:
+    """Kick off a background location refresh (see _photos_to_geocode) in its
+    own thread/event loop if one isn't already
     running -- same rationale/shape as sync.start_sync()/recognition.
     start_refresh()/enrich.start_refresh() (decoupled from the API's own
     request-handling loop, try_start() flips to "running" synchronously
@@ -369,15 +357,19 @@ def start_refresh() -> dict:
     global _thread
     jobs.try_claim(jobs.LOCATIONS)  # raises jobs.JobBusy if any job is running
     progress.try_start()
-    logger.info("Starting location refresh")
-    _thread = jobs.run_in_thread(jobs.LOCATIONS, _run_refresh)
+    logger.info("Starting location refresh (rescan=%s)", rescan)
+    _thread = jobs.run_in_thread(jobs.LOCATIONS, lambda: _run_refresh(rescan))
     return progress.snapshot()
 
 
-async def _run_refresh() -> None:
+async def _run_refresh(rescan: bool = False) -> None:
     loop = asyncio.get_running_loop()
     try:
-        photo_ids = await loop.run_in_executor(_executor, _geocoded_photo_ids)
+        photo_ids = await loop.run_in_executor(_executor, _photos_to_geocode, rescan)
+        logger.info(
+            "Locations: %d photo(s) to look up; an LLM rewrite follows only where the description's facts changed",
+            len(photo_ids),
+        )
         progress.set_total(len(photo_ids))
 
         semaphore = asyncio.Semaphore(MAX_CONCURRENCY)

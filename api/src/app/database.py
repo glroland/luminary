@@ -249,6 +249,12 @@ def init_db() -> None:
         # indexed before pet detection existed have that one TRUE, and the
         # pets backfill must be able to tell them apart from scanned ones.
         conn.execute("ALTER TABLE photos ADD COLUMN IF NOT EXISTS pet_detection_done BOOLEAN NOT NULL DEFAULT FALSE")
+        # What `description` was built from (enrich.facts_hash): the LLM is
+        # only asked again when that changes.
+        conn.execute("ALTER TABLE photos ADD COLUMN IF NOT EXISTS description_facts_hash TEXT")
+        # TRUE once the worker's locations step has looked a photo up, so one
+        # with no address (open ocean) isn't looked up again on every run.
+        conn.execute("ALTER TABLE photos ADD COLUMN IF NOT EXISTS geocode_done BOOLEAN NOT NULL DEFAULT FALSE")
         # 'image' | 'video' | 'animated' (animated GIF/WebP/APNG), and a video's
         # length -- see docs/video-support.md. A constant DEFAULT is
         # metadata-only, so existing rows read 'image' with no backfill.
@@ -524,6 +530,9 @@ def init_db() -> None:
             )
             """
         )
+        # Cached embedding of the rejected crop, like faces.embedding.
+        conn.execute("ALTER TABLE face_rejections ADD COLUMN IF NOT EXISTS embedding BYTEA")
+        conn.execute("ALTER TABLE face_rejections ADD COLUMN IF NOT EXISTS embedding_model TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_face_rejections_person_id ON face_rejections (person_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_face_rejections_photo_id ON face_rejections (photo_id)")
         # One photo -> many embedded text snippets (embeddings.py): today one

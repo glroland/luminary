@@ -25,13 +25,13 @@ def test_refresh_with_no_geotagged_photos_does_nothing(client):
     assert status == {"status": "completed", "processed": 0, "total": 0, "updated": 0, "error": None}
 
 
-def test_refresh_re_geocodes_every_photo_with_gps_coordinates(client, monkeypatch):
+def test_rescan_re_geocodes_every_photo_with_gps_coordinates(client, monkeypatch):
     _insert_photo("photo-1", "a.jpg", latitude=34.0754, longitude=-84.2941, location_name="Alpharetta, Georgia")
     _insert_photo("photo-2", "b.jpg", latitude=36.2168, longitude=-81.6746, location_name="Boone, North Carolina")
 
     monkeypatch.setattr(geocode, "reverse_geocode", lambda lat, lon, **kwargs: f"({lat}, {lon})")
 
-    status = refresh_locations_and_wait(client)
+    status = refresh_locations_and_wait(client, rescan=True)
     assert status["status"] == "completed"
     assert status["total"] == 2
     assert status["processed"] == 2
@@ -51,7 +51,7 @@ def test_refresh_overwrites_with_none_on_a_resultless_lookup(client, monkeypatch
 
     monkeypatch.setattr(geocode, "reverse_geocode", lambda lat, lon, **kwargs: None)
 
-    status = refresh_locations_and_wait(client)
+    status = refresh_locations_and_wait(client, rescan=True)
     assert status["updated"] == 1
 
     with get_connection() as conn:
@@ -67,7 +67,7 @@ def test_refresh_leaves_location_name_untouched_on_failure(client, monkeypatch):
 
     monkeypatch.setattr(geocode, "reverse_geocode", boom)
 
-    status = refresh_locations_and_wait(client)
+    status = refresh_locations_and_wait(client, rescan=True)
     assert status["status"] == "completed"
     assert status["total"] == 1
     assert status["processed"] == 1

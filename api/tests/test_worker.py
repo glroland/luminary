@@ -64,6 +64,7 @@ def test_the_default_chain_has_every_step_but_duplicates():
         ["sync", "--full"],
         ["--rescan"],
         ["faces", "--rescan"],
+        ["sync", "trips", "--rescan"],
         ["--no-such-flag"],
     ],
 )

@@ -165,6 +165,12 @@ async def _run_refresh(rescan: bool = False) -> None:
         if not get_pet_detection_enabled():
             progress.fail("Pet detection is turned off (LUMINARY_PET_DETECTION=0)")
             return
+        photos = await loop.run_in_executor(_executor, _photos_to_scan, rescan)
+        progress.set_total(len(photos))
+        logger.info("Pets: %d photo(s) to scan", len(photos))
+        if not photos:
+            progress.finish()
+            return
         # Before touching any photo: a missing dependency must fail the run
         # up front, not be discovered (and swallowed) once per photo.
         try:
@@ -173,9 +179,6 @@ async def _run_refresh(rescan: bool = False) -> None:
             logger.warning("Pet detection backfill not run: %s", exc)
             progress.fail(str(exc))
             return
-
-        photos = await loop.run_in_executor(_executor, _photos_to_scan, rescan)
-        progress.set_total(len(photos))
 
         semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
 

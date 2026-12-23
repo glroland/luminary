@@ -180,16 +180,16 @@ def refresh_and_wait(client=None, timeout=30.0):
     return _run_and_wait(lambda: recognition.start_refresh(full=True), recognition, "face refresh", timeout)
 
 
-def refresh_descriptions_and_wait(client=None, timeout=30.0):
+def refresh_descriptions_and_wait(client=None, timeout=30.0, rescan=False):
     from app import enrich
 
-    return _run_and_wait(enrich.start_refresh, enrich, "description refresh", timeout)
+    return _run_and_wait(lambda: enrich.start_refresh(rescan=rescan), enrich, "description refresh", timeout)
 
 
-def refresh_locations_and_wait(client=None, timeout=30.0):
+def refresh_locations_and_wait(client=None, timeout=30.0, rescan=False):
     from app import geocode
 
-    return _run_and_wait(geocode.start_refresh, geocode, "location refresh", timeout)
+    return _run_and_wait(lambda: geocode.start_refresh(rescan=rescan), geocode, "location refresh", timeout)
 
 
 def refresh_pets_and_wait(client=None, timeout=30.0, rescan=False):

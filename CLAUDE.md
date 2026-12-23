@@ -60,7 +60,12 @@ horizontally), with one deliberate exception: the duplicate search
 finished CSV are still in the memory of the replica that ran it. Everything else
 — `backfill`, `sync`, `locations`, `trips`, `pets`, `faces`, `descriptions` — is
 a step of `python -m app.worker [step ...] [--full] [--rescan] [--keep-going]
-[--list]`, run through `bin/luminary-worker.sh` (which runs the image and
+[--list]`. **Runs are incremental** (explicit requirement: a run with nothing
+  new does no model work): `locations` looks up only photos with no location
+  (`geocode_done`), `descriptions` rewrites only missing or out-of-date ones
+  (`photos.description_facts_hash`), notes and face crops are embedded once.
+  `--rescan` (needs `backfill`, `locations`, `pets` or `descriptions` named)
+  redoes everything. Each step logs its pending count first. Run through `bin/luminary-worker.sh` (which runs the image and
 propagates its exit code; any arguments go straight to the container, none =
 the whole chain). There are **no** `/api/sync`, `/api/*/refresh` or
 `/api/*/refresh/status` routes any more, and no Refresh buttons on the Manage
@@ -69,8 +74,8 @@ page; do not add either back.
 - Default chain order: `backfill, sync, locations, trips, pets, faces,
   descriptions` (`worker.DEFAULT_CHAIN`). Sync no longer chains face matching
   itself (the old `_trigger_face_refresh` is gone); the worker's `faces` step
-  does. `--full` (destructive) and `--rescan` are refused unless `faces`/`pets`
-  is named explicitly. A failed step stops the chain unless `--keep-going`.
+  does. `--full` (destructive) is refused unless `faces` is named, and
+  `--rescan` unless one of the steps it applies to is. A failed step stops the chain unless `--keep-going`.
 - Exit codes are a contract for schedulers: 0 ok, 1 step failed, 2 usage, 3 done
   but `sync.failed > 0`, 75 another worker holds the lock, 128+n signal.
   `tests/test_worker.py` pins them.
@@ -580,9 +585,9 @@ cached) is also per-pod, in-memory state — same caveat.
 
   `geocode.start_refresh()` (`routers/locations.py`'s "Refresh Locations"
   button, `POST /api/locations/refresh`) is the bulk, manually-triggered
-  counterpart to the per-photo call above: it re-geocodes every photo
-  that already has `latitude`/`longitude`, not just ones just
-  (re)extracted during a sync — the only way an already-indexed photo
+  counterpart to the per-photo call above: with `rescan` it re-geocodes every
+  photo with `latitude`/`longitude` (otherwise only those with no location and
+  not `geocode_done`) — the only way an already-indexed photo
   picks up a `LUMINARY_GEOCODE_ZOOM`/`_PLACE_KEYS` change (e.g. the
   shop/street-address additions above) without its underlying file
   changing. Same background-job shape as `sync.py`'s/`recognition.py`'s/
@@ -739,7 +744,8 @@ cached) is also per-pod, in-memory state — same caveat.
   once per face matched — `enrich_description` already reads every tagged
   individual for a photo in one query) after a "Refresh Faces" run
   auto-matches at least one of a photo's faces; and the worker's
-  `descriptions` step. **`people.py` never calls it** (explicit requirement:
+  `descriptions` step. It skips the LLM when the facts hash is unchanged
+  (`force=True` overrides). **`people.py` never calls it** (explicit requirement:
   no LLM/embedding work in the API for tagging): the daily worker run picks
   tag changes up. Best-effort throughout, same shape as `geocode.py`/
   `chat.py`'s own derived fields: a failure (missing config, network

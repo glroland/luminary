@@ -289,9 +289,14 @@ def embed_note(note_id: str) -> bool:
     return True
 
 
-def embed_all_notes() -> int:
-    """(Re-)embed every note: the worker's catch-up for a failed embed on save
-    or a changed model. Notes are few, so it doesn't track which need it."""
+def embed_all_notes(rescan: bool = False) -> int:
+    """The worker's catch-up: embed notes with no vectors (a failed embed on
+    save; an edit drops the old ones), or every note with `rescan` (a changed
+    model)."""
+    query = "SELECT id FROM photo_notes n"
+    if not rescan:
+        query += " WHERE NOT EXISTS (SELECT 1 FROM photo_embeddings e WHERE e.source_id = n.id)"
     with get_connection() as conn:
-        ids = [row["id"] for row in conn.execute("SELECT id FROM photo_notes").fetchall()]
+        ids = [row["id"] for row in conn.execute(query).fetchall()]
+    logger.info("Notes: %d to embed", len(ids))
     return sum(embed_note(note_id) for note_id in ids)

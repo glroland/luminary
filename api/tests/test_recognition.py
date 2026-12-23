@@ -661,8 +661,8 @@ def test_refresh_caches_an_unmatched_faces_embedding_and_skips_it_next_time(clie
 
     embeds_after_first, reads_after_first = calls["embed"], calls["read"]
     assert _incremental_refresh_and_wait()["matched"] == 0
-    # Only the reference is re-embedded; the cached candidate costs no model call and no original read.
-    assert calls["embed"] == embeds_after_first + 1
+    # Reference and candidate are both cached: no model call, no original read.
+    assert calls["embed"] == embeds_after_first
     assert calls["read"] == reads_after_first
 
 
@@ -680,7 +680,7 @@ def test_a_cached_face_that_now_matches_is_tagged_with_a_thumbnail(client, tmp_p
     tagged = client.get(f"/api/photos/{photos['b.jpg']}/faces").json()["faces"][0]
     assert tagged["person_id"] == person_id and tagged["tag_source"] == "auto"
     assert client.get(f"/api/faces/{face_b['id']}/thumbnail").status_code == 200
-    assert calls["embed"] == 1  # just the reference; the candidate came from the cache
+    assert calls["embed"] == 0  # reference and candidate both came from the cache
 
 
 def test_a_cached_embedding_from_another_embedder_is_recomputed(client, tmp_path, monkeypatch):

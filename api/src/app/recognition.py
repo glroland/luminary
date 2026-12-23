@@ -344,6 +344,29 @@ def _backfill_missing_reference_thumbnails() -> None:
         logger.info("Backfilled missing thumbnails for %d pre-existing manually tagged face(s)", backfilled)
 
 
+def _stored_embedding(table: str, row: dict, kind: str):
+    """The embedding of a stored crop, cached on its row (`faces` or
+    `face_rejections`), so a run with nothing new loads no model. None if the
+    crop can't be decoded."""
+    embedder_id = _embedder_id(kind)
+    cached = _cached_embedding(row, embedder_id)
+    if cached is not None:
+        return cached
+    try:
+        image = Image.open(io.BytesIO(row["thumbnail"]))
+    except Exception:
+        logger.warning("Could not decode a stored face crop; skipping it", exc_info=True)
+        return None
+    embedding = np.asarray(_embed_for(kind, image), dtype=np.float32)
+    with get_connection() as conn:
+        conn.execute(
+            f"UPDATE {table} SET embedding = %s, embedding_model = %s WHERE id = %s",
+            (embedding.tobytes(), embedder_id, row["id"]),
+        )
+        conn.commit()
+    return embedding
+
+
 def _reference_embeddings(kind: str = "person") -> dict[str, list[float]]:
     """One mean-pooled embedding per individual, from their manually
     tagged faces' already-stored thumbnails only (see this module's
@@ -352,20 +375,17 @@ def _reference_embeddings(kind: str = "person") -> dict[str, list[float]]:
     candidates against yet."""
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT person_id, thumbnail FROM faces "
+            "SELECT id, person_id, thumbnail, embedding, embedding_model FROM faces "
             "WHERE tag_source = 'manual' AND person_id IS NOT NULL AND thumbnail IS NOT NULL "
             "AND kind = %s",
             (kind,),
         ).fetchall()
 
-    by_person: dict[str, list[list[float]]] = {}
+    by_person: dict[str, list] = {}
     for row in rows:
-        try:
-            image = Image.open(io.BytesIO(row["thumbnail"]))
-        except Exception:
-            logger.warning("Could not decode a manually tagged face's thumbnail; skipping it", exc_info=True)
-            continue
-        by_person.setdefault(row["person_id"], []).append(_embed_for(kind, image))
+        embedding = _stored_embedding("faces", row, kind)
+        if embedding is not None:
+            by_person.setdefault(row["person_id"], []).append(embedding)
 
     return {person_id: _mean_embedding(embeddings) for person_id, embeddings in by_person.items()}
 
@@ -374,26 +394,24 @@ def _rejection_embeddings(kind: str = "person") -> dict[str, list[dict]]:
     """person_id -> that person's rejected faces (people.untag_face's
     face_rejections), each {"id", "photo_id", box, "embedding"}. Unlike
     references these stay separate embeddings, not a mean: averaging would
-    blur distinct lookalikes together. Embedded from the stored crop at
-    refresh time, same as _reference_embeddings."""
+    blur distinct lookalikes together. Embedded from the stored crop, same
+    as _reference_embeddings."""
     with get_connection() as conn:
         # face_rejections has no kind of its own: it is the kind of the
         # individual the face was rejected *for*.
         rows = conn.execute(
-            "SELECT r.id, r.person_id, r.photo_id, r.x1, r.y1, r.x2, r.y2, r.thumbnail "
-            "FROM face_rejections r JOIN individuals i ON i.id = r.person_id WHERE i.kind = %s",
+            "SELECT r.id, r.person_id, r.photo_id, r.x1, r.y1, r.x2, r.y2, r.thumbnail, r.embedding, "
+            "r.embedding_model FROM face_rejections r JOIN individuals i ON i.id = r.person_id WHERE i.kind = %s",
             (kind,),
         ).fetchall()
 
     by_person: dict[str, list[dict]] = {}
     for row in rows:
-        try:
-            image = Image.open(io.BytesIO(row["thumbnail"]))
-        except Exception:
-            logger.warning("Could not decode a rejected face's thumbnail; skipping it", exc_info=True)
+        embedding = _stored_embedding("face_rejections", row, kind)
+        if embedding is None:
             continue
         entry = {key: row[key] for key in ("id", "photo_id", "x1", "y1", "x2", "y2")}
-        entry["embedding"] = _embed_for(kind, image)
+        entry["embedding"] = embedding
         by_person.setdefault(row["person_id"], []).append(entry)
     return by_person
 

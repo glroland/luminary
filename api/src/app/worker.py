@@ -11,6 +11,7 @@ is how that caller learns what happened.
     python -m app.worker sync             # just the library sync
     python -m app.worker faces --full     # destructive full face refresh
     python -m app.worker pets --rescan    # rescan every photo for pets
+    python -m app.worker backfill locations descriptions --rescan  # redo it all
     python -m app.worker sync trips       # several steps, in the order given
     python -m app.worker --list           # step names and what they do
 
@@ -126,12 +127,23 @@ def _describe(snapshot: dict) -> str:
     return " ".join(parts)
 
 
-def _progress_line(name: str, snapshot: dict) -> str:
+def _duration(seconds: float) -> str:
+    minutes = int(seconds // 60)
+    if minutes >= 60:
+        return f"{minutes // 60}h {minutes % 60}m"
+    return f"{minutes}m" if minutes else f"{int(seconds)}s"
+
+
+def _progress_line(name: str, snapshot: dict, elapsed: float = 0) -> str:
     processed, total = snapshot.get("processed", 0), snapshot.get("total", 0)
     where = f"{processed}/{total}" if total else f"{processed}"
     percent = f" ({processed * 100 // total}%)" if total else ""
     extra = _describe(snapshot)
-    return f"[{name}] {where}{percent}" + (f" {extra}" if extra else "")
+    line = f"[{name}] {where}{percent}" + (f" {extra}" if extra else "")
+    # Not for sync: unchanged files take no time, so its rate predicts nothing.
+    if name != "sync" and elapsed and 0 < processed < total:
+        line += f" -- about {_duration(elapsed / processed * (total - processed))} left"
+    return line
 
 
 def _run_job(name: str, module, start: Callable[[], dict]) -> dict:
@@ -141,14 +153,14 @@ def _run_job(name: str, module, start: Callable[[], dict]) -> dict:
     start()
     progress = module.progress
     interval = get_worker_progress_seconds()
-    last_log = time.monotonic()
+    started = last_log = time.monotonic()
     while True:
         snapshot = progress.snapshot()
         if snapshot["status"] != "running":
             break
         time.sleep(POLL_SECONDS)
         if interval and time.monotonic() - last_log >= interval:
-            logger.info(_progress_line(name, progress.snapshot()))
+            logger.info(_progress_line(name, progress.snapshot(), time.monotonic() - started))
             last_log = time.monotonic()
     # The status flips just before the job thread's last log lines; let it
     # finish so they are written before the process exits.
@@ -159,11 +171,12 @@ def _run_job(name: str, module, start: Callable[[], dict]) -> dict:
 
 
 def _step_backfill(options: Options) -> dict:
-    from . import database, embeddings
+    from . import database, embeddings, enrich
 
     database.init_db()
     database.backfill_data()
-    embeddings.embed_all_notes()
+    enrich.seed_fingerprints()
+    embeddings.embed_all_notes(rescan=options.rescan)
     return {"status": "completed"}
 
 
@@ -174,9 +187,10 @@ def _step_sync(options: Options) -> dict:
 
 
 def _step_locations(options: Options) -> dict:
-    from . import geocode
+    from . import database, geocode
 
-    return _run_job("locations", geocode, geocode.start_refresh)
+    database.init_db()  # the step may be run on its own, right after an upgrade
+    return _run_job("locations", geocode, lambda: geocode.start_refresh(rescan=options.rescan))
 
 
 def _step_trips(options: Options) -> dict:
@@ -192,28 +206,31 @@ def _step_pets(options: Options) -> dict:
 
 
 def _step_faces(options: Options) -> dict:
-    from . import recognition
+    from . import database, recognition
 
+    database.init_db()
     return _run_job("faces", recognition, lambda: recognition.start_refresh(full=options.full))
 
 
 def _step_descriptions(options: Options) -> dict:
-    from . import enrich
+    from . import database, enrich
 
-    return _run_job("descriptions", enrich, enrich.start_refresh)
+    database.init_db()
+    return _run_job("descriptions", enrich, lambda: enrich.start_refresh(rescan=options.rescan))
 
 
 STEPS: list[Step] = [
-    Step("backfill", "create missing tables/columns and fill derived columns (hashes, flags)", _step_backfill),
+    Step("backfill", "create missing tables/columns and fill derived columns (--rescan: re-embed every note)", _step_backfill),
     Step("sync", "scan the photos backend; add, update and drop index rows", _step_sync),
-    Step("locations", "reverse-geocode every photo that has GPS coordinates", _step_locations),
+    Step("locations", "reverse-geocode photos that have no location yet (--rescan: every photo with GPS)", _step_locations),
     Step("trips", "rebuild trips from dates and locations", _step_trips),
     Step("pets", "detect cats and dogs in photos not yet scanned (--rescan: every photo)", _step_pets),
     Step("faces", "match untagged faces to known individuals (--full: re-detect every face first; DESTRUCTIVE)", _step_faces),
-    Step("descriptions", "rewrite every photo's description from the facts on hand", _step_descriptions),
+    Step("descriptions", "rewrite descriptions that are missing or out of date (--rescan: all of them)", _step_descriptions),
 ]
 STEPS_BY_NAME = {step.name: step for step in STEPS}
 DEFAULT_CHAIN = [step.name for step in STEPS if step.in_default_chain]
+RESCAN_STEPS = ("backfill", "locations", "pets", "descriptions")
 
 
 # --- the lock ---------------------------------------------------------------
@@ -323,7 +340,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("steps", nargs="*", metavar="step", help="steps to run, in order (default: the whole chain)")
     parser.add_argument("--full", action="store_true", help="faces: re-detect every face first, discarding all tags (needs the faces step named)")
-    parser.add_argument("--rescan", action="store_true", help="pets: scan every photo again (needs the pets step named)")
+    parser.add_argument("--rescan", action="store_true", help="redo everything in the named steps: backfill, locations, pets, descriptions")
     parser.add_argument("--keep-going", action="store_true", help="run the remaining steps after one fails")
     parser.add_argument("--list", action="store_true", help="list the steps and exit")
     return parser
@@ -354,8 +371,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.full and "faces" not in args.steps:
         # Destructive: never let the default chain imply it.
         return _usage_error(parser, "--full only applies to the faces step, which must be named explicitly")
-    if args.rescan and "pets" not in args.steps:
-        return _usage_error(parser, "--rescan only applies to the pets step, which must be named explicitly")
+    if args.rescan and not set(args.steps) & set(RESCAN_STEPS):
+        # Slow, and pets re-creates pet boxes and their tags: never implied.
+        return _usage_error(parser, f"--rescan needs one of these steps named explicitly: {', '.join(RESCAN_STEPS)}")
 
     names = list(dict.fromkeys(args.steps)) or list(DEFAULT_CHAIN)
     options = Options(full=args.full, rescan=args.rescan)

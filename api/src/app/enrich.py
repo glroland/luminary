@@ -29,7 +29,11 @@ from can change for a photo:
 3. recognition.py's auto-tagging, once per photo (not once per face) after
    a "Refresh Faces" run auto-matches at least one of its faces, since who
    is in the photo changed.
-4. The worker's `descriptions` step (start_refresh below), for every photo.
+4. The worker's `descriptions` step (start_refresh below), for photos whose
+   description is missing or out of date.
+
+All of them skip the model when the facts hash stored with the description
+(`description_facts_hash`) still matches.
 
 Best-effort throughout, same shape as every other derived field computed
 in this app (geocode.py's reverse_geocode, chat.py's caption_image/
@@ -53,21 +57,14 @@ find_similar_photos). That's a separate module since it has its own model/
 dimension concerns independent of this one's chat-completion model; see
 its docstring for why.
 
-start_refresh() (routers/descriptions.py's "Refresh Descriptions" button,
-POST /api/descriptions/refresh) is the bulk equivalent of the four
-individually-triggered call sites above: it regenerates `description` for
-every photo in the library, not just ones whose facts just changed --
-e.g. after editing _build_prompt itself (wanting existing rows to pick up
-the new wording/length), or after enabling LUMINARY_OPENAI_* for the first
-time on a library that was synced before it was configured. Same
-background-job shape as sync.py's start_sync()/recognition.py's
-start_refresh() (own thread + event loop, atomic try_start() so a status
-poll right after the POST can't observe a stale previous run, files fanned
-out across a thread pool via asyncio.gather/run_in_executor) -- copy that
-pattern, don't reinvent it, if a fourth such job ever gets added.
+start_refresh() is the worker's catch-up: missing or out-of-date descriptions
+only, or every photo with `rescan` (e.g. after editing _build_prompt or changing
+the model, neither of which is part of the facts hash).
 """
 
 import asyncio
+import hashlib
+import json
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -122,6 +119,73 @@ def _photo_facts(photo_id: str) -> Optional[dict]:
         "individuals": [row["name"] for row in individuals if row["kind"] != "pet"],
         "pets": [row["name"] for row in individuals if row["kind"] == "pet"],
     }
+
+
+def facts_hash(facts: dict) -> str:
+    """Fingerprint of everything a description is composed from. Stored with
+    the description; while it matches, the LLM isn't asked again. The prompt
+    wording and model are left out on purpose: changing those rewrites
+    nothing until `descriptions --rescan`."""
+    parts = [
+        facts["filename"],
+        facts["vlm_description"],
+        facts["location_name"],
+        facts["media_kind"],
+        sorted(facts["individuals"]),
+        sorted(facts["pets"]),
+    ]
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def _library_facts() -> dict[str, dict]:
+    """_photo_facts for every photo, in two queries, plus each row's current
+    `description`/`description_facts_hash` and whether it has been embedded."""
+    with get_connection() as conn:
+        photos = conn.execute(
+            "SELECT p.id, p.filename, p.vlm_description, p.location_name, p.media_kind, p.description, "
+            "p.description_facts_hash, EXISTS (SELECT 1 FROM photo_embeddings e WHERE e.photo_id = p.id "
+            "AND e.source_type = %s) AS embedded FROM photos p",
+            (embeddings.SOURCE_DESCRIPTION,),
+        ).fetchall()
+        tagged = conn.execute(
+            "SELECT DISTINCT f.photo_id, i.name, i.kind FROM faces f JOIN individuals i ON i.id = f.person_id"
+        ).fetchall()
+    library = {row["id"]: {**row, "individuals": [], "pets": []} for row in photos}
+    for row in tagged:
+        if row["photo_id"] in library:
+            library[row["photo_id"]]["pets" if row["kind"] == "pet" else "individuals"].append(row["name"])
+    return library
+
+
+def seed_fingerprints() -> int:
+    """Records today's facts as the fingerprint of any description that has
+    none (written before fingerprints existed), so upgrading doesn't rewrite
+    the whole library. Idempotent: every description written since carries one."""
+    updates = [
+        (facts_hash(facts), photo_id)
+        for photo_id, facts in _library_facts().items()
+        if facts["description"] and not facts["description_facts_hash"]
+    ]
+    if updates:
+        with get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.executemany("UPDATE photos SET description_facts_hash = %s WHERE id = %s", updates)
+            conn.commit()
+        logger.info("Recorded what %d existing description(s) were built from", len(updates))
+    return len(updates)
+
+
+def _pending_work(rescan: bool) -> tuple[list[str], list[str]]:
+    """(photos needing an LLM rewrite, photos needing only their embedding)."""
+    if not rescan:
+        seed_fingerprints()
+    rewrite, embed = [], []
+    for photo_id, facts in _library_facts().items():
+        if rescan or not facts["description"] or facts["description_facts_hash"] != facts_hash(facts):
+            rewrite.append(photo_id)
+        elif not facts["embedded"]:
+            embed.append(photo_id)
+    return rewrite, embed
 
 
 def _build_prompt(facts: dict) -> str:
@@ -186,8 +250,9 @@ def _compose(photo_id: str, facts: dict) -> str:
     return description
 
 
-def enrich_description(photo_id: str) -> bool:
-    """Best-effort: regenerate and store photos.description for one photo.
+def enrich_description(photo_id: str, force: bool = False) -> bool:
+    """Best-effort: regenerate and store photos.description for one photo,
+    unless it already has one built from the same facts (`force` skips that).
     Never raises -- every call site treats this as a side effect, not
     something whose failure should fail the sync/refresh it's
     attached to (see this module's docstring for the full list). Returns
@@ -197,6 +262,14 @@ def enrich_description(photo_id: str) -> bool:
     facts = _photo_facts(photo_id)
     if facts is None:
         return False
+    fingerprint = facts_hash(facts)
+    if not force:
+        with get_connection() as conn:
+            row = conn.execute(
+                "SELECT description, description_facts_hash FROM photos WHERE id = %s", (photo_id,)
+            ).fetchone()
+        if row and row["description"] and row["description_facts_hash"] == fingerprint:
+            return False
 
     try:
         description = _compose(photo_id, facts)
@@ -208,7 +281,10 @@ def enrich_description(photo_id: str) -> bool:
         return False
 
     with get_connection() as conn:
-        conn.execute("UPDATE photos SET description = %s WHERE id = %s", (description, photo_id))
+        conn.execute(
+            "UPDATE photos SET description = %s, description_facts_hash = %s WHERE id = %s",
+            (description, fingerprint, photo_id),
+        )
         conn.commit()
 
     # The embedding must always describe the *current* description text --
@@ -216,7 +292,15 @@ def enrich_description(photo_id: str) -> bool:
     # schedule. Best-effort in its own right (see embeddings.py's module
     # docstring); its own success/failure is independent of the
     # description update above, which has already committed either way.
-    embeddings.embed_description(photo_id)
+    if not embeddings.embed_description(photo_id):
+        # Drop the old text's vectors, so the next worker run sees this
+        # photo still needs embedding.
+        with get_connection() as conn:
+            conn.execute(
+                "DELETE FROM photo_embeddings WHERE photo_id = %s AND source_type = %s",
+                (photo_id, embeddings.SOURCE_DESCRIPTION),
+            )
+            conn.commit()
     return True
 
 
@@ -280,46 +364,50 @@ progress = _RefreshProgress()
 _thread: Optional[threading.Thread] = None
 
 
-def _all_photo_ids() -> list[str]:
-    with get_connection() as conn:
-        rows = conn.execute("SELECT id FROM photos").fetchall()
-        return [row["id"] for row in rows]
-
-
-def start_refresh() -> dict:
-    """Kick off a background description refresh (every photo) in its own
-    thread/event loop if one isn't already running -- same rationale and
-    shape as sync.start_sync()/recognition.start_refresh() (decoupled from
-    the API's own request-handling loop, try_start() flips to "running"
-    synchronously before this returns). Returns the current status
-    snapshot either way."""
+def start_refresh(rescan: bool = False) -> dict:
+    """Kick off a background description refresh in its own thread/event loop
+    if one isn't already running -- same rationale and shape as
+    sync.start_sync() (try_start() flips to "running" synchronously before
+    this returns). Only photos with no description, or whose facts changed
+    since it was written, unless `rescan`."""
     global _thread
     jobs.try_claim(jobs.DESCRIPTIONS)  # raises jobs.JobBusy if any job is running
     progress.try_start()
-    logger.info("Starting description refresh")
-    _thread = jobs.run_in_thread(jobs.DESCRIPTIONS, _run_refresh)
+    logger.info("Starting description refresh (rescan=%s)", rescan)
+    _thread = jobs.run_in_thread(jobs.DESCRIPTIONS, lambda: _run_refresh(rescan))
     return progress.snapshot()
 
 
-async def _run_refresh() -> None:
+async def _run_refresh(rescan: bool = False) -> None:
     loop = asyncio.get_running_loop()
     try:
-        photo_ids = await loop.run_in_executor(_executor, _all_photo_ids)
-        progress.set_total(len(photo_ids))
+        rewrite, embed = await loop.run_in_executor(_executor, _pending_work, rescan)
+        logger.info(
+            "Descriptions: %d photo(s) need an LLM rewrite, %d need only their search embedding",
+            len(rewrite),
+            len(embed),
+        )
+        progress.set_total(len(rewrite) + len(embed))
 
         semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
 
-        async def handle(photo_id: str) -> None:
+        async def handle(photo_id: str, work) -> None:
             async with semaphore:
                 if jobs.cancelled():
                     return
-                updated = await loop.run_in_executor(_executor, enrich_description, photo_id)
+                updated = await loop.run_in_executor(_executor, work, photo_id)
             progress.record(updated)
 
-        await asyncio.gather(*(handle(photo_id) for photo_id in photo_ids))
+        def rewrite_one(photo_id: str) -> bool:
+            return enrich_description(photo_id, force=True)
+
+        await asyncio.gather(
+            *(handle(photo_id, rewrite_one) for photo_id in rewrite),
+            *(handle(photo_id, embeddings.embed_description) for photo_id in embed),
+        )
 
         if jobs.cancelled():
-            logger.info("Description refresh cancelled after %d of %d photo(s)", progress.snapshot()["processed"], len(photo_ids))
+            logger.info("Description refresh cancelled after %d photo(s)", progress.snapshot()["processed"])
             progress.cancel()
             return
 
@@ -327,7 +415,7 @@ async def _run_refresh() -> None:
         logger.info(
             "Description refresh completed: %d updated of %d photo(s)",
             progress.snapshot()["updated"],
-            len(photo_ids),
+            len(rewrite) + len(embed),
         )
     except Exception as exc:
         logger.exception("Description refresh failed")

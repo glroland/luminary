@@ -115,6 +115,7 @@ bin/luminary-worker.sh sync             # just the library sync
 bin/luminary-worker.sh sync trips       # several steps, in the order given
 bin/luminary-worker.sh faces --full     # destructive full face refresh
 bin/luminary-worker.sh pets --rescan    # scan every photo for pets again
+bin/luminary-worker.sh backfill locations descriptions --rescan  # redo it all (slow)
 bin/luminary-worker.sh --list           # the steps and what they do
 ```
 
@@ -125,9 +126,15 @@ index: scans `LUMINARY_PHOTOS_URI` for jpg/jpeg/png/gif/webp/bmp/tif/tiff/
 heic/heif, and movies, inserting new files, updating changed ones, dropping
 rows for files that are gone), `locations`, `trips`, `pets`, `faces`
 (incremental matching), `descriptions`. A step that fails stops the chain
-(`--keep-going` runs the rest). `--full` (faces) and `--rescan` (pets) must
-name their step: the destructive full face refresh is never implied by the
-default chain.
+(`--keep-going` runs the rest). `--full` (faces) and `--rescan` (`backfill`,
+`locations`, `pets`, `descriptions`) must name their step: neither is ever
+implied by the default chain.
+
+A run only does model work for what changed, so one with nothing new finishes
+quickly. Before starting, each step logs how many photos it has to process, and
+progress lines estimate the time left. `--rescan` redoes everything in the
+named steps: every note embedding, location lookup, pet scan or description.
+`pets --rescan` re-creates pet boxes, so pet tags on them are lost.
 
 `bin/luminary-worker.sh` is configured by environment variables (image,
 container engine, an env file, a read-only photos mount: see the header of the
@@ -611,8 +618,9 @@ Like `latitude`/`longitude` themselves, `location_name` is only
 during sync — there's no automatic backfill for photos already indexed
 before a geocoding-related setting (`LUMINARY_GEOCODE_ZOOM`, or the set of
 address fields `geocode.py` looks at) changed. The worker's
-`locations` step (`bin/luminary-worker.sh locations`) re-geocodes every photo
-that already has GPS coordinates, picking up that new result — subject to the
+`locations` step looks up only photos that have no location yet;
+`bin/luminary-worker.sh locations --rescan` re-geocodes every photo with GPS
+coordinates, picking up that new result — subject to the
 same one-request-per-second cap against the public Nominatim instance above.
 
 ### Albums
@@ -807,14 +815,11 @@ No separate configuration beyond `LUMINARY_OPENAI_API_KEY`/`_MODEL`/
 `_BASE_URL` (see "Photo chat" above) — if those aren't set, description
 enrichment just never runs, the same as the openai chat backend itself.
 
-The worker's `descriptions` step is the bulk equivalent of the
-individually-triggered recomputation above: it regenerates `description`
-for every photo in the library, not just ones whose underlying facts just
-changed. Use it after changing `enrich.py`'s prompt (e.g. wanting more
-detail than existing rows were generated with) or after configuring the
-`openai` backend for the first time on a library that was synced before
-it was available. It rewrites every photo through the LLM, so it
-is the slowest step of the default chain.
+The worker's `descriptions` step catches up whatever the calls above didn't:
+it rewrites only descriptions that are missing (including failed calls) or whose
+facts (filename, caption, location, tagged people and pets) changed since they
+were written. After changing `enrich.py`'s prompt or the model, run
+`bin/luminary-worker.sh descriptions --rescan` to rewrite every one.
 
 ### Similarity search (description embeddings)
 
