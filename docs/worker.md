@@ -131,9 +131,11 @@ pet detection.
 
 A cancelled sync never deletes rows.
 
-**Check the mount or share before running.** A backend that lists successfully
-but is empty (for example an unmounted directory) looks like every photo was
-removed, and sync deletes their rows, tags and notes.
+**Empty-library guard.** If sync finds no photos at all while the index has
+some, it deletes nothing and fails (exit `1`): an unmounted share or a wrong
+`LUMINARY_PHOTOS_URI` looks exactly like that. If you really did empty the
+library, use **Purge** on the Manage page. The guard does not cover a partial
+loss, such as one missing subfolder: those rows are still deleted.
 
 ### `locations`
 

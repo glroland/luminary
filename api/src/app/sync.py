@@ -96,6 +96,7 @@ from .config import (
     get_pet_detection_enabled,
     get_video_concurrency,
     get_video_max_probe_bytes,
+    redact_uri,
 )
 from .database import get_connection
 from .storage import THUMBNAIL_SIZE, _extract_exif, _fs_and_root
@@ -929,6 +930,17 @@ async def _run_sync() -> None:
 
         logger.info("Sync found %d photo(s) under %s", len(paths), root)
         progress.set_total(len(paths))
+        if not paths and existing:
+            # An unmounted share or a wrong LUMINARY_PHOTOS_URI lists as empty.
+            # Believing it would delete every row, with its tags and notes.
+            message = (
+                f"No photos found under {redact_uri(root)}, but the index holds {len(existing)}; "
+                "nothing was deleted. Check that the library is mounted and LUMINARY_PHOTOS_URI is right. "
+                "If it really was emptied, purge the index from the Manage page."
+            )
+            logger.error(message)
+            progress.fail(message)
+            return
         _log_pending(paths, root, listing, existing)
 
         seen: set = set()

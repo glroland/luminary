@@ -124,7 +124,8 @@ Every argument goes to the container unchanged (`podman run luminary-worker
 tables/columns, fill derived columns), `sync` (the only way photos enter the
 index: scans `LUMINARY_PHOTOS_URI` for jpg/jpeg/png/gif/webp/bmp/tif/tiff/
 heic/heif, and movies, inserting new files, updating changed ones, dropping
-rows for files that are gone), `locations`, `trips`, `pets`, `faces`
+rows for files that are gone; if it finds no files at all while the index has
+some, it deletes nothing and fails), `locations`, `trips`, `pets`, `faces`
 (incremental matching), `descriptions`. A step that fails stops the chain
 (`--keep-going` runs the rest). `--full` (faces) and `--rescan` (`backfill`,
 `locations`, `pets`, `descriptions`) must name their step: neither is ever

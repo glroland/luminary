@@ -432,7 +432,9 @@ Postgres) lives in `storage.py`/`sync.py`:
   README's "Database" section and `make db`/`make db-recreate`), not
   something this app stands up itself.
 - `sync.py` is the *only* way photos enter the index — it reconciles
-  Postgres against whatever `fs.find()` discovers under the photos root, filtered to
+  Postgres against whatever `fs.find()` discovers under the photos root (finding
+  nothing while the index has rows fails the run and deletes nothing: an unmounted
+  share lists as empty), filtered to
   a fixed set of image extensions (`sync.IMAGE_EXTENSIONS`) so non-photo
   files in a real, messy library (sidecar files, `.DS_Store`, etc.) don't
   get indexed as broken photos. Read-only like `storage.py` — see

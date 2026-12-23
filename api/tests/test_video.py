@@ -170,8 +170,9 @@ def test_resync_leaves_an_unchanged_video_alone_and_removes_a_deleted_one(client
     assert second["id"] == first["id"]
 
     clip.unlink()
+    write_image(tmp_path / "photos" / "keep.jpg")
     assert sync_and_wait(client)["deleted"] == 1
-    assert client.get("/api/photos").json()["photos"] == []
+    assert [p["filename"] for p in client.get("/api/photos").json()["photos"]] == ["keep.jpg"]
 
 
 @needs_ffmpeg

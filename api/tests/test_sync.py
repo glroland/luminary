@@ -50,6 +50,7 @@ def test_sync_deletes_rows_for_files_removed_from_storage(client, tmp_path):
     photo_id = client.get("/api/photos").json()["photos"][0]["id"]
 
     image_path.unlink()
+    write_image(tmp_path / "photos" / "keep.jpg")
 
     status = sync_and_wait(client)
     assert status["status"] == "completed"
@@ -685,9 +686,30 @@ def test_sync_deletes_faces_for_photos_removed_from_storage(client, tmp_path, mo
     assert get_faces(photo_id) != []
 
     image_path.unlink()
+    write_image(tmp_path / "photos" / "keep.jpg")
     sync_and_wait(client)
 
     assert get_faces(photo_id) == []
+
+
+def test_sync_deletes_nothing_when_the_library_looks_empty(client, tmp_path):
+    image_path = tmp_path / "photos" / "sample.jpg"
+    write_image(image_path)
+    sync_and_wait(client)
+
+    image_path.unlink()  # like an unmounted share: the root lists as empty
+
+    status = sync_and_wait(client)
+    assert status["status"] == "error"
+    assert "nothing was deleted" in status["error"]
+    assert status["deleted"] == 0
+    assert len(client.get("/api/photos").json()["photos"]) == 1
+
+
+def test_sync_of_an_empty_library_with_an_empty_index_succeeds(client, tmp_path):
+    (tmp_path / "photos").mkdir()
+
+    assert sync_and_wait(client)["status"] == "completed"
 
 
 def test_sync_status_defaults_to_idle(client):
