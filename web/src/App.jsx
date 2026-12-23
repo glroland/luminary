@@ -44,6 +44,7 @@ import {
   updateTrip,
 } from "./api/client.js";
 import { applyTheme, getStoredTheme } from "./theme.js";
+import { getInitialSidebarOpen, storeSidebarOpen } from "./sidebar.js";
 
 import { matchesLocation } from "./locations.js";
 import { orderByIds } from "./trips.js";
@@ -182,7 +183,7 @@ export default function App() {
   // The Faces page opens photos with the face boxes already showing, and
   // reloads its lists when the viewer closes (faces may have been tagged).
   const [facesReloadKey, setFacesReloadKey] = useState(0);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(getInitialSidebarOpen);
   // null means no filter (all photos); otherwise a directory path as it
   // appears in photo.filename, matched by directoryOf() below including
   // its subdirectories. "" is distinct from null -- it's the sidebar's
@@ -792,7 +793,11 @@ export default function App() {
 
   // Shared by the header's hamburger and the copy PhotoGrid shows in its
   // stuck section header. Stable identity: it's a PhotoGrid effect dep.
-  const handleToggleSidebar = useCallback(() => setSidebarOpen((prev) => !prev), []);
+  // Saved only here, so the screen-size default is never recorded as a choice.
+  const handleToggleSidebar = useCallback(() => {
+    setSidebarOpen(!sidebarOpen);
+    storeSidebarOpen(!sidebarOpen);
+  }, [sidebarOpen]);
 
   // Wait for the session check, then (if sign-in is required) the login screen.
   if (authLoading) return null;

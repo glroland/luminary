@@ -32,6 +32,26 @@ describe("App", () => {
     vi.useRealTimers();
   });
 
+  it("remembers a closed sidebar when the page reopens", async () => {
+    const items = new Map();
+    vi.stubGlobal("localStorage", {
+      getItem: (key) => items.get(key) ?? null,
+      setItem: (key, value) => items.set(key, String(value)),
+    });
+    vi.spyOn(client, "fetchPhotos").mockResolvedValue([]);
+    const toggle = () => screen.getByRole("button", { name: /toggle sidebar/i });
+
+    const first = render(<App />);
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(toggle());
+    first.unmount();
+
+    render(<App />);
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    await screen.findByText(/no photos yet/i);
+    vi.unstubAllGlobals();
+  });
+
   it("renders an empty state when there are no photos", async () => {
     vi.spyOn(client, "fetchPhotos").mockResolvedValue([]);
 
@@ -102,7 +122,6 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByAltText("beach.jpg")).toBeInTheDocument());
     expect(screen.getByAltText("party.jpg")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /toggle sidebar/i }));
     fireEvent.click(screen.getByRole("button", { name: /^by individual$/i }));
     fireEvent.click(screen.getByText("Alice"));
 
@@ -127,7 +146,6 @@ describe("App", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByAltText("beach.jpg")).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole("button", { name: /toggle sidebar/i }));
     fireEvent.click(screen.getByRole("button", { name: /^by tag$/i }));
     fireEvent.click(screen.getByText("Favorites"));
 
@@ -164,7 +182,6 @@ describe("App", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByAltText("beach.jpg")).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole("button", { name: /toggle sidebar/i }));
     fireEvent.click(screen.getByRole("button", { name: /^by album$/i }));
     fireEvent.click(screen.getByRole("button", { name: "Summer" }));
 
@@ -194,7 +211,6 @@ describe("App", () => {
 
     render(<App />);
     await waitFor(() => expect(screen.getByAltText("beach.jpg")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: /toggle sidebar/i }));
     fireEvent.click(screen.getByRole("button", { name: /^by album$/i }));
 
     expect(screen.getByRole("button", { name: "Summer" })).toBeInTheDocument();
@@ -228,7 +244,6 @@ describe("App", () => {
     expect(screen.getByRole("heading", { name: "Summer" })).toBeInTheDocument();
 
     // Leaving it, a later album reload doesn't pull the gallery back.
-    fireEvent.click(screen.getByRole("button", { name: /toggle sidebar/i }));
     fireEvent.click(screen.getByText("All Images"));
     await waitFor(() => expect(screen.getByAltText("beach.jpg")).toBeInTheDocument());
     const loads = fetchAlbums.mock.calls.length;
@@ -427,7 +442,6 @@ describe("App", () => {
 
     render(<App />);
     await waitFor(() => expect(screen.getByAltText("beach.jpg")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: /toggle sidebar/i }));
     expect(screen.queryByRole("button", { name: /clear search results/i })).not.toBeInTheDocument();
 
     await searchViaChat("find party");
