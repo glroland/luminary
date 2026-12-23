@@ -136,6 +136,9 @@ progress lines estimate the time left. `--rescan` redoes everything in the
 named steps: every note embedding, location lookup, pet scan or description.
 `pets --rescan` re-creates pet boxes, so pet tags on them are lost.
 
+See [docs/worker.md](docs/worker.md) for how each step works, how to get a new
+image and how to force work.
+
 `bin/luminary-worker.sh` is configured by environment variables (image,
 container engine, an env file, a read-only photos mount: see the header of the
 script). By default it reads `~/luminary-worker.env`, which can hold both the
