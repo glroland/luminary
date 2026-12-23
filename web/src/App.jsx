@@ -1082,8 +1082,17 @@ export default function App() {
               </span>
             )}
             {canChangePassword && (
-              <button type="button" className="signin-button" onClick={() => changePassword()}>
-                Change password
+              <button
+                type="button"
+                className="theme-toggle password-button"
+                onClick={() => changePassword()}
+                aria-label="Change password"
+                title="Change password"
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <circle cx="8" cy="15" r="4" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M11 12l9-9M16 7l3 3M14 9l2 2" />
+                </svg>
               </button>
             )}
             {authEnabled && (isEditor || signedIn) && (

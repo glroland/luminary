@@ -3226,7 +3226,8 @@ textarea {
 
 /* --- Faces page (FacesPage.jsx) --------------------------------------- */
 
-.faces-button svg {
+.faces-button svg,
+.password-button svg {
   display: block;
   margin: 0 auto;
 }
