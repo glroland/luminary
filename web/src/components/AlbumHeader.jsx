@@ -5,7 +5,7 @@ import { parentChoices } from "../albums.js";
 // of what it contains. Editors and admins also get an "Edit album" panel:
 // name, tags and individuals (each off, included or excluded; included ones
 // with an any/all choice) and an inclusive date range. An exclusion
-// keeps its photos out of the album whatever else put them there. Manually added photos are not
+// keeps its photos out of the album unless an included tag selects them. Manually added photos are not
 // edited here -- they are added and removed from the gallery's right-click
 // menu.
 //

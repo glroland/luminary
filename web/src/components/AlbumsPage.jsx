@@ -23,8 +23,8 @@ import { displayUrl } from "./DisplayPage.jsx";
 // ("slideshow interval", in minutes) and, for admins, lists the access tokens
 // that let a phone/tablet app fetch random images from it, and its tag and
 // individual rules: entries to include (their photos join the album) and to
-// exclude (their photos are kept out, whatever else put them there -- an album
-// with only exclusions is the whole library minus those).
+// exclude (their photos are kept out unless an included tag selects them -- an
+// album with only exclusions is the whole library minus those).
 //
 // `onCreateAlbum(name)`, `onRemovePhotos(albumId, photoIds)` and
 // `onUpdateAlbum(albumId, patch)` return promises; a rejection's message is shown at the top.

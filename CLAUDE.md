@@ -229,7 +229,9 @@ auth is on and they're missing/weak.
   whole union (manual included, undated photos never match), and *excluded* tags and
   individuals (`mode = 'exclude'` in `album_tags`/`album_individuals`, API
   `excluded_tag_ids`/`excluded_individual_ids`) remove their photos from it
-  (manual included). With no source, a range and/or exclusions start from every photo
+  (manual included), **except that an included tag wins over an exclusion** (tags only, not
+  included individuals, not the date range; a child's exclusion still beats a merely
+  inherited tag: `albums._overriding_tags`). With no source, a range and/or exclusions start from every photo
   (a range alone = every photo in it, an exclusion alone = the library minus that tag);
   nothing at all = empty. **Inheritance** (`albums.parent_id`, `albums._effective_rules`): tag,
   individual and date rules merge root first so the child wins conflicts; manual picks and

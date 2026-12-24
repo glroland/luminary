@@ -140,7 +140,41 @@ def test_excluded_tag_filters_every_source(client):
         tags.tag_photo(photo, exclude["id"])
     album = make_album(client, tag_ids=[include["id"]], excluded_tag_ids=[exclude["id"]])
     client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [by_hand_excluded]})
-    assert ids(client, album) == [by_tag]
+    assert set(ids(client, album)) == {by_tag, by_tag_excluded}
+
+
+def test_included_tag_overrides_exclusions_but_not_dates(client):
+    family, blurry = new_tag(client, "family"), new_tag(client, "blurry")
+    bob = client.post("/api/individuals", json={"name": "Bob"}).json()["id"]
+    both = tagged([family, blurry], datetime(2024, 1, 2))
+    with_bob = tagged([family], datetime(2024, 1, 1))
+    add_face(with_bob, bob)
+    old = tagged([family, blurry], datetime(2000, 1, 1))
+    tagged([blurry], datetime(2024, 1, 3))
+    album = make_album(
+        client, tag_ids=[family], excluded_tag_ids=[blurry], excluded_individual_ids=[bob], date_from="2020-01-01"
+    )
+    assert ids(client, album) == [both, with_bob]
+    assert old not in ids(client, album)
+
+
+def test_all_match_overrides_only_when_every_included_tag_is_there(client):
+    a, b, blurry = new_tag(client, "a"), new_tag(client, "b"), new_tag(client, "blurry")
+    matched = tagged([a, b, blurry])
+    by_hand = tagged([a, blurry])
+    album = make_album(client, tag_ids=[a, b], tag_match="all", excluded_tag_ids=[blurry])
+    client.post(f"/api/albums/{album['id']}/photos/add", json={"photo_ids": [by_hand]})
+    assert ids(client, album) == [matched]
+
+
+def test_childs_exclusion_beats_an_inherited_included_tag(client):
+    beach, blurry = new_tag(client, "beach"), new_tag(client, "blurry")
+    sharp = tagged([beach], datetime(2024, 1, 1))
+    soft = tagged([beach, blurry], datetime(2023, 1, 1))
+    parent = make_album(client, name="P", tag_ids=[beach])
+    child = make_album(client, name="C", parent_id=parent["id"], excluded_tag_ids=[blurry])
+    assert ids(client, parent) == [sharp, soft]
+    assert ids(client, child) == [sharp]
 
 
 def test_excluded_tag_with_a_date_range(client):
@@ -404,13 +438,13 @@ def test_child_wins_a_tag_conflict(client):
     assert ids(client, child) == [with_dog]
 
 
-def test_inherited_exclusion_applies_to_the_childs_other_rules(client):
+def test_childs_included_tag_beats_an_inherited_exclusion(client):
     beach, private = new_tag(client, "beach"), new_tag(client, "private")
-    public = tagged([beach])
-    tagged([beach, private])
+    public = tagged([beach], datetime(2024, 1, 1))
+    both = tagged([beach, private], datetime(2023, 1, 1))
     parent = make_album(client, name="P", excluded_tag_ids=[private])
     child = make_album(client, name="C", parent_id=parent["id"], tag_ids=[beach])
-    assert ids(client, child) == [public]
+    assert ids(client, child) == [public, both]
 
 
 def test_childs_date_wins_and_drops_a_contradicted_end(client):

@@ -13,7 +13,9 @@ then, if a date range is set, keeps only photos whose own date falls inside
 it, inclusive of both end days. Photos with no date never satisfy a range.
 Finally, *excluded* tags and individuals (`mode = 'exclude'` in `album_tags` /
 `album_individuals`) remove every photo carrying any of them -- manual picks
-included. Without any of the three sources, an album with a date range and/or
+included -- except that an included tag wins: a photo the tag rule selects stays
+(unless the exclusion is a child's and the included tags are only inherited).
+An included individual gets no such priority. Without any of the three sources, an album with a date range and/or
 exclusions starts from every photo (so an album with only an excluded tag is
 the whole library minus that tag). An album with nothing at all is empty. `created_at` is stored as
 the photo's wall-clock ISO string (see storage.py), so the day is its first
@@ -136,17 +138,21 @@ def _effective_rules(conn, album: dict) -> dict:
       * each end of its date range replaces the inherited one, and drops an
         inherited other end that it contradicts.
 
-    `tags` and `individuals` are {id: "include" | "exclude"}."""
+    `tags` and `individuals` are {id: "include" | "exclude"}; `levels` says
+    how near the album each of those was set (higher is nearer)."""
     rules = {
         "tags": {}, "individuals": {}, "tag_match": "any", "individual_match": "any",
-        "date_from": None, "date_to": None,
+        "date_from": None, "date_to": None, "levels": {},
     }
-    for level in [*reversed(_ancestors(conn, album)), album]:
+    for depth, level in enumerate([*reversed(_ancestors(conn, album)), album]):
         included_tags, included_people = _id_sets(conn, level["id"])
+        excluded_tags = _excluded_tag_ids(conn, level["id"])
+        excluded_people = _excluded_individual_ids(conn, level["id"])
+        rules["levels"].update({i: depth for i in [*included_tags, *included_people, *excluded_tags, *excluded_people]})
         rules["tags"].update({i: "include" for i in included_tags})
-        rules["tags"].update({i: "exclude" for i in _excluded_tag_ids(conn, level["id"])})
+        rules["tags"].update({i: "exclude" for i in excluded_tags})
         rules["individuals"].update({i: "include" for i in included_people})
-        rules["individuals"].update({i: "exclude" for i in _excluded_individual_ids(conn, level["id"])})
+        rules["individuals"].update({i: "exclude" for i in excluded_people})
         if included_tags:
             rules["tag_match"] = level["tag_match"]
         if included_people:
@@ -167,17 +173,42 @@ def _ids_with(modes: dict, mode: str) -> list[str]:
     return sorted(i for i, m in modes.items() if m == mode)
 
 
-def _filters(excluded_tags, excluded_people, date_from, date_to) -> tuple[list[str], list]:
+def _tag_source(tag_ids: list[str], match: str) -> tuple[str, list]:
+    """Subquery for the photos the included tags select."""
+    sql = "SELECT photo_id FROM photo_tags WHERE tag_id = ANY(%s)"
+    if match == "all":
+        return sql + " GROUP BY photo_id HAVING COUNT(DISTINCT tag_id) = %s", [tag_ids, len(tag_ids)]
+    return sql, [tag_ids]
+
+
+def _overriding_tags(rules: dict, level: int) -> list[str]:
+    """The included tags that beat an exclusion set at `level`: those set at
+    that level or nearer the album. With "all" the tags act as one rule, as near
+    as its nearest tag."""
+    included = _ids_with(rules["tags"], "include")
+    if rules["tag_match"] == "all":
+        return included if any(rules["levels"][i] >= level for i in included) else []
+    return [i for i in included if rules["levels"][i] >= level]
+
+
+def _filters(rules, excluded_tags, excluded_people, date_from, date_to) -> tuple[list[str], list]:
     """WHERE conditions on `photos p` for one set of exclusions and dates."""
     where: list[str] = []
     params: list = []
-    if excluded_tags:
-        where.append("p.id NOT IN (SELECT photo_id FROM photo_tags WHERE tag_id = ANY(%s))")
-        params.append(excluded_tags)
-    if excluded_people:
-        # photo_id is never NULL in faces, so NOT IN is safe.
-        where.append("p.id NOT IN (SELECT photo_id FROM faces WHERE person_id = ANY(%s))")
-        params.append(excluded_people)
+    # photo_id is never NULL in faces, so NOT IN is safe.
+    for subquery, excluded in (
+        ("SELECT photo_id FROM photo_tags WHERE tag_id = ANY(%s)", excluded_tags),
+        ("SELECT photo_id FROM faces WHERE person_id = ANY(%s)", excluded_people),
+    ):
+        for level in sorted({rules["levels"][i] for i in excluded}):
+            clause = f"p.id NOT IN ({subquery})"
+            params.append([i for i in excluded if rules["levels"][i] == level])
+            overriding = _overriding_tags(rules, level)
+            if overriding:
+                kept, kept_params = _tag_source(overriding, rules["tag_match"])
+                clause = f"({clause} OR p.id IN ({kept}))"
+                params += kept_params
+            where.append(clause)
     if date_from or date_to:
         where.append("p.created_at IS NOT NULL")  # undated never satisfies a range
         if date_from:
@@ -192,6 +223,8 @@ def _filters(excluded_tags, excluded_people, date_from, date_to) -> tuple[list[s
 def member_ids(conn, album: dict) -> list[str]:
     """Photo ids in the album right now, newest first (undated last).
 
+    An included tag overrides exclusions (_overriding_tags), not date ranges.
+
     Rules may be inherited (_effective_rules); manual picks never are. The
     album's own rules filter everything, its manual picks included. What it
     only inherits never removes one of its own picks: the pick is the child's
@@ -205,9 +238,10 @@ def member_ids(conn, album: dict) -> list[str]:
     own_excluded_tags = _excluded_tag_ids(conn, album["id"])
     own_excluded_people = _excluded_individual_ids(conn, album["id"])
     own_where, own_params = _filters(
-        own_excluded_tags, own_excluded_people, album["date_from"], album["date_to"]
+        rules, own_excluded_tags, own_excluded_people, album["date_from"], album["date_to"]
     )
     inherited_where, inherited_params = _filters(
+        rules,
         [i for i in excluded_tags if i not in own_excluded_tags],
         [i for i in excluded_people if i not in own_excluded_people],
         None if album["date_from"] else rules["date_from"],
@@ -217,15 +251,9 @@ def member_ids(conn, album: dict) -> list[str]:
     sources: list[str] = []
     source_params: list = []
     if tag_ids:
-        if rules["tag_match"] == "all":
-            sources.append(
-                "SELECT photo_id FROM photo_tags WHERE tag_id = ANY(%s) "
-                "GROUP BY photo_id HAVING COUNT(DISTINCT tag_id) = %s"
-            )
-            source_params += [tag_ids, len(tag_ids)]
-        else:
-            sources.append("SELECT photo_id FROM photo_tags WHERE tag_id = ANY(%s)")
-            source_params.append(tag_ids)
+        sql, sql_params = _tag_source(tag_ids, rules["tag_match"])
+        sources.append(sql)
+        source_params += sql_params
 
     if individual_ids:
         if rules["individual_match"] == "all":
