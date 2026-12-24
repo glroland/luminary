@@ -647,7 +647,8 @@ An optional **date range** (inclusive at both ends, either end may be left open)
 then restricts everything, including hand-picked photos; undated photos never
 match a range. Tags and individuals can also be **excluded**: their photos are kept
 out whatever else put them there, except that an included tag wins over an exclusion
-(a child album's exclusion still beats a tag it only inherits), and an album with only exclusions (or only a date
+(as do included individuals when the album's individual match is "any included
+individual, even if excluded"; a child album's exclusion still beats what it only inherits), and an album with only exclusions (or only a date
 range) starts from the whole library. Edit tag and individual rules on the **Albums**
 page (expand an album) or, along with the dates, from the header above an open album. Hand-picked photos are removed on the
 **Albums** page (the album button in the header, next to Faces): expand an album and

@@ -462,10 +462,10 @@ function RuleSection({ album, items, kind, onChange }) {
           </>
         )}
       </div>
-      {included.length > 1 && (
+      {(included.length > 1 || album[kind.matchKey] === "always") && (
         <p className="management-hint">
-          Included {kind.plural} match {album[kind.matchKey] === "all" ? "all" : "any"} of them (change in{" "}
-          <em>Edit album</em>).
+          Included {kind.plural} match {album[kind.matchKey] === "all" ? "all" : "any"} of them
+          {album[kind.matchKey] === "always" ? ", even if excluded" : ""} (change in <em>Edit album</em>).
         </p>
       )}
       {items.length === 0 ? (

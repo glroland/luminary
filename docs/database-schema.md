@@ -314,7 +314,7 @@ never touch the photos backend.
 | `date_from`        | `DATE` | yes      | Inclusive lower bound on the photo's own date (`left(photos.created_at, 10)`; no time zone is applied). `NULL` = no lower bound. |
 | `date_to`          | `DATE` | yes      | Inclusive upper bound; `NULL` = no upper bound. Must not be before `date_from`. |
 | `tag_match`        | `TEXT` | no       | `any` (default) or `all`: how several `album_tags` combine. |
-| `individual_match` | `TEXT` | no       | `any` (default) or `all`: how several `album_individuals` combine. |
+| `individual_match` | `TEXT` | no       | `any` (default), `all` or `always`: how several `album_individuals` combine. `always` is `any`, and the photo also stays despite exclusions. |
 | `parent_id` | `TEXT` | yes | The album whose rules this one inherits (see Inheritance below). Never forms a loop. |
 | `rotation_minutes` | `INTEGER` | no    | How long a remote display shows each image from this album (default `15`, 1–1440). Returned as seconds in `X-Luminary-Display-Seconds` by `GET /api/remote/album/image`. |
 | `is_default` | `BOOLEAN` | no    | The album the web UI opens the gallery on when the page first loads (default `FALSE`). At most one row is `TRUE` (partial unique index `idx_albums_one_default`); `PATCH {"is_default": true}` moves it, `false` clears it. |
@@ -357,8 +357,8 @@ included, and a photo with no date never satisfies it. Then every photo
 carrying any excluded tag or individual is removed, manual picks
 included, **except that an included tag wins**: a photo selected by the tag
 rule (any or, with `tag_match = 'all'`, every included tag) stays despite
-excluded tags and individuals. An included individual gets no such priority,
-and the date range still applies. With none of the three sources, an album with a date range and/or
+excluded tags and individuals. Included individuals get the same priority only with
+`individual_match = 'always'`, and the date range still applies. With none of the three sources, an album with a date range and/or
 exclusions starts from every photo: only a range is every photo in it,
 only an excluded tag is the whole library minus that tag. An album with
 nothing is empty.
@@ -379,7 +379,8 @@ nearer album wins a conflict:
 For exclusions, an included tag wins over one set at the same level or further
 up the chain, so a child's included tag beats a parent's exclusion, while a
 child's exclusion still removes photos selected only by inherited tags. An
-inherited exclusion still removes photos the child includes through a person.
+inherited exclusion still removes photos the child includes through a person,
+unless the match is `always`.
 Manual picks, slideshow settings, tokens and
 `is_default` are not inherited. The child's own manual picks are never removed
 by rules it only inherits, and adding one does not narrow an inherited

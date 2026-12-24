@@ -158,6 +158,30 @@ def test_included_tag_overrides_exclusions_but_not_dates(client):
     assert old not in ids(client, album)
 
 
+def test_individual_match_always_overrides_exclusions(client):
+    concert = new_tag(client, "concert")
+    alice, bob, carol = (
+        client.post("/api/individuals", json={"name": n}).json()["id"] for n in ("Alice", "Bob", "Carol")
+    )
+    at_concert = tagged([concert], datetime(2024, 1, 3))
+    add_face(at_concert, alice)
+    with_bob = add_photo(datetime(2024, 1, 2))
+    add_face(with_bob, alice)
+    add_face(with_bob, bob)
+    carols = add_photo(datetime(2024, 1, 1))
+    add_face(carols, carol)
+    album = make_album(
+        client, individual_ids=[alice, carol], excluded_tag_ids=[concert], excluded_individual_ids=[bob]
+    )
+    assert ids(client, album) == [carols]
+    assert patch(client, album, individual_match="always").status_code == 200
+    assert ids(client, album) == [at_concert, with_bob, carols]
+    # A child's own exclusion still beats individuals it only inherits.
+    child = make_album(client, name="C", parent_id=album["id"], excluded_tag_ids=[concert])
+    assert ids(client, child) == [with_bob, carols]
+    assert patch(client, album, tag_match="always").status_code == 422
+
+
 def test_all_match_overrides_only_when_every_included_tag_is_there(client):
     a, b, blurry = new_tag(client, "a"), new_tag(client, "b"), new_tag(client, "blurry")
     matched = tagged([a, b, blurry])

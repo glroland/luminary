@@ -15,7 +15,8 @@ Finally, *excluded* tags and individuals (`mode = 'exclude'` in `album_tags` /
 `album_individuals`) remove every photo carrying any of them -- manual picks
 included -- except that an included tag wins: a photo the tag rule selects stays
 (unless the exclusion is a child's and the included tags are only inherited).
-An included individual gets no such priority. Without any of the three sources, an album with a date range and/or
+Included individuals get the same priority only with `individual_match =
+'always'` (otherwise it selects like 'any'). Without any of the three sources, an album with a date range and/or
 exclusions starts from every photo (so an album with only an excluded tag is
 the whole library minus that tag). An album with nothing at all is empty. `created_at` is stored as
 the photo's wall-clock ISO string (see storage.py), so the day is its first
@@ -46,6 +47,8 @@ logger = logging.getLogger(__name__)
 _PARENT_LOCK_KEY = 0x616C62  # "alb": serialises changes to albums.parent_id
 
 MATCH_MODES = ("any", "all")
+# "always": any of them, and the photo stays despite exclusions.
+INDIVIDUAL_MATCH_MODES = (*MATCH_MODES, "always")
 
 DEFAULT_ROTATION_MINUTES = 15
 MIN_ROTATION_MINUTES = 1
@@ -181,6 +184,22 @@ def _tag_source(tag_ids: list[str], match: str) -> tuple[str, list]:
     return sql, [tag_ids]
 
 
+def _overrides(rules: dict, level: int) -> list[tuple[str, list]]:
+    """Subqueries for the photos that stay despite an exclusion set at `level`:
+    those the included tags select, and, with individual_match "always", those
+    showing an included individual -- in each case one set at that level or
+    nearer the album."""
+    kept = []
+    tag_ids = _overriding_tags(rules, level)
+    if tag_ids:
+        kept.append(_tag_source(tag_ids, rules["tag_match"]))
+    if rules["individual_match"] == "always":
+        people = [i for i in _ids_with(rules["individuals"], "include") if rules["levels"][i] >= level]
+        if people:
+            kept.append(("SELECT photo_id FROM faces WHERE person_id = ANY(%s)", [people]))
+    return kept
+
+
 def _overriding_tags(rules: dict, level: int) -> list[str]:
     """The included tags that beat an exclusion set at `level`: those set at
     that level or nearer the album. With "all" the tags act as one rule, as near
@@ -203,12 +222,10 @@ def _filters(rules, excluded_tags, excluded_people, date_from, date_to) -> tuple
         for level in sorted({rules["levels"][i] for i in excluded}):
             clause = f"p.id NOT IN ({subquery})"
             params.append([i for i in excluded if rules["levels"][i] == level])
-            overriding = _overriding_tags(rules, level)
-            if overriding:
-                kept, kept_params = _tag_source(overriding, rules["tag_match"])
-                clause = f"({clause} OR p.id IN ({kept}))"
+            for kept, kept_params in _overrides(rules, level):
+                clause += f" OR p.id IN ({kept})"
                 params += kept_params
-            where.append(clause)
+            where.append(f"({clause})")
     if date_from or date_to:
         where.append("p.created_at IS NOT NULL")  # undated never satisfies a range
         if date_from:
@@ -223,7 +240,8 @@ def _filters(rules, excluded_tags, excluded_people, date_from, date_to) -> tuple
 def member_ids(conn, album: dict) -> list[str]:
     """Photo ids in the album right now, newest first (undated last).
 
-    An included tag overrides exclusions (_overriding_tags), not date ranges.
+    Included tags (and "always" individuals) override exclusions (_overrides),
+    not date ranges.
 
     Rules may be inherited (_effective_rules); manual picks never are. The
     album's own rules filter everything, its manual picks included. What it
@@ -403,8 +421,8 @@ def _validate(
         )
     if date_from and date_to and date_to < date_from:
         raise AlbumInvalid("date_to must not be before date_from")
-    if tag_match not in MATCH_MODES or individual_match not in MATCH_MODES:
-        raise AlbumInvalid("match mode must be 'any' or 'all'")
+    if tag_match not in MATCH_MODES or individual_match not in INDIVIDUAL_MATCH_MODES:
+        raise AlbumInvalid("match mode must be 'any' or 'all' (individuals also 'always')")
 
 
 def _check_disjoint(include, exclude, noun: str) -> None:

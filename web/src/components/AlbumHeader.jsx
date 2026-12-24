@@ -34,7 +34,8 @@ function describe(album, tags, individuals, albums) {
   }
   const personNames = names(album.individual_ids, individuals);
   if (personNames.length > 0) {
-    parts.push(`${album.individual_match === "all" ? "all of" : "any of"}: ${personNames.join(", ")}`);
+    const match = { all: "all of", always: "always any of" }[album.individual_match] ?? "any of";
+    parts.push(`${match}: ${personNames.join(", ")}`);
   }
   const excludedPeople = names(album.excluded_individual_ids ?? [], individuals);
   if (excludedPeople.length > 0) {
@@ -222,6 +223,7 @@ export default function AlbumHeader({ album, tags = [], individuals = [], albums
               <select value={individualMatch} onChange={(event) => setIndividualMatch(event.target.value)}>
                 <option value="any">any included individual</option>
                 <option value="all">all included individuals</option>
+                <option value="always">any included individual, even if excluded</option>
               </select>
             </label>
             <div className="album-form-choices">
