@@ -890,15 +890,29 @@ textarea {
   right: 0.25rem;
 }
 
-/* Strip of neighbouring photos under the image. Centred with the overflow
-   clipped on both sides, so however many fit the pane's width are shown. */
+/* Strip of neighbouring photos under the image (Filmstrip.jsx). The track is
+   centred with the overflow clipped on both sides, so however many fit the
+   pane's width are shown, and is shifted as the strip is scrolled. */
 .photo-modal-filmstrip {
-  display: flex;
-  justify-content: center;
-  gap: 4px;
   flex-shrink: 0;
   padding-top: 0.75rem;
   overflow: hidden;
+  user-select: none;
+}
+
+.photo-modal-filmstrip-track {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+
+.photo-modal-filmstrip-spacer {
+  flex-shrink: 0;
+}
+
+.photo-modal-filmstrip-dragging,
+.photo-modal-filmstrip-dragging .photo-modal-filmstrip-item {
+  cursor: grabbing;
 }
 
 .photo-modal-filmstrip-item {

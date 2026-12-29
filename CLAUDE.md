@@ -1549,6 +1549,11 @@ cached) is also per-pod, in-memory state — same caveat.
   modal's size). The optional `photos`/`onNavigate` props (`App.jsx`
   passes `visiblePhotos`) enable stepping between photos: left/right arrow
   keys, edge buttons, and a filmstrip of neighbours under the image.
+  The filmstrip (`Filmstrip.jsx`) scrolls through the whole list without
+  opening anything: drag with the secondary button (two-finger press on a Mac)
+  or use the wheel / two-finger swipe. It renders a window around its middle,
+  padded with spacers past the ends, and returns to the open photo when that
+  changes.
   Escape closes it. All of the modal's key handling ("f" included) lives
   in one `keydown` listener that ignores keys typed into an input/
   textarea/select — add new shortcuts there, behind that same guard.

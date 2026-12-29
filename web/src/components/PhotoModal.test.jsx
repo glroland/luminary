@@ -763,6 +763,38 @@ describe("PhotoModal", () => {
       expect(onNavigate).toHaveBeenCalledWith(PHOTOS[2]);
     });
 
+    it("scrolls the filmstrip by dragging with the right button, up to the ends", async () => {
+      const many = Array.from({ length: 100 }, (_, index) => ({ ...PHOTO, id: `p${index}`, filename: `${index}.jpg` }));
+      const onNavigate = vi.fn();
+      render(<PhotoModal photo={many[50]} photos={many} onNavigate={onNavigate} onClose={() => {}} />);
+      await flush();
+      const strip = document.querySelector(".photo-modal-filmstrip");
+      const shown = (index) => screen.queryByRole("button", { name: `View ${index}.jpg` });
+      expect(shown(90)).not.toBeInTheDocument();
+
+      fireEvent.mouseDown(strip, { button: 2, clientX: 3000 });
+      fireEvent.mouseMove(window, { buttons: 2, clientX: 0 });
+      expect(shown(99)).toBeInTheDocument();
+      expect(shown(50)).not.toBeInTheDocument();
+      fireEvent.mouseMove(window, { buttons: 2, clientX: 9000 });
+      expect(shown(0)).toBeInTheDocument();
+      fireEvent.mouseUp(window, { button: 2 });
+
+      fireEvent.mouseMove(window, { buttons: 2, clientX: 0 });
+      expect(shown(0)).toBeInTheDocument();
+      expect(onNavigate).not.toHaveBeenCalled();
+      expect(fireEvent.contextMenu(strip)).toBe(false);
+    });
+
+    it("scrolls the filmstrip with the wheel", async () => {
+      const many = Array.from({ length: 100 }, (_, index) => ({ ...PHOTO, id: `p${index}`, filename: `${index}.jpg` }));
+      render(<PhotoModal photo={many[0]} photos={many} onNavigate={() => {}} onClose={() => {}} />);
+      await flush();
+
+      fireEvent.wheel(document.querySelector(".photo-modal-filmstrip"), { deltaX: 3000 });
+      expect(screen.getByRole("button", { name: "View 60.jpg" })).toBeInTheDocument();
+    });
+
     it("closes on Escape", async () => {
       const onClose = vi.fn();
       render(<PhotoModal photo={PHOTO} onClose={onClose} />);

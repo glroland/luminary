@@ -8,7 +8,6 @@ import {
   fetchTags,
   individualThumbnailUrl,
   originalUrl,
-  thumbnailUrl,
   tagFace,
   tagPhoto,
   untagFace,
@@ -18,6 +17,7 @@ import { useDescription } from "../descriptions.js";
 import { isVideo } from "../media.js";
 import { useAuth } from "../auth.jsx";
 import { ROTATION_STEP, canRotate, rotateBox, rotatedBy } from "../rotation.js";
+import Filmstrip from "./Filmstrip.jsx";
 import PhotoMap from "./PhotoMap.jsx";
 import PhotoNotes from "./PhotoNotes.jsx";
 import VideoPlayer from "./VideoPlayer.jsx";
@@ -97,9 +97,6 @@ function boxStyle(box, photo, imgRect) {
     height: `${((y2 - y1) / height) * imgRect.height}px`,
   };
 }
-
-// How many neighbours the filmstrip shows on each side of the open photo.
-const FILMSTRIP_RADIUS = 7;
 
 // `photos`/`onNavigate` are optional and together enable stepping to the
 // neighbouring photos (arrow keys, the edge buttons, the filmstrip):
@@ -636,9 +633,6 @@ export default function PhotoModal({
     (tag) => !(photoTags ?? []).some((applied) => applied.id === tag.id)
   );
 
-  const filmstripStart = Math.max(0, photoIndex - FILMSTRIP_RADIUS);
-  const filmstrip = photoIndex === -1 ? [] : photos.slice(filmstripStart, photoIndex + FILMSTRIP_RADIUS + 1);
-
   return (
     <div
       className="photo-modal-backdrop"
@@ -814,21 +808,8 @@ export default function PhotoModal({
               </p>
             )}
           </div>
-          {filmstrip.length > 1 && (
-            <div className="photo-modal-filmstrip">
-              {filmstrip.map((candidate) => (
-                <button
-                  key={candidate.id}
-                  type="button"
-                  className={`photo-modal-filmstrip-item${candidate.id === photo.id ? " photo-modal-filmstrip-item-current" : ""}`}
-                  onClick={() => onNavigate(candidate)}
-                  aria-label={`View ${candidate.filename}`}
-                  aria-current={candidate.id === photo.id ? "true" : undefined}
-                >
-                  <img src={thumbnailUrl(candidate.id, candidate.rotation, candidate.checksum)} alt="" loading="lazy" />
-                </button>
-              ))}
-            </div>
+          {photoIndex !== -1 && photos.length > 1 && (
+            <Filmstrip photos={photos} photoIndex={photoIndex} onSelect={onNavigate} />
           )}
         </div>
 
