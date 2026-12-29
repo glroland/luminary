@@ -7,6 +7,7 @@ import ChatWidget from "./components/ChatWidget.jsx";
 import Logo from "./components/Logo.jsx";
 import AlbumsPage from "./components/AlbumsPage.jsx";
 import FacesPage from "./components/FacesPage.jsx";
+import FloatingReset from "./components/FloatingReset.jsx";
 import ManagementPage from "./components/ManagementPage.jsx";
 import PhotoGrid from "./components/PhotoGrid.jsx";
 import PhotoModal from "./components/PhotoModal.jsx";
@@ -282,6 +283,7 @@ export default function App() {
   // Gallery sort order (date/filename/folder, see SortControl.jsx). Not
   // applied while a search is active -- see visiblePhotos below.
   const [sortOrder, setSortOrder] = useState(SORT_OPTIONS[0].value);
+  const headerRef = useRef(null);
 
   useEffect(() => {
     applyTheme(theme);
@@ -968,7 +970,7 @@ export default function App() {
         onSearchResults={() => showSearchResults(lastSearchResults ?? [])}
       />
       <div className="app-main">
-        <header className="app-header">
+        <header className="app-header" ref={headerRef}>
           <button
             type="button"
             className="sidebar-toggle"
@@ -1110,6 +1112,7 @@ export default function App() {
             )}
           </div>
         </header>
+        <FloatingReset headerRef={headerRef} />
         {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
         {loginOpen && <LoginDialog onClose={() => setLoginOpen(false)} />}
         {error && (
