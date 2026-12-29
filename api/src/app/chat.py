@@ -86,12 +86,15 @@ import importlib.util
 import io
 import json
 import logging
+import queue
 import re
 import threading
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional
+
+from pydantic import BaseModel, ValidationError
 
 from . import auth, embeddings, notes, storage, tracing
 from .config import (
@@ -117,6 +120,31 @@ _MAX_CHAT_IMAGE_DIMENSION = 2048
 
 class ChatNotConfigured(Exception):
     """Raised when the selected backend is missing required configuration."""
+
+
+class InvalidResume(Exception):
+    """The `resume` state sent back after a confirmation isn't one of ours."""
+
+
+class _ResumeCall(BaseModel):
+    id: str
+    name: str
+    arguments: str
+    note: str = ""
+
+
+class _ResumeState(BaseModel):
+    """A turn paused for confirmation, handed to the client and back (there
+    is no server-side conversation state). It is client input like `history`:
+    every call in it still goes through the role check."""
+
+    messages: list[dict]
+    pending: list[_ResumeCall]
+    searched: bool = False
+    before_filter: Optional[list[dict]] = None
+    approved: list[str] = []
+    declined: list[str] = []
+    tool_calls: int = 0
 
 
 @dataclass
@@ -187,6 +215,9 @@ def ask_events(
     timezone: Optional[str] = None,
     user_name: Optional[str] = None,
     photo_id: Optional[str] = None,
+    confirm: bool = False,
+    resume: Optional[dict] = None,
+    cancel: Optional[threading.Event] = None,
 ):
     """What the chat routes call: one chat message as an iterator of
     events, each a dict with exactly one key --
@@ -200,13 +231,21 @@ def ask_events(
       one event unless should_stream();
     {"boxes": [...]} / {"search_results": [...]} (same shapes as
       ChatReply's, the turn's current value) once a tool call has
-      produced them.
+      produced them;
+    {"progress": {"index", "label", "done", "total"}} while a slow tool
+      runs (done/total None when it has no measure), along with early
+      {"search_results": ...} holding the matches found so far;
+    {"confirm": {"name", "arguments", "state"}} instead of running a slow
+      tool, only when `confirm` is set: the turn ends there, and is carried
+      on by calling again with `resume` = {"approved", "state"}.
+
+    `cancel`, once set, stops the turn at the next checkpoint.
 
     Config is validated before this returns, not when the iterator is
     first read -- see _ask_openai_events."""
     return _ask_openai_events(
         photo_bytes, content_type, message, history, search_list, stream=should_stream(), role=role,
-        timezone=timezone, user_name=user_name, photo_id=photo_id,
+        timezone=timezone, user_name=user_name, photo_id=photo_id, confirm=confirm, resume=resume, cancel=cancel,
     )
 
 
@@ -727,6 +766,15 @@ class _Turn:
         # "filter_add" searches among. None until a filter has run this turn.
         self.before_filter: Optional[list[dict]] = None
         self.tool_calls = 0  # how many tool calls this turn has started
+        self.confirm = False  # ask the user before a slow tool
+        self.approved: set[str] = set()  # slow tools the user said yes to
+        self.declined: set[str] = set()  # ... and said no to
+        self.cancel = threading.Event()  # set when the user stops the turn
+        # Where a slow tool sends events while it runs.
+        self.report: Callable[[dict], None] = lambda event: None
+
+    def progress(self, label: str, done: Optional[int] = None, total: Optional[int] = None) -> None:
+        self.report({"progress": {"index": self.tool_calls - 1, "label": label, "done": done, "total": total}})
 
     def set_search_list(self, entries: list[dict]) -> None:
         self.search_list = _by_score(entries)
@@ -762,23 +810,27 @@ def _chat_tools(round_index: int, turn: _Turn) -> dict:
     # Only what this caller's role may use is offered (and it is checked
     # again when a call runs, since a model can name a tool it wasn't offered).
     tools = [tool for tool in tools if _tool_permitted(tool["function"]["name"], turn)]
+    tools = [tool for tool in tools if tool["function"]["name"] not in turn.declined]
     if not tools:
         return {}
     return {"tools": tools}
 
 
-def _run_tool_calls(messages: list, content: str, calls: list[dict], turn: _Turn):
-    """Record the model's tool calls (each {"id", "name", "arguments"},
-    `arguments` still the raw JSON string) and their results on `messages`,
-    ready for the next round; what they found lands on `turn`. A tool
-    failure never fails the chat: it's reported back to the model as the
-    tool's result, so the model can still answer without it.
+# The tools that run a model on this server's CPU, slow enough to ask about
+# first and to report on while they run.
+_SLOW_TOOLS = ("search_photos_semantic", "locate_object")
 
-    A generator: it yields ask_events()'s events as it goes -- a "running"
-    then a "done" {"tool": ...} event around each call (so a caller that
-    forwards them shows the call *before* a slow tool has finished), and
-    {"boxes": ...}/{"search_results": ...} once the calls have changed
-    them. Nothing runs unless it is iterated."""
+_DECLINED = (
+    "The user chose not to run this search. Don't call it again in this reply; "
+    "answer without it, or use a quicker search."
+)
+_STOPPED = "The user stopped the search."
+
+
+def _run_tool_calls(messages: list, content: str, calls: list[dict], turn: _Turn, turn_start: int):
+    """Record the model's tool calls (each {"id", "name", "arguments"},
+    `arguments` still the raw JSON string) on `messages` and run them; see
+    _run_calls."""
     messages.append(
         {
             "role": "assistant",
@@ -793,15 +845,56 @@ def _run_tool_calls(messages: list, content: str, calls: list[dict], turn: _Turn
             ],
         }
     )
+    return (yield from _run_calls(messages, calls, turn, turn_start))
+
+
+def _needs_confirmation(call: dict, turn: _Turn) -> bool:
+    """Whether to ask the user before this call: a slow tool that would
+    really run (not one about to be refused or rejected)."""
+    name = call["name"]
+    if not turn.confirm or name not in _SLOW_TOOLS or name in turn.approved or not _tool_permitted(name, turn):
+        return False
+    arguments = _parsed_arguments(call)
+    if arguments is None:
+        return False
+    if name == "locate_object":
+        return turn.photo_bytes is not None and _text_argument(arguments, "object") is not None
+    mode = _search_mode(arguments, turn)
+    return _text_argument(arguments, "query") is not None and mode is not None and not _mode_problem(turn, mode)
+
+
+def _run_calls(messages: list, calls: list[dict], turn: _Turn, turn_start: int):
+    """Run tool calls already recorded on `messages`, appending their results
+    for the next round; what they found lands on `turn`. A tool failure never
+    fails the chat: it's reported back to the model as the tool's result, so
+    the model can still answer without it.
+
+    A generator: it yields ask_events()'s events as it goes -- a "running"
+    then a "done" {"tool": ...} event around each call (so a caller that
+    forwards them shows the call *before* a slow tool has finished), and
+    {"boxes": ...}/{"search_results": ...} once the calls have changed them.
+    Returns True when it stopped to ask for confirmation (the last event is
+    then {"confirm": ...}), False otherwise. Nothing runs unless it is
+    iterated."""
     boxes_before = len(turn.boxes)
     search_before = turn.search_results
-    for call in calls:
+    paused = None
+    for position, call in enumerate(calls):
+        if turn.cancel.is_set():
+            break
         call, note = _prefer_tag(call, turn)
+        note = call.get("note", "") + note
+        if call["name"] in turn.declined:
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": _DECLINED})
+            continue
+        if _needs_confirmation(call, turn):
+            paused = [{**call, "note": note}, *calls[position + 1 :]]
+            break
         event = {"index": turn.tool_calls, "name": call["name"], "arguments": _parsed_arguments(call)}
         turn.tool_calls += 1
         yield {"tool": {**event, "status": "running"}}
         span = turn.span.child(call["name"], "TOOL", inputs=event["arguments"])
-        result = note + _run_tool_call(call, turn)
+        result = note + (yield from _run_reporting(call, turn))
         span.end(outputs=result)
         messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
         yield {"tool": {**event, "status": "done"}}
@@ -809,6 +902,47 @@ def _run_tool_calls(messages: list, content: str, calls: list[dict], turn: _Turn
         yield {"boxes": list(turn.boxes)}
     if turn.search_results is not search_before:
         yield {"search_results": turn.search_results}
+    if paused is None:
+        return False
+    state = _ResumeState(
+        messages=messages[turn_start:],
+        pending=paused,
+        searched=turn.search_results is not None,
+        before_filter=turn.before_filter,
+        approved=sorted(turn.approved),
+        declined=sorted(turn.declined),
+        tool_calls=turn.tool_calls,
+    )
+    yield {
+        "confirm": {
+            "name": paused[0]["name"],
+            "arguments": _parsed_arguments(paused[0]),
+            "state": state.model_dump_json(),
+        }
+    }
+    return True
+
+
+def _run_reporting(call: dict, turn: _Turn):
+    """_run_tool_call, but a slow tool runs on a thread of its own so what it
+    reports (turn.report) can be yielded while it works. Returns its result."""
+    if call["name"] not in _SLOW_TOOLS:
+        return _run_tool_call(call, turn)
+    reports: queue.Queue = queue.Queue()
+    results: list[str] = []
+
+    def work():
+        try:
+            results.append(_run_tool_call(call, turn))
+        finally:
+            reports.put(None)
+
+    turn.report = reports.put
+    threading.Thread(target=work, name="chat-tool", daemon=True).start()
+    while (event := reports.get()) is not None:
+        yield event
+    turn.report = lambda event: None
+    return results[0] if results else "The tool failed."
 
 
 def _parsed_arguments(call: dict) -> Optional[dict]:
@@ -964,17 +1098,11 @@ def _mode_problem(turn: _Turn, mode: str) -> Optional[str]:
     return None
 
 
-def _apply_search(turn: _Turn, mode: str, photos: list[dict], what: str) -> str:
-    """Apply one search's matches to the turn's search list per `mode` and
-    describe the outcome to the model. A photo's score is its `similarity`
-    when the search graded it (semantic), else _EXACT_MATCH_SCORE.
-
-    A search that would leave nothing never empties a list that has
-    photos in it -- the list is left as it was and the model is told so,
-    so one over-narrow follow-up doesn't throw away what the user is
-    looking at."""
-    logger.info("Chat model searched the library for %s (mode %s): %d match(es)", what, mode, len(photos))
-    found = [
+def _entries(photos: list[dict]) -> list[dict]:
+    """A search's matches as search list entries. A photo's score is its
+    `similarity` when the search graded it (semantic), else
+    _EXACT_MATCH_SCORE."""
+    return [
         {
             "id": photo["id"],
             "filename": photo["filename"],
@@ -982,6 +1110,33 @@ def _apply_search(turn: _Turn, mode: str, photos: list[dict], what: str) -> str:
         }
         for photo in photos
     ]
+
+
+def _combine(turn: _Turn, mode: str, found: list[dict]) -> list[dict]:
+    """The search list that `found` would make of the current one in `mode`."""
+    current = {entry["id"]: entry for entry in turn.search_list}
+    if mode == "filter":
+        # In both searches' results: as good a match as the weaker of the two.
+        return [{**entry, "score": min(entry["score"], current[entry["id"]]["score"])} for entry in found if entry["id"] in current]
+    if mode in ("add", "filter_add"):
+        merged = dict(current)
+        for entry in found:
+            known = merged.get(entry["id"])
+            merged[entry["id"]] = entry if known is None else {**known, "score": max(known["score"], entry["score"])}
+        return list(merged.values())
+    return found
+
+
+def _apply_search(turn: _Turn, mode: str, photos: list[dict], what: str) -> str:
+    """Apply one search's matches to the turn's search list per `mode` and
+    describe the outcome to the model.
+
+    A search that would leave nothing never empties a list that has
+    photos in it -- the list is left as it was and the model is told so,
+    so one over-narrow follow-up doesn't throw away what the user is
+    looking at."""
+    logger.info("Chat model searched the library for %s (mode %s): %d match(es)", what, mode, len(photos))
+    found = _entries(photos)
     current = {entry["id"]: entry for entry in turn.search_list}
 
     if not found:
@@ -1003,22 +1158,15 @@ def _apply_search(turn: _Turn, mode: str, photos: list[dict], what: str) -> str:
             )
         return f"No photos matched {what}. The search list was left unchanged.\n" + _search_list_text(turn, preview=False)
 
+    entries = _combine(turn, mode, found)
     if mode == "filter":
-        # In both searches' results: as good a match as the weaker of the two.
-        entries = [{**entry, "score": min(entry["score"], current[entry["id"]]["score"])} for entry in found if entry["id"] in current]
         outcome = f"Of the {_count(len(current))} in the search list, {len(entries)} also matched {what}; the rest were removed."
         turn.before_filter = list(turn.search_list)
     elif mode in ("add", "filter_add"):
-        merged = dict(current)
-        for entry in found:
-            known = merged.get(entry["id"])
-            merged[entry["id"]] = entry if known is None else {**known, "score": max(known["score"], entry["score"])}
-        entries = list(merged.values())
         outcome = f"Found {_count(len(found))} matching {what}; {len(entries) - len(current)} of them were not already in the search list and were added."
         if mode == "filter_add":
             outcome = f"Among the photos before the last filter, {outcome[0].lower()}{outcome[1:]}"
     else:
-        entries = found
         outcome = f"Found {_count(len(found))} matching {what}."
     if mode in ("new", "add") and len(found) >= storage.SEARCH_RESULTS_LIMIT:
         outcome += f" (A search stops at {storage.SEARCH_RESULTS_LIMIT} matches; there may be more.)"
@@ -1040,8 +1188,21 @@ def _tool_search_semantic(arguments: dict, turn: _Turn) -> str:
     problem = _mode_problem(turn, mode)
     if problem:
         return problem
+    def on_progress(label: str, done: Optional[int], total: Optional[int], matches: list[dict]) -> None:
+        turn.progress(label, done, total)
+        # The matches so far, so the gallery fills as they're found and
+        # they're still there if the user stops the search.
+        partial = _combine(turn, mode, _entries(matches)) if matches else []
+        if partial:
+            turn.report({"search_results": _by_score(partial)})
+
     try:
-        photos = storage.search_photos(query, _MATCH_LEVELS[level], **_restriction(turn, mode))
+        photos = storage.search_photos(
+            query, _MATCH_LEVELS[level], progress=on_progress, cancelled=turn.cancel.is_set,
+            **_restriction(turn, mode),
+        )
+        if turn.cancel.is_set():
+            return _STOPPED
     except embeddings.EmbeddingNotConfigured:
         logger.warning("Chat model called search_photos_semantic, but the embedding model isn't available")
         return "Semantic search isn't available on this server." + _tool_hint(
@@ -1319,7 +1480,9 @@ def _tool_locate_object(arguments: dict, turn: _Turn) -> str:
     if turn.photo_bytes is None:
         return "No photo is open, so there is nothing to search in."
     try:
-        text, found = locate_object(turn.photo_bytes, phrase)
+        text, found = locate_object(turn.photo_bytes, phrase, progress=turn.progress, cancelled=turn.cancel.is_set)
+        if turn.cancel.is_set():
+            return _STOPPED
     except ChatNotConfigured:
         logger.warning("Chat model called locate_object, but Florence-2 isn't available")
         return "Object search isn't available on this server."
@@ -1421,6 +1584,9 @@ def _ask_openai_events(
     timezone: Optional[str] = None,
     user_name: Optional[str] = None,
     photo_id: Optional[str] = None,
+    confirm: bool = False,
+    resume: Optional[dict] = None,
+    cancel: Optional[threading.Event] = None,
 ):
     """The chat loop behind ask(), ask_events() and ask_stream(): returns
     an iterator of ask_events()'s events. `stream` is whether the model's
@@ -1432,6 +1598,14 @@ def _ask_openai_events(
     # streaming response has already started and the status code can no
     # longer be changed).
     client, model, messages = _prepare_openai_call(photo_bytes, content_type, message, history, timezone, user_name)
+    state = None
+    if resume is not None:
+        try:
+            state = _ResumeState.model_validate_json(resume["state"])
+        except ValidationError as exc:
+            raise InvalidResume("That request can't be resumed; ask again.") from exc
+        if not state.pending or any(m.get("role") not in ("assistant", "tool") for m in state.messages):
+            raise InvalidResume("That request can't be resumed; ask again.")
 
     def generate():
         # One trace per turn: this span, a child per model round and a
@@ -1448,17 +1622,38 @@ def _ask_openai_events(
             },
         )
         turn = _Turn(photo_bytes, search_list, span, role, photo_id=photo_id)
+        turn.confirm = confirm
+        if cancel is not None:
+            turn.cancel = cancel
         reply = ""
+        content = ""
         error = None
+        turn_start = len(messages)
+        first_round = 0
         try:
-            for round_index in range(_MAX_CHAT_ROUNDS):
+            if state is not None:
+                turn.approved = set(state.approved)
+                turn.declined = set(state.declined)
+                turn.tool_calls = state.tool_calls
+                turn.before_filter = state.before_filter
+                turn.search_results = turn.search_list if state.searched else None
+                (turn.approved if resume["approved"] else turn.declined).add(state.pending[0].name)
+                messages.extend(state.messages)
+                first_round = sum(1 for m in state.messages if m["role"] == "assistant")
+                pending = [call.model_dump() for call in state.pending]
+                if (yield from _run_calls(messages, pending, turn, turn_start)):
+                    return
+            for round_index in range(first_round, _MAX_CHAT_ROUNDS):
+                if turn.cancel.is_set():
+                    break
                 request = dict(model=model, messages=messages, max_tokens=500, **_chat_tools(round_index, turn))
                 content, calls = yield from _traced_round(client, request, stream, span)
                 if stream:
                     reply += content
                 if not calls:
                     break
-                yield from _run_tool_calls(messages, content, calls, turn)
+                if (yield from _run_tool_calls(messages, content, calls, turn, turn_start)):
+                    return
             # Not streamed: only the last round's text is the reply (text
             # a model writes alongside a tool call is not shown).
             if not stream and content:
@@ -1624,7 +1819,7 @@ def _load_florence():
 _FLORENCE_MIN_SIDE = 32
 
 
-def _run_florence_task(image, task: str, phrase: str = "") -> dict:
+def _run_florence_task(image, task: str, phrase: str = "", cancelled: Optional[Callable[[], bool]] = None) -> dict:
     """Shared Florence-2 inference step: load the model, run `task` (with
     `phrase` appended for the one task that takes free text -- see module
     docstring), and return the parsed result for that task key. `image`
@@ -1651,11 +1846,21 @@ def _run_florence_task(image, task: str, phrase: str = "") -> dict:
             (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
         )
     inputs = processor(text=prompt, images=model_image, return_tensors="pt").to(device, dtype)
+    options = {}
+    if cancelled is not None:
+        from transformers import StoppingCriteria, StoppingCriteriaList
+
+        class _Stopped(StoppingCriteria):
+            def __call__(self, input_ids, scores, **kwargs):
+                return cancelled()
+
+        options["stopping_criteria"] = StoppingCriteriaList([_Stopped()])
     generated_ids = model.generate(
         input_ids=inputs["input_ids"],
         pixel_values=inputs["pixel_values"],
         max_new_tokens=1024,
         num_beams=3,
+        **options,
     )
     generated_text = processor.batch_decode(generated_ids, skip_special_tokens=False)[0]
     parsed = processor.post_process_generation(generated_text, task=task, image_size=(image.width, image.height))
@@ -1671,7 +1876,12 @@ def caption_image(image) -> str:
     return _run_florence_task(image, _FLORENCE_CAPTION_TASK)
 
 
-def locate_object(photo_bytes: bytes, phrase: str) -> tuple[str, list[dict]]:
+def locate_object(
+    photo_bytes: bytes,
+    phrase: str,
+    progress: Optional[Callable[[str], None]] = None,
+    cancelled: Optional[Callable[[], bool]] = None,
+) -> tuple[str, list[dict]]:
     """The locate_object tool: find `phrase` in the photo with Florence-2's
     phrase grounding. Returns (a text result for the chat model to read,
     the boxes for the frontend to draw). Raises ChatNotConfigured if
@@ -1681,7 +1891,11 @@ def locate_object(photo_bytes: bytes, phrase: str) -> tuple[str, list[dict]]:
     # Raise ChatNotConfigured (missing torch/transformers) before doing
     # anything else, including decoding photo_bytes as an image -- a
     # genuinely malformed image shouldn't mask a "not configured" error.
+    if progress is not None:
+        progress("Loading the object-finding model")
     _load_florence()
+    if progress is not None:
+        progress("Looking at the photo")
 
     image = Image.open(io.BytesIO(photo_bytes)).convert("RGB")
     # Match sync.py's indexing: the raw sensor pixel grid ignores EXIF
@@ -1691,7 +1905,7 @@ def locate_object(photo_bytes: bytes, phrase: str) -> tuple[str, list[dict]]:
     # relative to what the frontend overlays them on.
     image = ImageOps.exif_transpose(image) or image
 
-    result = _run_florence_task(image, _FLORENCE_GROUNDING_TASK, phrase)
+    result = _run_florence_task(image, _FLORENCE_GROUNDING_TASK, phrase, cancelled)
     text, boxes = _format_grounding_result(result, phrase)
     if boxes:
         # The chat model was sent a downscaled copy, so pixel coordinates

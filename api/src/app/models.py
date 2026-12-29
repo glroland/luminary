@@ -118,6 +118,14 @@ class SearchListEntry(BaseModel):
     score: float = Field(ge=0, le=1)
 
 
+class ChatResume(BaseModel):
+    """The answer to a {"confirm": ...} event: whether to run the slow tool,
+    and that event's `state`, unchanged."""
+
+    approved: bool
+    state: str = Field(max_length=500_000)
+
+
 class ChatRequest(BaseModel):
     message: str
     history: list[ChatMessage] = []
@@ -128,6 +136,12 @@ class ChatRequest(BaseModel):
     # The user's IANA timezone (e.g. "America/Los_Angeles"), so the model
     # knows what today's date is for them. Optional; unknown -> server time.
     timezone: Optional[str] = Field(default=None, max_length=64)
+    # Ask (with a "confirm" event) before running a slow tool. Off unless the
+    # client can answer.
+    confirm_slow_tools: bool = False
+    # Carries on a turn that ended in a "confirm" event; `message`, `history`
+    # and `search_list` are sent as they were.
+    resume: Optional[ChatResume] = None
 
 
 class FaceBox(BaseModel):

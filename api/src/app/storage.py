@@ -491,6 +491,8 @@ def _search_by_embedding(
 # can have a mediocre best-sentence cosine similarity, so cutting at the
 # user's level first would hide it from the reranker.
 RERANK_RETRIEVAL_FLOOR = 0.3
+# Photos re-scored per step: how often progress is reported and a stop noticed.
+RERANK_BATCH = 8
 
 
 def search_photos(
@@ -499,6 +501,8 @@ def search_photos(
     limit: int = SEARCH_RESULTS_LIMIT,
     photo_ids: Optional[list[str]] = None,
     rerank: Optional[bool] = None,
+    progress: Optional[Callable] = None,
+    cancelled: Optional[Callable[[], bool]] = None,
 ) -> list[dict]:
     """Free-text search over `description` (chat.py's search_photos_semantic
     tool, GET /api/photos/search), in two stages:
@@ -523,7 +527,14 @@ def search_photos(
     library); it's how chat.py filters its search list by a second search,
     applied in SQL before the limit. EmbeddingNotConfigured propagates (a
     user-initiated search should surface a real error); a missing pgvector
-    column degrades to []."""
+    column degrades to [].
+
+    The rerank stage is the slow one, so it scores RERANK_BATCH photos at a
+    time: `progress(label, done, total, matches_so_far)` is called along the
+    way (total None = no measure), and once `cancelled()` is true the matches
+    scored so far are returned."""
+    report = progress or (lambda label, done, total, matches: None)
+    report("Preparing the search", None, None, [])
     want_rerank = bool(config.get_reranker_model()) if rerank is None else rerank
     if not want_rerank:
         return _search_by_embedding(query, threshold, limit, photo_ids)
@@ -534,20 +545,26 @@ def search_photos(
     # The description and each note are scored separately and the best counts,
     # so a photo found through a note isn't ranked out by its description.
     noted = notes.bodies_for_photos([c["id"] for c in candidates]) if candidates else {}
-    texts = [[c.get("description") or "", *noted.get(c["id"], [])] for c in candidates]
-    flat = rerank_module.rerank_scores(query, [text for group in texts for text in group])
-    scores = None
-    if flat is not None:
+    kept: list[dict] = []
+    total = len(candidates)
+    report("Comparing photos", 0, total, [])
+    for start in range(0, total, RERANK_BATCH):
+        if cancelled is not None and cancelled():
+            break
+        batch = candidates[start : start + RERANK_BATCH]
+        texts = [[c.get("description") or "", *noted.get(c["id"], [])] for c in batch]
+        flat = rerank_module.rerank_scores(query, [text for group in texts for text in group])
+        if flat is None:
+            return [c for c in candidates if c["similarity"] >= threshold][:limit]
         remaining = iter(flat)
-        scores = [max(next(remaining) for _ in group) for group in texts]
-    if scores is None:
-        return [c for c in candidates if c["similarity"] >= threshold][:limit]
-
-    for candidate, score in zip(candidates, scores):
-        candidate["embedding_similarity"] = candidate["similarity"]
-        candidate["similarity"] = score
-    kept = [c for c in candidates if c["similarity"] >= threshold]
-    kept.sort(key=lambda c: c["similarity"], reverse=True)
+        for candidate, group in zip(batch, texts):
+            score = max(next(remaining) for _ in group)
+            candidate["embedding_similarity"] = candidate["similarity"]
+            candidate["similarity"] = score
+            if score >= threshold:
+                kept.append(candidate)
+        kept.sort(key=lambda c: c["similarity"], reverse=True)
+        report("Comparing photos", min(start + RERANK_BATCH, total), total, kept[:limit])
     return kept[:limit]
 
 

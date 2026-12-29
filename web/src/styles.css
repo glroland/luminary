@@ -1621,6 +1621,58 @@ textarea {
   font-size: 0.8rem;
 }
 
+.photo-chat-confirm {
+  align-self: flex-start;
+  max-width: 85%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  font-size: 0.85rem;
+}
+
+.photo-chat-confirm p {
+  margin: 0;
+}
+
+.photo-chat-confirm-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.photo-chat-confirm-actions button {
+  background: var(--accent);
+  color: var(--on-accent);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 0.3rem 0.9rem;
+  cursor: pointer;
+}
+
+.photo-chat-confirm-actions button.secondary {
+  background: transparent;
+  color: var(--text-muted);
+  border-color: var(--border);
+}
+
+.photo-chat-confirm .photo-chat-confirm-answer {
+  margin-top: 0.25rem;
+  color: var(--text-muted);
+}
+
+.photo-chat-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.photo-chat-progress progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
 .photo-chat-message {
   max-width: 85%;
   padding: 0.5rem 0.75rem;

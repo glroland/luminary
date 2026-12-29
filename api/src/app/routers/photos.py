@@ -3,11 +3,13 @@ import hashlib
 import io
 import json
 import logging
+import threading
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import iterate_in_threadpool
 
 from .. import auth, chat, embeddings, storage, tags
 from ..models import ChatRequest, FaceList, Photo, PhotoIndex, PhotoList, PhotoSearchResults, PhotoTagList, RotationRequest
@@ -314,7 +316,9 @@ def chat_about_photo(photo_id: str, body: ChatRequest, request: Request):
 # tool (a first semantic search loads a model) sends nothing while it runs,
 # and a proxy in front of us drops a silent response (an OpenShift Route
 # after 30s by default), which the browser reports as a network error.
-_KEEPALIVE_SECONDS = 10
+# It is also how soon a client that left (or pressed Stop) is noticed during a
+# tool that reports no progress.
+_KEEPALIVE_SECONDS = 2
 
 
 def _with_keepalive(events):
@@ -366,9 +370,18 @@ def _chat(
     # must also catch things like pydantic.ValidationError, a ValueError
     # subclass the openai SDK raises when parsing a non-conforming response
     # from a self-hosted server -- a backend failure, not a bad request.
+    # Set once the response is over, however it ended: a client that pressed
+    # Stop or gave up mustn't leave a search running.
+    cancel = threading.Event()
     try:
-        events = iter(chat.ask_events(photo_bytes, content_type, body.message, history, search_list, role=role, timezone=body.timezone, user_name=user_name, photo_id=photo_id))
+        events = iter(chat.ask_events(
+            photo_bytes, content_type, body.message, history, search_list, role=role, timezone=body.timezone,
+            user_name=user_name, photo_id=photo_id, confirm=body.confirm_slow_tools,
+            resume=None if body.resume is None else body.resume.model_dump(), cancel=cancel,
+        ))
         first = next(events, None)
+    except chat.InvalidResume as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     except chat.ChatNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     except Exception:
@@ -380,17 +393,22 @@ def _chat(
     # calls a tool and again when it finishes, {"text": ...} reply pieces
     # (one piece unless LUMINARY_OPENAI_STREAMING is on), {"boxes": [...]}
     # when the model located something in the photo and
-    # {"search_results": [...]} when it changed the search list. Once the
+    # {"search_results": [...]} when it changed the search list (also while a
+    # search runs, with {"progress": {...}}), and {"confirm": {...}} when a
+    # slow tool needs the user's go-ahead first. Once the
     # response has started the status code can't change any more, so a
     # later failure is reported in-band, logged server-side either way.
-    def generate():
+    async def generate():
         try:
             if first is not None:
                 yield json.dumps(first) + "\n"
-            yield from _with_keepalive(events)
+            async for line in iterate_in_threadpool(_with_keepalive(events)):
+                yield line
         except Exception:
             logger.exception("Chat failed mid-stream for %s", subject)
             yield json.dumps({"text": "\n[chat backend failed]"}) + "\n"
+        finally:
+            cancel.set()
 
     # X-Accel-Buffering: nginx (web/) must pass each line on as it arrives.
     return StreamingResponse(generate(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})

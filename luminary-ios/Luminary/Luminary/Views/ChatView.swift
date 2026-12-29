@@ -70,7 +70,7 @@ struct ChatView: View {
                 ForEach(Array(chat.items.enumerated()), id: \.offset) { _, item in
                     row(item)
                 }
-                if chat.isSending { ProgressView().frame(maxWidth: .infinity) }
+                if chat.isSending { working }
                 if !chat.isSending, chat.searchList != nil {
                     Button(chat.turnedUpPhotos == 1 ? "Show 1 photo" : "Show \(chat.turnedUpPhotos) photos") {
                         library.showSearch(chat.searchList ?? [])
@@ -90,6 +90,21 @@ struct ChatView: View {
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
     }
 
+    /// A bar for a tool that says how far it is, a spinner otherwise.
+    @ViewBuilder private var working: some View {
+        if let progress = chat.progress {
+            if let done = progress.done, let total = progress.total, total > 0 {
+                ProgressView(value: Double(done), total: Double(total)) {
+                    status("\(progress.label) \(done) of \(total)")
+                }
+            } else {
+                ProgressView { status(progress.label) }.frame(maxWidth: .infinity)
+            }
+        } else {
+            ProgressView().frame(maxWidth: .infinity)
+        }
+    }
+
     @ViewBuilder private func row(_ item: ChatItem) -> some View {
         switch item {
         case .user(let text):
@@ -107,6 +122,23 @@ struct ChatView: View {
             Label(call.label, systemImage: call.running ? "magnifyingglass" : "checkmark")
                 .font(.footnote)
                 .foregroundStyle(Theme.muted)
+        case .confirm(let request, let approved):
+            VStack(alignment: .leading, spacing: 8) {
+                Text(request.question)
+                if let approved {
+                    Text(approved ? "Run" : "Skipped").font(.footnote).foregroundStyle(Theme.muted)
+                } else {
+                    HStack {
+                        Button("Run") { chat.answer(true, library: library) }
+                            .buttonStyle(.borderedProminent)
+                        Button("Skip") { chat.answer(false, library: library) }
+                            .buttonStyle(.bordered)
+                    }
+                    .disabled(chat.isSending)
+                }
+            }
+            .padding(10)
+            .background(Theme.surface2, in: .rect(cornerRadius: 14))
         }
     }
 
@@ -158,12 +190,19 @@ struct ChatView: View {
                         .labelStyle(.iconOnly)
                         .frame(height: 40)
                 }
-                Button("Send", systemImage: "arrow.up.circle.fill") { send() }
-                    .labelStyle(.iconOnly)
-                    .font(.title)
-                    .frame(height: 40)
-                    .disabled(chat.isSending || recorder.state != .idle
-                        || chat.draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                if chat.isSending {
+                    Button("Stop", systemImage: "stop.circle.fill") { chat.stop() }
+                        .labelStyle(.iconOnly)
+                        .font(.title)
+                        .frame(height: 40)
+                } else {
+                    Button("Send", systemImage: "arrow.up.circle.fill") { send() }
+                        .labelStyle(.iconOnly)
+                        .font(.title)
+                        .frame(height: 40)
+                        .disabled(recorder.state != .idle
+                            || chat.draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
             }
             microphone
         }

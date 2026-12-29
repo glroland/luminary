@@ -390,6 +390,11 @@
       },
       "ChatRequest": {
         "properties": {
+          "confirm_slow_tools": {
+            "default": false,
+            "title": "Confirm Slow Tools",
+            "type": "boolean"
+          },
           "history": {
             "default": [],
             "items": {
@@ -401,6 +406,16 @@
           "message": {
             "title": "Message",
             "type": "string"
+          },
+          "resume": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatResume"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "search_list": {
             "anyOf": [
@@ -433,6 +448,26 @@
           "message"
         ],
         "title": "ChatRequest",
+        "type": "object"
+      },
+      "ChatResume": {
+        "description": "The answer to a {\"confirm\": ...} event: whether to run the slow tool,\nand that event's `state`, unchanged.",
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "state": {
+            "maxLength": 500000,
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approved",
+          "state"
+        ],
+        "title": "ChatResume",
         "type": "object"
       },
       "ConnectionStep": {

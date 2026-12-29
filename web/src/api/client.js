@@ -121,15 +121,29 @@ function browserTimezone() {
   }
 }
 
-export async function chatAboutPhoto(photoId, message, history, onChunk, searchList = null, onTool = null, onSearchResults = null) {
+// `options`: `signal` stops the request (fetch's AbortError is thrown as
+// is), `resume` answers a confirmation ({approved, state}), `onProgress`
+// gets a slow tool's {index, label, done, total}, and `onConfirm` gets
+// {name, arguments, state} when the turn stopped to ask first.
+export async function chatAboutPhoto(photoId, message, history, onChunk, searchList = null, onTool = null, onSearchResults = null, options = {}) {
+  const { signal, resume, onProgress, onConfirm } = options;
   let response;
   try {
     response = await fetch(`${API_BASE}${photoId ? `/photos/${photoId}/chat` : "/chat"}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, history, search_list: searchList, timezone: browserTimezone() }),
+      body: JSON.stringify({
+        message,
+        history,
+        search_list: searchList,
+        timezone: browserTimezone(),
+        confirm_slow_tools: Boolean(onConfirm),
+        ...(resume ? { resume } : {}),
+      }),
+      signal,
     });
-  } catch {
+  } catch (err) {
+    if (err?.name === "AbortError") throw err;
     throw new Error("Could not connect to the API. Is it running?");
   }
 
@@ -164,6 +178,8 @@ export async function chatAboutPhoto(photoId, message, history, onChunk, searchL
     // {index, name, arguments, status}: sent when the model calls a tool
     // ("running") and again when that call finishes ("done").
     if (event.tool) onTool?.(event.tool);
+    if (event.progress) onProgress?.(event.progress);
+    if (event.confirm) onConfirm?.(event.confirm);
     if (Array.isArray(event.boxes)) boxes = event.boxes;
     if (Array.isArray(event.search_results)) {
       searchResults = event.search_results;

@@ -235,6 +235,20 @@ struct ChatTests {
             == .boxes([ChatBox(label: "dog", x1: 1, y1: 2, x2: 3, y2: 4)]))
     }
 
+    @Test func progressAndConfirmationsAreRead() {
+        #expect(ChatEvent.parse(#"{"progress": {"index": 0, "label": "Comparing photos", "done": 8, "total": 40}}"#)
+            == .progress(ToolProgress(label: "Comparing photos", done: 8, total: 40)))
+        #expect(ChatEvent.parse(#"{"confirm": {"name": "locate_object", "arguments": {"object": "dog"}, "state": "s"}}"#)
+            == .confirm(ConfirmRequest(name: "locate_object", arguments: ["object": "dog"], state: "s")))
+    }
+
+    @Test func anUnansweredQuestionGetsAPlaceholder() {
+        let request = ConfirmRequest(name: "search_photos_semantic", arguments: [:], state: "s")
+        #expect(history(of: [.user("snow"), .confirm(request, approved: false)]) == [
+            ChatTurn(role: "user", text: "snow"), ChatTurn(role: "assistant", text: "(Not answered.)"),
+        ])
+    }
+
     @Test func aReplySplitByAToolCallGoesBackAsOne() {
         var items: [ChatItem] = [.user("find dogs")]
         var call = ToolCall(index: 0, name: "list_tags", arguments: [:], running: true)

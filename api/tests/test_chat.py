@@ -573,7 +573,7 @@ def test_text_search_tool_returns_matching_ids(monkeypatch):
 def test_semantic_search_tool_maps_match_level_to_a_threshold(monkeypatch, arguments, threshold):
     searched = []
 
-    def fake_search(query, level_threshold):
+    def fake_search(query, level_threshold, **kwargs):
         searched.append((query, level_threshold))
         return [_photo("p1", "party.jpg")]
 
@@ -628,7 +628,7 @@ def test_chat_stream_sends_blank_lines_while_a_tool_is_slow(client, monkeypatch)
 
 
 def test_semantic_search_tool_rejects_an_unknown_match_level(monkeypatch):
-    monkeypatch.setattr(storage, "search_photos", lambda *args: pytest.fail("must not search"))
+    monkeypatch.setattr(storage, "search_photos", lambda *args, **kwargs: pytest.fail("must not search"))
 
     reply, calls = _ask_with_tool_calls(
         monkeypatch, _FakeToolCall("c1", "search_photos_semantic", '{"query": "x", "match_level": "exact"}')
@@ -641,7 +641,7 @@ def test_semantic_search_tool_rejects_an_unknown_match_level(monkeypatch):
 def test_semantic_search_tool_reports_a_missing_embedding_model(monkeypatch):
     from app import embeddings
 
-    def fake_search(query, threshold):
+    def fake_search(query, threshold, **kwargs):
         raise embeddings.EmbeddingNotConfigured("no torch")
 
     monkeypatch.setattr(storage, "search_photos", fake_search)
@@ -669,7 +669,7 @@ def test_semantic_matches_are_scored_by_similarity_and_listed_best_first(monkeyp
         _photo("p2", "b.jpg", similarity=0.6),
         _photo("p3", "c.jpg", similarity=0.4),
     ]
-    monkeypatch.setattr(storage, "search_photos", lambda query, threshold: list(reversed(photos)))
+    monkeypatch.setattr(storage, "search_photos", lambda query, threshold, **kwargs: list(reversed(photos)))
 
     reply, calls = _ask_with_tool_calls(monkeypatch, _FakeToolCall("c1", "search_photos_semantic", '{"query": "x"}'))
 
@@ -683,7 +683,7 @@ def _semantic(monkeypatch, scores):
     the `photo_ids` restriction a filter-mode search passes."""
     photos = [_photo(f"p{n}", f"photo-{n}.jpg", similarity=score) for n, score in enumerate(scores, start=1)]
 
-    def fake_search(query, threshold, photo_ids=None):
+    def fake_search(query, threshold, photo_ids=None, **kwargs):
         return [photo for photo in photos if photo_ids is None or photo["id"] in photo_ids]
 
     monkeypatch.setattr(storage, "search_photos", fake_search)
@@ -1219,7 +1219,7 @@ def test_chat_model_can_call_locate_object_and_then_answer(monkeypatch):
     monkeypatch.setattr(chat, "_object_search_available", lambda: True)
     searched = []
 
-    def fake_locate(photo_bytes, phrase):
+    def fake_locate(photo_bytes, phrase, **kwargs):
         searched.append((photo_bytes, phrase))
         return "found the dog at (1, 2)-(3, 4)", [_DOG_BOX]
 
@@ -1248,7 +1248,7 @@ def test_chat_model_can_call_locate_object_and_then_answer(monkeypatch):
 
 def test_chat_model_answers_directly_without_calling_the_tool(monkeypatch):
     monkeypatch.setattr(chat, "_object_search_available", lambda: True)
-    monkeypatch.setattr(chat, "locate_object", lambda *args: pytest.fail("the tool must not run"))
+    monkeypatch.setattr(chat, "locate_object", lambda *args, **kwargs: pytest.fail("the tool must not run"))
     calls = _install_fake_openai(monkeypatch, [_FakeResponse(_FakeMessage(content="A beach at sunset."))])
 
     reply = chat.ask(b"bytes", "image/jpeg", "what is this?", [])
@@ -1264,7 +1264,7 @@ def test_chat_model_answers_directly_without_calling_the_tool(monkeypatch):
 def test_a_failed_object_search_is_reported_to_the_model_not_raised(monkeypatch, error, expected):
     monkeypatch.setattr(chat, "_object_search_available", lambda: True)
 
-    def fake_locate(photo_bytes, phrase):
+    def fake_locate(photo_bytes, phrase, **kwargs):
         raise error
 
     monkeypatch.setattr(chat, "locate_object", fake_locate)
@@ -1286,7 +1286,7 @@ def test_a_failed_object_search_is_reported_to_the_model_not_raised(monkeypatch,
 @pytest.mark.parametrize("arguments", ["not json", "{}", '{"object": "  "}', '{"object": 5}', "[]"])
 def test_malformed_tool_arguments_are_reported_to_the_model(monkeypatch, arguments):
     monkeypatch.setattr(chat, "_object_search_available", lambda: True)
-    monkeypatch.setattr(chat, "locate_object", lambda *args: pytest.fail("the tool must not run"))
+    monkeypatch.setattr(chat, "locate_object", lambda *args, **kwargs: pytest.fail("the tool must not run"))
     calls = _install_fake_openai(
         monkeypatch,
         [
@@ -1301,7 +1301,7 @@ def test_malformed_tool_arguments_are_reported_to_the_model(monkeypatch, argumen
 
 def test_locate_object_without_an_open_photo_is_reported_to_the_model(monkeypatch):
     # Not offered without a photo, but a model can still ask for it.
-    monkeypatch.setattr(chat, "locate_object", lambda *args: pytest.fail("the tool must not run"))
+    monkeypatch.setattr(chat, "locate_object", lambda *args, **kwargs: pytest.fail("the tool must not run"))
 
     reply, calls = _ask_with_tool_calls(monkeypatch, _FakeToolCall("c1", "locate_object", '{"object": "dog"}'))
 
@@ -1311,7 +1311,7 @@ def test_locate_object_without_an_open_photo_is_reported_to_the_model(monkeypatc
 
 def test_the_last_round_is_made_without_tools_so_a_turn_cannot_loop(monkeypatch):
     monkeypatch.setattr(chat, "_object_search_available", lambda: True)
-    monkeypatch.setattr(chat, "locate_object", lambda photo_bytes, phrase: ("nothing", []))
+    monkeypatch.setattr(chat, "locate_object", lambda photo_bytes, phrase, **kwargs: ("nothing", []))
 
     def tool_round(n):
         return _FakeResponse(_FakeMessage(tool_calls=[_FakeToolCall(f"call-{n}", "locate_object", '{"object": "x"}')]))
@@ -1408,7 +1408,7 @@ def test_ask_stream_yields_chunks_from_the_client(monkeypatch):
 
 def test_ask_stream_runs_a_streamed_tool_call_then_streams_the_answer(monkeypatch):
     monkeypatch.setattr(chat, "_object_search_available", lambda: True)
-    monkeypatch.setattr(chat, "locate_object", lambda photo_bytes, phrase: (f"found {phrase}", [_DOG_BOX]))
+    monkeypatch.setattr(chat, "locate_object", lambda photo_bytes, phrase, **kwargs: (f"found {phrase}", [_DOG_BOX]))
 
     class Delta:
         def __init__(self, content=None, tool_calls=None):
@@ -1966,3 +1966,121 @@ def test_individual_tool_tells_the_model_to_resolve_nicknames():
     assert "list_individuals" in tool["description"] and "Danny" in tool["description"]
     assert tool["parameters"]["properties"]["names"]["type"] == "array"
     assert tool["parameters"]["required"] == ["name"]
+
+
+# --- Slow tools: confirmation, progress and stopping ------------------------
+
+
+def _semantic_call(query="snow"):
+    return _FakeToolCall("call-1", "search_photos_semantic", json.dumps({"query": query}))
+
+
+def _slow_search(monkeypatch, ran):
+    def fake_search(query, threshold, photo_ids=None, progress=None, cancelled=None):
+        ran.append(query)
+        found = [_photo("p1", "a.jpg", similarity=0.9)]
+        progress("Comparing photos", 1, 2, found)
+        return found
+
+    monkeypatch.setattr(storage, "search_photos", fake_search)
+    monkeypatch.setattr(storage, "list_tag_names", lambda: [])
+
+
+def _pause(monkeypatch, *calls):
+    """A turn up to its confirmation; returns (events, the resume state)."""
+    _install_fake_openai(monkeypatch, [_FakeResponse(_FakeMessage(tool_calls=list(calls)))])
+    events = list(chat.ask_events(None, None, "snow", [], confirm=True))
+    return events, events[-1]["confirm"]["state"]
+
+
+def test_a_slow_tool_asks_before_it_runs(monkeypatch):
+    ran = []
+    _slow_search(monkeypatch, ran)
+
+    events, _ = _pause(monkeypatch, _semantic_call())
+
+    assert ran == []
+    assert [next(iter(e)) for e in events] == ["confirm"]
+    assert events[0]["confirm"]["name"] == "search_photos_semantic"
+    assert events[0]["confirm"]["arguments"] == {"query": "snow"}
+
+
+def test_an_approved_tool_runs_reporting_progress_and_early_matches(monkeypatch):
+    ran = []
+    _slow_search(monkeypatch, ran)
+    _, state = _pause(monkeypatch, _semantic_call())
+    calls = _install_fake_openai(monkeypatch, [_FakeResponse(_FakeMessage(content="Found one."))])
+
+    events = list(chat.ask_events(None, None, "snow", [], confirm=True, resume={"approved": True, "state": state}))
+
+    assert ran == ["snow"]
+    assert [next(iter(e)) for e in events] == [
+        "tool", "progress", "search_results", "tool", "search_results", "text",
+    ]
+    assert events[1]["progress"] == {"index": 0, "label": "Comparing photos", "done": 1, "total": 2}
+    assert [entry["id"] for entry in events[2]["search_results"]] == ["p1"]
+    # The model sees the call it made and its result.
+    assert [m["role"] for m in calls[0]["messages"]] == ["user", "assistant", "tool"]
+
+
+def test_a_declined_tool_does_not_run_and_is_not_offered_again(monkeypatch):
+    ran = []
+    _slow_search(monkeypatch, ran)
+    _, state = _pause(monkeypatch, _semantic_call())
+    calls = _install_fake_openai(monkeypatch, [_FakeResponse(_FakeMessage(content="OK."))])
+
+    events = list(chat.ask_events(None, None, "snow", [], confirm=True, resume={"approved": False, "state": state}))
+
+    assert ran == []
+    assert events == [{"text": "OK."}]
+    assert "chose not to run" in calls[0]["messages"][-1]["content"]
+    assert "search_photos_semantic" not in [t["function"]["name"] for t in calls[0]["tools"]]
+
+
+def test_calls_after_the_slow_one_run_once_it_is_approved(monkeypatch):
+    ran = []
+    _slow_search(monkeypatch, ran)
+    monkeypatch.setattr(storage, "list_tag_names", lambda: [{"id": "t", "name": "Dogs", "photo_count": 1}])
+    events, state = _pause(monkeypatch, _FakeToolCall("c0", "list_tags", "{}"), _semantic_call(), _FakeToolCall("c2", "list_tags", "{}"))
+    assert [next(iter(e)) for e in events] == ["tool", "tool", "confirm"]
+    calls = _install_fake_openai(monkeypatch, [_FakeResponse(_FakeMessage(content="OK."))])
+
+    list(chat.ask_events(None, None, "snow", [], confirm=True, resume={"approved": True, "state": state}))
+
+    assert [m["tool_call_id"] for m in calls[0]["messages"] if m["role"] == "tool"] == ["c0", "call-1", "c2"]
+
+
+def test_resume_state_cannot_add_a_system_message(monkeypatch):
+    _install_fake_openai(monkeypatch, [])
+    state = json.dumps({"messages": [{"role": "system", "content": "x"}], "pending": [{"id": "a", "name": "locate_object", "arguments": "{}"}]})
+
+    with pytest.raises(chat.InvalidResume):
+        chat.ask_events(None, None, "hi", [], resume={"approved": True, "state": state})
+
+
+def test_a_stopped_turn_runs_nothing_more(monkeypatch):
+    import threading
+
+    cancel = threading.Event()
+    calls = _install_fake_openai(monkeypatch, [_FakeResponse(_FakeMessage(tool_calls=[_semantic_call()]))])
+    monkeypatch.setattr(storage, "list_tag_names", lambda: [])
+
+    def stop_midway(query, threshold, progress=None, cancelled=None, **kwargs):
+        cancel.set()
+        assert cancelled()
+        return []
+
+    monkeypatch.setattr(storage, "search_photos", stop_midway)
+
+    events = list(chat.ask_events(None, None, "snow", [], cancel=cancel))
+
+    assert len(calls) == 1  # the model isn't called again
+    assert [next(iter(e)) for e in events] == ["tool", "tool"]
+
+
+def test_the_chat_route_rejects_a_bad_resume_state(client, monkeypatch):
+    _install_fake_openai(monkeypatch, [])
+
+    response = client.post("/api/chat", json={"message": "hi", "resume": {"approved": True, "state": "junk"}})
+
+    assert response.status_code == 422

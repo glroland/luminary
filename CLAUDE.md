@@ -926,6 +926,19 @@ cached) is also per-pod, in-memory state — same caveat.
   deliberately no system message, since some self-hosted chat templates
   reject the system role.
 
+  **Slow tools** (`chat._SLOW_TOOLS`: `search_photos_semantic`, `locate_object`).
+  With `ChatRequest.confirm_slow_tools` (web and iOS set it; off otherwise, so
+  older clients still work) the turn ends in a `{"confirm": {name, arguments,
+  state}}` event instead of running one; the client sends the same request again
+  with `resume: {approved, state}`. `state` is the paused turn's tool messages and
+  pending calls (client input like `history`; roles are re-checked). While one
+  runs (on its own thread) it emits `{"progress": {index, label, done, total}}`,
+  and the semantic search, which reranks `storage.RERANK_BATCH` photos at a time,
+  also early `search_results`. **Stop is the client dropping the request**: the
+  route sets `cancel` when the response ends, and tools check `turn.cancel`
+  between batches (Florence through a stopping criterion). No job state is held
+  in the API. nginx has its own chat location (long read timeout, no buffering).
+
   **Keepalive.** `routers/photos._with_keepalive` sends a blank line every
   `_KEEPALIVE_SECONDS` while waiting for the next event, so a slow tool
   doesn't leave the response silent long enough for the Route (30s) or

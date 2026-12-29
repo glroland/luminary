@@ -31,7 +31,7 @@ describe("PhotoChat", () => {
       expect(screen.getByText("It's a red square.")).toBeInTheDocument();
     });
 
-    expect(chatMock).toHaveBeenCalledWith("1", "Where was this taken?", [], expect.any(Function), null, expect.any(Function), expect.any(Function));
+    expect(chatMock).toHaveBeenCalledWith("1", "Where was this taken?", [], expect.any(Function), null, expect.any(Function), expect.any(Function), expect.any(Object));
   });
 
   it("has no backend checkbox -- the model decides when to search for an object", () => {
@@ -66,6 +66,7 @@ describe("PhotoChat", () => {
       null,
       expect.any(Function),
       expect.any(Function),
+      expect.any(Object),
     );
   });
 
@@ -232,7 +233,7 @@ describe("PhotoChat", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => expect(screen.getByText("Found 3.")).toBeInTheDocument());
-    expect(chatMock).toHaveBeenCalledWith(null, "find beach photos", [], expect.any(Function), previous, expect.any(Function), expect.any(Function));
+    expect(chatMock).toHaveBeenCalledWith(null, "find beach photos", [], expect.any(Function), previous, expect.any(Function), expect.any(Function), expect.any(Object));
     expect(onSearchResults).toHaveBeenCalledWith(found);
   });
 
@@ -310,5 +311,88 @@ describe("PhotoChat", () => {
       [first, { update: false }],
       [narrowed, { update: true }],
     ]);
+  });
+});
+
+describe("PhotoChat slow tools", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function send(text) {
+    fireEvent.change(screen.getByLabelText(/chat message/i), { target: { value: text } });
+    fireEvent.click(screen.getByRole("button", { name: /^send$/i }));
+  }
+
+  // The first reply stops to ask before a semantic search.
+  function mockConfirm() {
+    return vi.spyOn(client, "chatAboutPhoto").mockImplementationOnce(async (...args) => {
+      args[7].onConfirm({ name: "search_photos_semantic", arguments: { query: "snow" }, state: "s1" });
+      return { reply: "", boxes: [], searchResults: null };
+    });
+  }
+
+  it.each([
+    ["Run", true],
+    ["Skip", false],
+  ])("asks before a slow search; %s resumes the turn", async (button, approved) => {
+    const chatMock = mockConfirm().mockResolvedValueOnce({ reply: "Done.", boxes: [] });
+    render(<PhotoChat photoId={null} />);
+
+    send("kids in snow");
+    expect(await screen.findByText(/search what the photos show for “snow”/i)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: button }));
+
+    expect(await screen.findByText("Done.")).toBeInTheDocument();
+    const [, message, history, , , , , options] = chatMock.mock.calls[1];
+    expect(message).toBe("kids in snow");
+    expect(history).toEqual([]);
+    expect(options.resume).toEqual({ approved, state: "s1" });
+    expect(screen.queryByRole("button", { name: "Run" })).not.toBeInTheDocument();
+  });
+
+  it("treats a new message as a no, keeping user and assistant turns alternating", async () => {
+    const chatMock = mockConfirm().mockResolvedValueOnce({ reply: "Hello.", boxes: [] });
+    render(<PhotoChat photoId={null} />);
+
+    send("kids in snow");
+    await screen.findByRole("button", { name: "Run" });
+    send("never mind");
+
+    expect(await screen.findByText("Hello.")).toBeInTheDocument();
+    expect(chatMock.mock.calls[1][2]).toEqual([
+      { role: "user", text: "kids in snow" },
+      { role: "assistant", text: "(Not answered.)" },
+    ]);
+    expect(chatMock.mock.calls[1][7].resume).toBeUndefined();
+    expect(screen.getByText("Skipped")).toBeInTheDocument();
+  });
+
+  it("shows progress while a tool runs, and Stop keeps what was found", async () => {
+    const found = [{ id: "a", filename: "a.jpg", score: 0.9 }];
+    vi.spyOn(client, "chatAboutPhoto").mockImplementation((...args) => {
+      const [, , , , , onTool, onSearchResults, { signal, onProgress }] = args;
+      onTool({ index: 0, name: "search_photos_semantic", arguments: { query: "snow" }, status: "running" });
+      onProgress({ index: 0, label: "Comparing photos", done: 8, total: 40 });
+      onSearchResults(found);
+      return new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    });
+    const onSearchResults = vi.fn();
+    render(<PhotoChat photoId={null} onSearchResults={onSearchResults} />);
+
+    send("snow");
+    const bar = await screen.findByRole("progressbar");
+    expect(bar).toHaveAttribute("value", "8");
+    expect(bar).toHaveAttribute("max", "40");
+    expect(screen.getByText(/comparing photos 8 of 40/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+
+    expect(await screen.findByText(/stopped\. the search results show what was found/i)).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(onSearchResults).toHaveBeenCalledWith(found, { update: false });
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
   });
 });

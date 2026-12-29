@@ -28,10 +28,40 @@ nonisolated struct ChatRequestBody: Encodable, Sendable {
     var history: [ChatTurn]
     var searchList: [SearchEntry]?
     var timezone: String
+    /// Ask before a slow tool runs.
+    var confirmSlowTools = true
+    /// The answer to that question.
+    var resume: ChatResume?
 
     enum CodingKeys: String, CodingKey {
-        case message, history, timezone
+        case message, history, timezone, resume
         case searchList = "search_list"
+        case confirmSlowTools = "confirm_slow_tools"
+    }
+}
+
+nonisolated struct ChatResume: Encodable, Sendable, Equatable {
+    var approved: Bool
+    var state: String  // the confirm event's, unchanged
+}
+
+/// How far a slow tool has got; no total means there's no measure.
+nonisolated struct ToolProgress: Sendable, Equatable {
+    var label: String
+    var done: Int?
+    var total: Int?
+}
+
+/// The server asking before it runs a slow tool.
+nonisolated struct ConfirmRequest: Sendable, Equatable {
+    var name: String
+    var arguments: [String: String]
+    var state: String
+
+    var question: String {
+        name == "locate_object"
+            ? "Look in this photo for “\(arguments["object"] ?? "")”? This can take a minute or more."
+            : "Search what the photos show for “\(arguments["query"] ?? "")”? This can take a minute or more."
     }
 }
 
@@ -86,6 +116,8 @@ nonisolated enum ChatEvent: Sendable, Equatable {
     case tool(ToolCall)
     case boxes([ChatBox])
     case searchResults([SearchEntry])
+    case progress(ToolProgress)
+    case confirm(ConfirmRequest)
 
     /// Nil for the server's keepalive blank lines and anything unrecognised.
     static func parse(_ line: String) -> ChatEvent? {
@@ -96,6 +128,18 @@ nonisolated enum ChatEvent: Sendable, Equatable {
                 var arguments: [String: Loose]?
                 var status: String
             }
+            struct Progress: Decodable {
+                var label: String
+                var done: Int?
+                var total: Int?
+            }
+            struct Confirm: Decodable {
+                var name: String
+                var arguments: [String: Loose]?
+                var state: String
+            }
+            var progress: Progress?
+            var confirm: Confirm?
             var text: String?
             var tool: Tool?
             var boxes: [ChatBox]?
@@ -111,6 +155,14 @@ nonisolated enum ChatEvent: Sendable, Equatable {
         }
         if let boxes = wire.boxes { return .boxes(boxes) }
         if let results = wire.search_results { return .searchResults(results) }
+        if let progress = wire.progress {
+            return .progress(ToolProgress(label: progress.label, done: progress.done, total: progress.total))
+        }
+        if let confirm = wire.confirm {
+            return .confirm(ConfirmRequest(
+                name: confirm.name, arguments: (confirm.arguments ?? [:]).compactMapValues(\.string),
+                state: confirm.state))
+        }
         return nil
     }
 }
@@ -136,6 +188,8 @@ nonisolated enum ChatItem: Sendable, Equatable {
     case user(String)
     case assistant(String)
     case tool(ToolCall)
+    /// `approved` is nil while the question is waiting.
+    case confirm(ConfirmRequest, approved: Bool?)
 }
 
 /// Text grows the reply at the end of the list, or starts one after anything
@@ -153,29 +207,37 @@ nonisolated func apply(_ event: ChatEvent, to items: inout [ChatItem]) {
             if case .tool(let other) = $0 { other.index == call.index && other.running } else { false }
         }
         if let running { items[running] = .tool(call) } else { items.append(.tool(call)) }
-    case .boxes, .searchResults:
+    case .confirm(let request):
+        items.append(.confirm(request, approved: nil))
+    case .boxes, .searchResults, .progress:
         break
     }
 }
 
-/// The conversation as the API takes it: tool rows are display-only, and a
-/// reply a tool call split in two goes back as one message.
+/// The conversation as the API takes it: tool rows and confirmations are
+/// display-only, a reply a tool call split in two goes back as one message, and
+/// a question that was never answered gets a placeholder, so turns alternate.
 nonisolated func history(of items: [ChatItem]) -> [ChatTurn] {
     var turns: [ChatTurn] = []
     for item in items {
         switch item {
-        case .user(let text): turns.append(ChatTurn(role: "user", text: text))
+        case .user(let text):
+            if turns.last?.role == "user" { turns.append(unanswered) }
+            turns.append(ChatTurn(role: "user", text: text))
         case .assistant(let text):
             if turns.last?.role == "assistant" {
                 turns[turns.count - 1].text += "\n" + text
             } else {
                 turns.append(ChatTurn(role: "assistant", text: text))
             }
-        case .tool: break
+        case .tool, .confirm: break
         }
     }
+    if turns.last?.role == "user" { turns.append(unanswered) }
     return turns
 }
+
+private nonisolated let unanswered = ChatTurn(role: "assistant", text: "(Not answered.)")
 
 /// A reply without its Markdown, for reading aloud.
 nonisolated func speakable(_ markdown: String) -> String {

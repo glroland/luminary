@@ -101,3 +101,24 @@ def test_search_photos_falls_back_to_embedding_order_when_reranking_fails(client
     results = storage.search_photos("a cat", threshold=0.8)
 
     assert [r["id"] for r in results] == ["photo-cat"]  # threshold applied to cosine
+
+
+def test_search_photos_reports_progress_and_can_be_stopped(client, monkeypatch):
+    for n in range(storage.RERANK_BATCH + 2):
+        _insert_photo_with_embedding(f"photo-{n}", "a cat", 1.0, 0.0)
+    monkeypatch.setenv("LUMINARY_RERANKER_MODEL", "fake")
+    monkeypatch.setattr(rerank, "_reranker", _FakeCrossEncoder({"a cat": 4.0}))
+    monkeypatch.setattr(storage.embeddings, "embed_text", lambda text, is_query=False: _embedding_vector(1.0, 0.0))
+    seen = []
+    stop = []
+
+    def progress(label, done, total, matches):
+        seen.append((done, total, len(matches)))
+        if done:
+            stop.append(True)
+
+    results = storage.search_photos("a cat", threshold=0.5, progress=progress, cancelled=lambda: bool(stop))
+
+    assert len(results) == storage.RERANK_BATCH
+    total = storage.RERANK_BATCH + 2
+    assert seen == [(None, None, 0), (0, total, 0), (storage.RERANK_BATCH, total, storage.RERANK_BATCH)]
