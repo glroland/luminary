@@ -300,7 +300,7 @@ export default function App() {
     setSelectedPhoto(photo);
   }
 
-  // Turn a photo (45-degree steps, see rotation.js). The API rotates the
+  // Turn a photo (quarter turns, see rotation.js). The API rotates the
   // images it serves; here every copy of the photo the page holds -- the
   // list, the open photo, the search results (which are copies) -- takes the
   // new angle, which also changes the thumbnail/original URLs and so reloads

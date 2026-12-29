@@ -913,15 +913,15 @@ describe("PhotoModal", () => {
   });
 
   describe("rotation", () => {
-    it("steps 45 degrees either way and shows the turned image", async () => {
+    it("steps 90 degrees either way and shows the turned image", async () => {
       const onRotate = vi.fn().mockResolvedValue(undefined);
       const { rerender } = render(<PhotoModal photo={PHOTO} onClose={() => {}} onRotate={onRotate} />);
       await flush();
 
-      fireEvent.click(screen.getByRole("button", { name: "Rotate right 45°" }));
-      expect(onRotate).toHaveBeenLastCalledWith(PHOTO, 45);
-      fireEvent.click(screen.getByRole("button", { name: "Rotate left 45°" }));
-      expect(onRotate).toHaveBeenLastCalledWith(PHOTO, 315);
+      fireEvent.click(screen.getByRole("button", { name: "Rotate right 90°" }));
+      expect(onRotate).toHaveBeenLastCalledWith(PHOTO, 90);
+      fireEvent.click(screen.getByRole("button", { name: "Rotate left 90°" }));
+      expect(onRotate).toHaveBeenLastCalledWith(PHOTO, 270);
       expect(screen.queryByRole("button", { name: "Reset rotation" })).not.toBeInTheDocument();
 
       const turned = { ...PHOTO, rotation: 315 };
@@ -932,7 +932,7 @@ describe("PhotoModal", () => {
         expect.stringContaining("/photos/1/original?r=315"),
       );
       // Rotating right from 315 wraps to 0; reset goes straight to 0.
-      fireEvent.click(screen.getByRole("button", { name: "Rotate right 45°" }));
+      fireEvent.click(screen.getByRole("button", { name: "Rotate right 90°" }));
       expect(onRotate).toHaveBeenLastCalledWith(turned, 0);
       fireEvent.click(screen.getByRole("button", { name: "Reset rotation" }));
       expect(onRotate).toHaveBeenLastCalledWith(turned, 0);
@@ -948,16 +948,16 @@ describe("PhotoModal", () => {
       render(<PhotoModal photo={PHOTO} onClose={() => {}} onRotate={onRotate} />);
       await flush();
       fireEvent.keyDown(window, { key: "]" });
-      expect(onRotate).toHaveBeenLastCalledWith(PHOTO, 45);
+      expect(onRotate).toHaveBeenLastCalledWith(PHOTO, 90);
       fireEvent.keyDown(window, { key: "[" });
-      expect(onRotate).toHaveBeenLastCalledWith(PHOTO, 315);
+      expect(onRotate).toHaveBeenLastCalledWith(PHOTO, 270);
     });
 
     it("shows the error when the API refuses", async () => {
       const onRotate = vi.fn().mockRejectedValue(new Error("Only still photos can be rotated"));
       render(<PhotoModal photo={PHOTO} onClose={() => {}} onRotate={onRotate} />);
       await flush();
-      fireEvent.click(screen.getByRole("button", { name: "Rotate right 45°" }));
+      fireEvent.click(screen.getByRole("button", { name: "Rotate right 90°" }));
       expect(await screen.findByRole("alert")).toHaveTextContent("Only still photos can be rotated");
     });
 

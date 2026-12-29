@@ -647,19 +647,19 @@ export default function PhotoModal({
                 type="button"
                 className="close-button"
                 onClick={() => rotateRef.current(rotatedBy(photo.rotation, -ROTATION_STEP))}
-                aria-label="Rotate left 45°"
-                title="Rotate left 45° ( [ )"
+                aria-label="Rotate left 90°"
+                title="Rotate left 90° ( [ )"
               >
-                ↺ 45°
+                ↺ 90°
               </button>
               <button
                 type="button"
                 className="close-button"
                 onClick={() => rotateRef.current(rotatedBy(photo.rotation, ROTATION_STEP))}
-                aria-label="Rotate right 45°"
-                title="Rotate right 45° ( ] )"
+                aria-label="Rotate right 90°"
+                title="Rotate right 90° ( ] )"
               >
-                ↻ 45°
+                ↻ 90°
               </button>
               {!!photo.rotation && (
                 <button

@@ -6,9 +6,12 @@ describe("rotation", () => {
     expect(normalizeRotation(-45)).toBe(315);
     expect(normalizeRotation(405)).toBe(45);
     expect(normalizeRotation(-360)).toBe(0);
-    expect(rotatedBy(315, 45)).toBe(0);
-    expect(rotatedBy(0, -45)).toBe(315);
-    expect(rotatedBy(undefined, 45)).toBe(45);
+    expect(rotatedBy(270, 90)).toBe(0);
+    expect(rotatedBy(0, -90)).toBe(270);
+    expect(rotatedBy(undefined, 90)).toBe(90);
+    expect(rotatedBy(45, 90)).toBe(90);
+    expect(rotatedBy(45, -90)).toBe(0);
+    expect(rotatedBy(315, 90)).toBe(0);
   });
 
   it("swaps the sides for a quarter turn and grows the canvas at 45", () => {
