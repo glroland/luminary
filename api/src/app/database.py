@@ -606,6 +606,31 @@ def init_db() -> None:
 BACKFILL_BATCH_SIZE = 500
 
 
+def repair_representative_thumbnails(conn, person_ids=None) -> int:
+    """`individuals.representative_thumbnail` is a copy of one face crop, so
+    removing or moving that face leaves it behind. For each of `person_ids`
+    (None = everyone) whose preview is no longer the crop of one of their own
+    faces, take another (manual tags first), or clear it if they have none.
+    Runs in the caller's transaction; returns how many changed."""
+    if person_ids is not None:
+        person_ids = [person_id for person_id in set(person_ids) if person_id]
+        if not person_ids:
+            return 0
+    replacement = (
+        "(SELECT f.thumbnail FROM faces f WHERE f.person_id = i.id AND f.thumbnail IS NOT NULL "
+        "ORDER BY (f.tag_source = 'manual') DESC, f.match_confidence DESC NULLS LAST, f.id LIMIT 1)"
+    )
+    sql = (
+        f"UPDATE individuals i SET representative_thumbnail = {replacement} "
+        "WHERE NOT EXISTS (SELECT 1 FROM faces f WHERE f.person_id = i.id "
+        "AND f.thumbnail = i.representative_thumbnail) "
+        f"AND i.representative_thumbnail IS DISTINCT FROM {replacement}"
+    )
+    if person_ids is None:
+        return conn.execute(sql).rowcount
+    return conn.execute(sql + " AND i.id = ANY(%s)", (person_ids,)).rowcount
+
+
 def backfill_data() -> None:
     """Row-level data backfills for columns added after a database was first
     indexed. Kept out of init_db() and run on a background thread after the
@@ -659,6 +684,11 @@ def backfill_data() -> None:
         "SELECT id FROM photos WHERE media_kind = 'image' AND lower(filename) LIKE '%%.gif' LIMIT %s)",
     )
     _backfill_phashes()
+    with get_connection() as conn:
+        repaired = repair_representative_thumbnails(conn)
+        conn.commit()
+    if repaired:
+        logger.info("Repaired %d individual preview face(s)", repaired)
 
 
 def _backfill_phashes() -> None:

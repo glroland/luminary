@@ -148,7 +148,7 @@ from .config import (
     get_pet_match_threshold,
     get_pet_reject_threshold,
 )
-from .database import get_connection
+from .database import get_connection, repair_representative_thumbnails
 
 logger = logging.getLogger(__name__)
 
@@ -283,6 +283,13 @@ def _cached_embedding(face: dict, embedder_id: str) -> Optional[np.ndarray]:
 def _mean_embedding(embeddings: list[list[float]]) -> list[float]:
     length = len(embeddings[0])
     return [sum(embedding[i] for embedding in embeddings) / len(embeddings) for i in range(length)]
+
+
+def _repair_previews() -> None:
+    """After the thumbnail backfill, so a face it just cropped can serve."""
+    with get_connection() as conn:
+        repair_representative_thumbnails(conn)
+        conn.commit()
 
 
 def _backfill_missing_reference_thumbnails() -> None:
@@ -902,6 +909,7 @@ async def _run_refresh(full: bool = False) -> None:
 
     try:
         await loop.run_in_executor(_executor, _backfill_missing_reference_thumbnails)
+        await loop.run_in_executor(_executor, _repair_previews)
         individual_names = await loop.run_in_executor(_executor, _individual_names)
 
         # One plan per kind: its references, its untagged candidates and its

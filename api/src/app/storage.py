@@ -15,7 +15,7 @@ from PIL.ExifTags import IFD
 
 from . import albums, backend_connection, config, embeddings, notes, perceptual
 from . import rerank as rerank_module
-from .database import get_connection
+from .database import get_connection, repair_representative_thumbnails
 
 logger = logging.getLogger(__name__)
 
@@ -1026,7 +1026,8 @@ def delete_photo(photo_id: str) -> bool:
     with get_connection() as conn:
         # No FK cascade (see database.py) -- clean up the photo's faces and
         # tags explicitly so they don't outlive their photo row.
-        conn.execute("DELETE FROM faces WHERE photo_id = %s", (photo_id,))
+        removed = conn.execute("DELETE FROM faces WHERE photo_id = %s RETURNING person_id", (photo_id,)).fetchall()
+        repair_representative_thumbnails(conn, [row["person_id"] for row in removed])
         conn.execute("DELETE FROM face_rejections WHERE photo_id = %s", (photo_id,))
         conn.execute("DELETE FROM photo_tags WHERE photo_id = %s", (photo_id,))
         conn.execute("DELETE FROM photo_notes WHERE photo_id = %s", (photo_id,))
@@ -1357,9 +1358,12 @@ def replace_faces(photo_id: str, boxes: list[dict], kinds: Optional[list[str]] =
     caller that passes `kinds` should only pass boxes of those kinds."""
     with get_connection() as conn:
         if kinds is None:
-            conn.execute("DELETE FROM faces WHERE photo_id = %s", (photo_id,))
+            removed = conn.execute("DELETE FROM faces WHERE photo_id = %s RETURNING person_id", (photo_id,))
         else:
-            conn.execute("DELETE FROM faces WHERE photo_id = %s AND kind = ANY(%s)", (photo_id, list(kinds)))
+            removed = conn.execute(
+                "DELETE FROM faces WHERE photo_id = %s AND kind = ANY(%s) RETURNING person_id", (photo_id, list(kinds))
+            )
+        repair_representative_thumbnails(conn, [row["person_id"] for row in removed.fetchall()])
         if boxes:
             with conn.cursor() as cursor:
                 cursor.executemany(

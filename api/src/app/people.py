@@ -46,7 +46,7 @@ from PIL import Image, ImageOps
 
 from . import embeddings, storage
 from .config import get_face_match_threshold, get_pet_match_threshold
-from .database import get_connection
+from .database import get_connection, repair_representative_thumbnails
 
 logger = logging.getLogger(__name__)
 
@@ -341,6 +341,7 @@ def untag_face(face_id: str) -> bool:
             "AND thumbnail IS NOT NULL",
             (str(uuid.uuid4()), match_threshold, face_id),
         )
+        previous = conn.execute("SELECT person_id FROM faces WHERE id = %s", (face_id,)).fetchone()
         cursor = conn.execute(
             "UPDATE faces SET person_id = NULL, thumbnail = NULL, tag_source = NULL, match_confidence = NULL "
             "WHERE id = %s RETURNING photo_id",
@@ -349,6 +350,7 @@ def untag_face(face_id: str) -> bool:
         row = cursor.fetchone()
         if row:
             _clear_description(conn, row["photo_id"])
+            repair_representative_thumbnails(conn, [previous["person_id"]])
         conn.commit()
 
     return row is not None
@@ -516,6 +518,8 @@ def tag_face(face_id: str, person_id: str, defer_slow_work: bool = False) -> Opt
                 "UPDATE individuals SET representative_thumbnail = %s WHERE id = %s",
                 (thumbnail, person_id),
             )
+        if face["person_id"] != person_id:
+            repair_representative_thumbnails(conn, [face["person_id"]])
         conn.commit()
 
     return {

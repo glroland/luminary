@@ -1,3 +1,5 @@
+from PIL import Image
+
 from conftest import sync_and_wait, write_image
 
 
@@ -333,3 +335,102 @@ def test_create_individual_in_group(client):
     ).json()
     assert created["group_id"] == group["id"] and created["sort_order"] == 3
     assert client.post("/api/individuals", json={"name": "X", "group_id": "nope"}).status_code == 422
+
+
+def _two_tagged_faces(client, tmp_path, monkeypatch):
+    """One person tagged on two differently coloured faces; the second is
+    tagged last, so it is the preview."""
+    from app import chat, face_detection
+
+    boxes = [{"x1": 0.0, "y1": 0.0, "x2": 10.0, "y2": 20.0}, {"x1": 10.0, "y1": 0.0, "x2": 20.0, "y2": 20.0}]
+    monkeypatch.setattr(chat, "caption_image", lambda image: "two people")
+    monkeypatch.setattr(face_detection, "detect_faces", lambda image: boxes)
+    path = tmp_path / "photos" / "pair.jpg"
+    write_image(path, size=(20, 20))
+    with Image.open(path) as image:
+        image.paste("blue", (10, 0, 20, 20))
+        image.save(path)
+    sync_and_wait(client)
+
+    photo_id = client.get("/api/photos").json()["photos"][0]["id"]
+    faces = sorted(client.get(f"/api/photos/{photo_id}/faces").json()["faces"], key=lambda f: f["x1"])
+    person_id = client.post("/api/individuals", json={"name": "Rae"}).json()["id"]
+    for face in faces:
+        client.post(f"/api/faces/{face['id']}/tag", json={"person_id": person_id})
+    return photo_id, person_id, faces
+
+
+def _preview(client, person_id):
+    return client.get(f"/api/individuals/{person_id}/thumbnail")
+
+
+def _crop(client, face):
+    return client.get(f"/api/faces/{face['id']}/thumbnail").content
+
+
+def test_untagging_the_preview_face_falls_back_to_another_then_clears(client, tmp_path, monkeypatch):
+    _, person_id, (first, second) = _two_tagged_faces(client, tmp_path, monkeypatch)
+    first_crop = _crop(client, first)
+    assert _preview(client, person_id).content == _crop(client, second)
+
+    client.delete(f"/api/faces/{second['id']}/tag")
+    assert _preview(client, person_id).content == first_crop
+
+    client.delete(f"/api/faces/{first['id']}/tag")
+    assert _preview(client, person_id).status_code == 404
+
+
+def test_untagging_another_face_keeps_the_preview(client, tmp_path, monkeypatch):
+    _, person_id, (first, second) = _two_tagged_faces(client, tmp_path, monkeypatch)
+    preview = _preview(client, person_id).content
+
+    client.delete(f"/api/faces/{first['id']}/tag")
+    assert _preview(client, person_id).content == preview
+
+
+def test_moving_the_preview_face_updates_the_old_person(client, tmp_path, monkeypatch):
+    _, person_id, (first, second) = _two_tagged_faces(client, tmp_path, monkeypatch)
+    first_crop = _crop(client, first)
+    other_id = client.post("/api/individuals", json={"name": "Sol"}).json()["id"]
+
+    client.post(f"/api/faces/{second['id']}/tag", json={"person_id": other_id})
+    assert _preview(client, person_id).content == first_crop
+
+
+def test_deleting_the_photo_clears_the_preview(client, tmp_path, monkeypatch):
+    photo_id, person_id, _ = _two_tagged_faces(client, tmp_path, monkeypatch)
+
+    assert client.delete(f"/api/photos/{photo_id}").status_code == 204
+    assert _preview(client, person_id).status_code == 404
+
+
+def test_sync_removing_the_photo_clears_the_preview(client, tmp_path, monkeypatch):
+    _, person_id, _ = _two_tagged_faces(client, tmp_path, monkeypatch)
+    write_image(tmp_path / "photos" / "other.jpg")
+    (tmp_path / "photos" / "pair.jpg").unlink()
+
+    sync_and_wait(client)
+    assert _preview(client, person_id).status_code == 404
+
+
+def test_redetecting_faces_clears_the_preview(client, tmp_path, monkeypatch):
+    from app import storage
+
+    photo_id, person_id, _ = _two_tagged_faces(client, tmp_path, monkeypatch)
+
+    storage.replace_faces(photo_id, [])
+    assert _preview(client, person_id).status_code == 404
+
+
+def test_backfill_repairs_a_preview_left_stale(client, tmp_path, monkeypatch):
+    from app import database
+
+    _, person_id, (first, second) = _two_tagged_faces(client, tmp_path, monkeypatch)
+    first_crop = _crop(client, first)
+    # The state an earlier version left behind: untagged, preview untouched.
+    with database.get_connection() as conn:
+        conn.execute("UPDATE faces SET person_id = NULL, thumbnail = NULL WHERE id = %s", (second["id"],))
+        conn.commit()
+
+    database.backfill_data()
+    assert _preview(client, person_id).content == first_crop

@@ -1095,6 +1095,11 @@ cached) is also per-pod, in-memory state — same caveat.
   `DELETE /api/individuals/{id}`/`delete_individual`, both of which clear
   `person_id`/`thumbnail`/`tag_source`/`match_confidence` together.)
 
+  `individuals.representative_thumbnail` is a *copy* of a face crop: anything
+  that removes or moves a face must call
+  `database.repair_representative_thumbnails` in the same transaction (the
+  worker's `backfill` and `faces` steps run it for everyone).
+
   (`people.py` never rewrites `photos.description`: `tag_face` leaves it,
   while `untag_face`, `delete_individual` and a re-tag to someone else set it
   to `NULL` and delete its description `photo_embeddings` rows in the same

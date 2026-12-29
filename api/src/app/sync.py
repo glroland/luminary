@@ -98,7 +98,7 @@ from .config import (
     get_video_max_probe_bytes,
     redact_uri,
 )
-from .database import get_connection
+from .database import get_connection, repair_representative_thumbnails
 from .storage import THUMBNAIL_SIZE, _extract_exif, _fs_and_root
 
 logger = logging.getLogger(__name__)
@@ -873,7 +873,10 @@ def _delete_missing(existing: dict, seen: set) -> int:
     with get_connection() as conn:
         # No FK cascade (see database.py) -- clean up faces/tags explicitly.
         with conn.cursor() as cursor:
-            cursor.executemany("DELETE FROM faces WHERE photo_id = %s", [(photo_id,) for photo_id in missing_ids])
+            removed = cursor.execute(
+                "DELETE FROM faces WHERE photo_id = ANY(%s) RETURNING person_id", (missing_ids,)
+            ).fetchall()
+            repair_representative_thumbnails(conn, [row["person_id"] for row in removed])
             cursor.executemany(
                 "DELETE FROM face_rejections WHERE photo_id = %s", [(photo_id,) for photo_id in missing_ids]
             )
