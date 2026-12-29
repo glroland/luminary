@@ -1,21 +1,27 @@
-// Display rotation (photos.rotation): degrees clockwise, 0-359. The viewer
-// turns by ROTATION_STEP; the API also stores multiples of 45. The API turns the thumbnail and original itself, so
+// Display rotation (photos.rotation): degrees clockwise, a multiple of
+// ROTATION_STEP, 0-359. The API turns the thumbnail and original itself, so
 // the only things the web needs are the angle arithmetic and where a box
 // drawn on the *upright* photo (face boxes, chat grounding boxes) lands on
 // the turned one.
 
-export const ROTATION_STEP = 90;
+export const ROTATION_STEP = 45;
+
+// The angles the viewer's drop-down offers, signed (negative = left), 0 in
+// the middle. -180 and 180 are the same turn; the photo stores it as 180.
+export const ROTATION_OPTIONS = [-180, -135, -90, -45, 0, 45, 90, 135, 180];
 
 export function normalizeRotation(degrees) {
   return (((Math.round(degrees) % 360) + 360) % 360) || 0;
 }
 
-// The next quarter turn from `current` in the direction of `delta`'s sign. A
-// photo left at an off-quarter angle snaps to a quarter on the first turn.
 export function rotatedBy(current, delta) {
-  const quarters = (current || 0) / ROTATION_STEP;
-  const next = delta < 0 ? Math.ceil(quarters) - 1 : Math.floor(quarters) + 1;
-  return normalizeRotation(next * ROTATION_STEP);
+  return normalizeRotation((current || 0) + delta);
+}
+
+// A stored angle (0-359) as the signed one in ROTATION_OPTIONS.
+export function signedRotation(degrees) {
+  const angle = normalizeRotation(degrees || 0);
+  return angle > 180 ? angle - 360 : angle;
 }
 
 // Only still images can be turned (the API answers 422 otherwise).

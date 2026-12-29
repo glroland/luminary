@@ -16,7 +16,15 @@ import {
 import { useDescription } from "../descriptions.js";
 import { isVideo } from "../media.js";
 import { useAuth } from "../auth.jsx";
-import { ROTATION_STEP, canRotate, rotateBox, rotatedBy } from "../rotation.js";
+import {
+  ROTATION_OPTIONS,
+  ROTATION_STEP,
+  canRotate,
+  normalizeRotation,
+  rotateBox,
+  rotatedBy,
+  signedRotation,
+} from "../rotation.js";
 import Filmstrip from "./Filmstrip.jsx";
 import PhotoMap from "./PhotoMap.jsx";
 import PhotoNotes from "./PhotoNotes.jsx";
@@ -642,37 +650,23 @@ export default function PhotoModal({
       <div className="photo-modal" ref={modalRef} onClick={(event) => event.stopPropagation()}>
         <div className="photo-modal-toolbar">
           {onRotate && canRotate(photo) && (
-            <div className="photo-modal-rotate" role="group" aria-label="Rotate photo">
-              <button
-                type="button"
-                className="close-button"
-                onClick={() => rotateRef.current(rotatedBy(photo.rotation, -ROTATION_STEP))}
-                aria-label="Rotate left 90°"
-                title="Rotate left 90° ( [ )"
-              >
-                ↺ 90°
-              </button>
-              <button
-                type="button"
-                className="close-button"
-                onClick={() => rotateRef.current(rotatedBy(photo.rotation, ROTATION_STEP))}
-                aria-label="Rotate right 90°"
-                title="Rotate right 90° ( ] )"
-              >
-                ↻ 90°
-              </button>
-              {!!photo.rotation && (
-                <button
-                  type="button"
-                  className="close-button"
-                  onClick={() => rotateRef.current(0)}
-                  aria-label="Reset rotation"
-                  title="Back to the original angle"
-                >
-                  {photo.rotation}° ✕
-                </button>
-              )}
-            </div>
+            <select
+              className="close-button"
+              aria-label="Rotation"
+              title="Rotate ( [ and ] step 45° )"
+              value={signedRotation(photo.rotation)}
+              onChange={(event) => {
+                rotateRef.current(normalizeRotation(Number(event.target.value)));
+                // Give the arrow keys and Esc back to the viewer.
+                event.target.blur();
+              }}
+            >
+              {ROTATION_OPTIONS.map((angle) => (
+                <option key={angle} value={angle}>
+                  {angle === 0 ? "Rotate" : `${angle > 0 ? "+" : ""}${angle}°`}
+                </option>
+              ))}
+            </select>
           )}
           <button type="button" className="close-button" onClick={toggleFullscreen}>
             {isFullscreen ? "Exit full screen" : "Full screen"}

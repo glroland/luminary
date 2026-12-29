@@ -1842,11 +1842,6 @@ textarea {
   cursor: pointer;
 }
 
-.photo-modal-rotate {
-  display: flex;
-  gap: 0.5rem;
-}
-
 .photo-modal-rotate-error {
   position: absolute;
   left: 1rem;

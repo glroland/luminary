@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { canRotate, normalizeRotation, rotateBox, rotatedBy, rotatedSize } from "./rotation.js";
+import { canRotate, normalizeRotation, rotateBox, rotatedBy, rotatedSize, signedRotation } from "./rotation.js";
 
 describe("rotation", () => {
   it("normalizes any sign into 0-359", () => {
     expect(normalizeRotation(-45)).toBe(315);
     expect(normalizeRotation(405)).toBe(45);
     expect(normalizeRotation(-360)).toBe(0);
-    expect(rotatedBy(270, 90)).toBe(0);
-    expect(rotatedBy(0, -90)).toBe(270);
-    expect(rotatedBy(undefined, 90)).toBe(90);
-    expect(rotatedBy(45, 90)).toBe(90);
-    expect(rotatedBy(45, -90)).toBe(0);
-    expect(rotatedBy(315, 90)).toBe(0);
+    expect(rotatedBy(315, 45)).toBe(0);
+    expect(rotatedBy(0, -45)).toBe(315);
+    expect(rotatedBy(undefined, 45)).toBe(45);
+    expect(signedRotation(315)).toBe(-45);
+    expect(signedRotation(180)).toBe(180);
+    expect(signedRotation(undefined)).toBe(0);
   });
 
   it("swaps the sides for a quarter turn and grows the canvas at 45", () => {
