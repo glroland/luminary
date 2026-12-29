@@ -445,6 +445,12 @@ export default function PhotoModal({
     };
   }, [photo, faceBoxes]);
 
+  // The viewer stays mounted while closed, and individuals can be added
+  // elsewhere (the Manage page) in the meantime, so each opening re-fetches.
+  useEffect(() => {
+    if (!photo) setIndividuals(null);
+  }, [photo]);
+
   useEffect(() => {
     if (!photo || individuals !== null) return;
     let cancelled = false;

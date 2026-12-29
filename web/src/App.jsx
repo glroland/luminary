@@ -338,6 +338,14 @@ export default function App() {
       .catch((err) => setError(err.message));
   }, []);
 
+  // However the Manage page is left (Back, header button, sidebar), its edits
+  // to individuals must reach the sidebar and the Faces page.
+  const previousViewRef = useRef(view);
+  useEffect(() => {
+    if (previousViewRef.current === "manage" && view !== "manage") loadIndividuals();
+    previousViewRef.current = view;
+  }, [view, loadIndividuals]);
+
   const loadAlbums = useCallback(() => {
     fetchAlbums()
       .then((list) => {
@@ -1160,9 +1168,6 @@ export default function App() {
             onJobsChange={refreshJobs}
             onBack={() => {
               setView("gallery");
-              // The individuals catalog may have changed (added/renamed/
-              // deleted) while on this page -- refresh the sidebar's copy.
-              loadIndividuals();
               loadTags();
               loadTrips();
             }}
