@@ -1324,6 +1324,63 @@ def test_the_last_round_is_made_without_tools_so_a_turn_cannot_loop(monkeypatch)
     assert len(calls) == chat._MAX_CHAT_ROUNDS
     assert all("tools" in call for call in calls[:-1])
     assert "tools" not in calls[-1]
+    assert calls[-1]["messages"][-1]["content"].endswith(chat._LAST_ROUND_NOTE)
+    assert not calls[-2]["messages"][-1]["content"].endswith(chat._LAST_ROUND_NOTE)
+
+
+_WRITTEN_CALL = "<tool_call>\n<function=search_photos_by_text>\n</function>\n</tool_call>"
+
+
+@pytest.mark.parametrize(
+    "written,shown", [(_WRITTEN_CALL, chat._OUT_OF_STEPS), ("Here they are.\n" + _WRITTEN_CALL, "Here they are.")]
+)
+def test_a_tool_call_written_as_text_is_not_shown(monkeypatch, written, shown):
+    _install_fake_openai(monkeypatch, [_FakeResponse(_FakeMessage(content=written))])
+
+    assert chat.ask(None, None, "hi", []).text == shown
+
+
+@pytest.mark.parametrize(
+    "pieces,shown",
+    [
+        (["Here. <to", "ol_ca", "ll>\n<function=x>", "</tool_call>"], "Here. "),
+        (["<tool", "_call>junk"], chat._OUT_OF_STEPS),
+        (["a < b, <t", "able> <"], "a < b, <table> <"),
+    ],
+)
+def test_a_streamed_tool_call_written_as_text_is_not_shown(monkeypatch, pieces, shown):
+    def chunk(text):
+        response = _FakeResponse(None)
+        response.choices[0].delta = _FakeMessage(content=text)
+        return response
+
+    _install_fake_openai(monkeypatch, [iter([chunk(piece) for piece in pieces])])
+
+    events = list(chat.ask_stream(None, None, "hi", []))
+
+    assert "".join(event["text"] for event in events) == shown
+
+
+def test_a_narrowing_search_that_found_nothing_is_not_rerun_afresh(client, monkeypatch):
+    searched = []
+
+    def search(name, **kwargs):
+        searched.append(name)
+        photos = [] if "photo_ids" in kwargs and kwargs["photo_ids"] is not None else [{"id": "1", "filename": "a.jpg"}]
+        return [name], photos
+
+    monkeypatch.setattr(storage, "search_photos_by_individual", search)
+
+    reply, calls = _ask_with_tool_calls(
+        monkeypatch,
+        _FakeToolCall("c1", "search_photos_by_individual", '{"name": "Danny"}'),
+        _FakeToolCall("c2", "search_photos_by_individual", '{"name": "Ollie", "mode": "filter"}'),
+        _FakeToolCall("c3", "search_photos_by_individual", '{"name": "ollie"}'),
+    )
+
+    assert searched == ["Danny", "Ollie"]
+    assert calls[3]["messages"][-1]["content"] == chat._ALREADY_EMPTY
+    assert [entry["id"] for entry in reply.search_results] == ["1"]
 
 
 # --- Streaming -------------------------------------------------------------

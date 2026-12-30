@@ -855,6 +855,8 @@ cached) is also per-pod, in-memory state — same caveat.
     filter or truncation that would leave nothing never empties a list
     that has photos in it — the list is left as it was and the model is
     told so (`_apply_search`).
+    A condition that matched nothing as a `filter` is also refused as a
+    `new` search for the rest of the turn (`_repeats_empty_filter`).
     There is no server-side conversation state, so the list survives
     between messages by round trip: `ChatReply.search_results` hands it to
     the web UI, which sends it back as `ChatRequest.search_list` with the
@@ -912,6 +914,9 @@ cached) is also per-pod, in-memory state — same caveat.
   `_ask_openai_events` loops up to `_MAX_CHAT_ROUNDS` times; `_chat_tools()`
   omits `tools` on the last round so a turn always ends in an answer, and
   omits the key entirely (never an empty list) when no tool is offered.
+  Before that last round `_LAST_ROUND_NOTE` is added to the newest tool
+  result, and a call the model still writes out as text (`<tool_call>…`) is
+  cut from the reply, streamed or not (`_LEAKED_CALL`, `_OUT_OF_STEPS`).
   `LUMINARY_CHAT_TOOLS` (`config.get_chat_tools()`, default on) switches
   all of them off: an OpenAI-compatible server without tool calling
   enabled (e.g. vLLM without `--enable-auto-tool-choice`) rejects any

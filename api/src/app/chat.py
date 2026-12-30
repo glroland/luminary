@@ -145,6 +145,7 @@ class _ResumeState(BaseModel):
     approved: list[str] = []
     declined: list[str] = []
     tool_calls: int = 0
+    empty_filters: list[str] = []
 
 
 @dataclass
@@ -416,7 +417,16 @@ def _prepare_openai_call(
 # round is always made without tools, so a turn can't loop: it has to end
 # in an answer. Tool results are a few lines each (see _search_list_text),
 # so several rounds stay cheap even for a small context window.
-_MAX_CHAT_ROUNDS = 6
+_MAX_CHAT_ROUNDS = 10
+
+# Added to the newest tool result before that last round: without it a model
+# that wants another search writes the call out as text.
+_LAST_ROUND_NOTE = "\n(No more tool calls are possible. Answer now, saying what you couldn't narrow down.)"
+
+# Such a written-out call starts with this. It and whatever follows are never
+# shown; a reply that was nothing else is replaced.
+_LEAKED_CALL = "<tool_call>"
+_OUT_OF_STEPS = "I couldn't finish that search. The results may only be partly narrowed; ask me to continue."
 
 # search_photos_semantic's `match_level`: the minimum cosine similarity
 # between the query and a photo's description. Starting points, not
@@ -486,6 +496,9 @@ _SEMANTIC_SEARCH_TOOL = _tool(
     "the scene or activity only and leave out names of people, places and dates: search for those "
     'with their own tools and use mode "filter" for the semantic search ("Alice at a concert": '
     'search Alice, then semantic "concert" with mode "filter"). '
+    "Keep the query to what the user said: never add a detail they didn't give (a type, colour, "
+    "pose or setting), because photos without that detail then score lower or are missed. "
+    '"Dan with a dog" is the query "dog", not "a person walking a brown dog". '
     "This is the slowest and least exact search, so it comes last: the user's own tags are exact. "
     "For a subject, event or occasion (\"beach\", \"concert\", \"birthday\", \"Christmas\"), call "
     "list_tags first and, if a tag covers it, use search_photos_by_tag instead. Likewise use the "
@@ -494,7 +507,10 @@ _SEMANTIC_SEARCH_TOOL = _tool(
     "A query that is just a tag's name searches by the tag. "
     + _SEARCH_NOTE,
     {
-        "query": {"type": "string", "description": "A description of the photos to find."},
+        "query": {
+            "type": "string",
+            "description": "What the photos should show, in the user's own words, with no added detail.",
+        },
         "match_level": {
             "type": "string",
             "enum": list(_MATCH_LEVELS),
@@ -766,6 +782,8 @@ class _Turn:
         # "filter_add" searches among. None until a filter has run this turn.
         self.before_filter: Optional[list[dict]] = None
         self.tool_calls = 0  # how many tool calls this turn has started
+        self.empty_filters: set[str] = set()  # _condition()s a "filter" matched nothing for
+        self.filtered_to_nothing = False  # set by the latest call
         self.confirm = False  # ask the user before a slow tool
         self.approved: set[str] = set()  # slow tools the user said yes to
         self.declined: set[str] = set()  # ... and said no to
@@ -825,6 +843,25 @@ _DECLINED = (
     "answer without it, or use a quicker search."
 )
 _STOPPED = "The user stopped the search."
+_ALREADY_EMPTY = (
+    "Not run: you already narrowed by this and none of the listed photos matched. Searching for it "
+    "afresh would drop the earlier conditions. Go on with the other conditions, or answer that "
+    "nothing matches them all."
+)
+
+
+def _condition(call: dict) -> str:
+    """What a search call looks for, whatever its mode."""
+    arguments = _parsed_arguments(call) or {}
+    wanted = {key: value for key, value in arguments.items() if key != "mode"}
+    return f"{call['name']} {json.dumps(wanted, sort_keys=True).casefold()}"
+
+
+def _repeats_empty_filter(call: dict, turn: _Turn) -> bool:
+    """Whether this would search afresh for something that just matched
+    nothing as a narrowing search (models do, despite being told not to)."""
+    arguments = _parsed_arguments(call) or {}
+    return arguments.get("mode", "new") == "new" and _condition(call) in turn.empty_filters
 
 
 def _run_tool_calls(messages: list, content: str, calls: list[dict], turn: _Turn, turn_start: int):
@@ -887,6 +924,9 @@ def _run_calls(messages: list, calls: list[dict], turn: _Turn, turn_start: int):
         if call["name"] in turn.declined:
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": _DECLINED})
             continue
+        if _repeats_empty_filter(call, turn):
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": _ALREADY_EMPTY})
+            continue
         if _needs_confirmation(call, turn):
             paused = [{**call, "note": note}, *calls[position + 1 :]]
             break
@@ -894,8 +934,11 @@ def _run_calls(messages: list, calls: list[dict], turn: _Turn, turn_start: int):
         turn.tool_calls += 1
         yield {"tool": {**event, "status": "running"}}
         span = turn.span.child(call["name"], "TOOL", inputs=event["arguments"])
+        turn.filtered_to_nothing = False
         result = note + (yield from _run_reporting(call, turn))
         span.end(outputs=result)
+        if turn.filtered_to_nothing:
+            turn.empty_filters.add(_condition(call))
         messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
         yield {"tool": {**event, "status": "done"}}
     if len(turn.boxes) > boxes_before:
@@ -912,6 +955,7 @@ def _run_calls(messages: list, calls: list[dict], turn: _Turn, turn_start: int):
         approved=sorted(turn.approved),
         declined=sorted(turn.declined),
         tool_calls=turn.tool_calls,
+        empty_filters=sorted(turn.empty_filters),
     )
     yield {
         "confirm": {
@@ -1145,6 +1189,7 @@ def _apply_search(turn: _Turn, mode: str, photos: list[dict], what: str) -> str:
             turn.set_search_list([])
             return f"No photos matched {what}. The search list is empty."
         if mode == "filter":
+            turn.filtered_to_nothing = True
             # The model's usual next move is a "new" search, which throws away
             # the very condition it was narrowing (a tag, a person) and returns
             # unrelated photos. Say what to do instead.
@@ -1635,6 +1680,7 @@ def _ask_openai_events(
                 turn.approved = set(state.approved)
                 turn.declined = set(state.declined)
                 turn.tool_calls = state.tool_calls
+                turn.empty_filters = set(state.empty_filters)
                 turn.before_filter = state.before_filter
                 turn.search_results = turn.search_list if state.searched else None
                 (turn.approved if resume["approved"] else turn.declined).add(state.pending[0].name)
@@ -1646,6 +1692,8 @@ def _ask_openai_events(
             for round_index in range(first_round, _MAX_CHAT_ROUNDS):
                 if turn.cancel.is_set():
                     break
+                if round_index == _MAX_CHAT_ROUNDS - 1 and messages[-1].get("role") == "tool":
+                    messages[-1] = {**messages[-1], "content": messages[-1]["content"] + _LAST_ROUND_NOTE}
                 request = dict(model=model, messages=messages, max_tokens=500, **_chat_tools(round_index, turn))
                 content, calls = yield from _traced_round(client, request, stream, span)
                 if stream:
@@ -1738,7 +1786,11 @@ def _plain_round(client, request: dict) -> tuple[str, list[dict], object]:
         {"id": call.id, "name": call.function.name, "arguments": call.function.arguments}
         for call in getattr(reply, "tool_calls", None) or []
     ]
-    return reply.content or "", calls, getattr(response, "usage", None)
+    content = reply.content or ""
+    if _LEAKED_CALL in content:
+        logger.warning("The chat model wrote a tool call as text; dropped it")
+        content = content.partition(_LEAKED_CALL)[0].rstrip() or ("" if calls else _OUT_OF_STEPS)
+    return content, calls, getattr(response, "usage", None)
 
 
 def _streamed_round(client, request: dict):
@@ -1746,6 +1798,8 @@ def _streamed_round(client, request: dict):
     event per piece of the reply and *returning* the same
     (text, tool calls, usage) as _plain_round."""
     content = ""
+    held = ""  # the end of the text so far, while it could be starting _LEAKED_CALL
+    leaked = False
     usage = None
     # A tool call arrives in fragments across chunks, keyed by its index:
     # id and name once, the arguments JSON in pieces.
@@ -1756,9 +1810,14 @@ def _streamed_round(client, request: dict):
         if not chunk.choices:
             continue
         delta = chunk.choices[0].delta
-        if delta.content:
-            content += delta.content
-            yield {"text": delta.content}
+        if delta.content and not leaked:
+            text, found, _ = (held + delta.content).partition(_LEAKED_CALL)
+            leaked = bool(found)
+            keep = 0 if leaked else _partial_marker_length(text)
+            text, held = text[: len(text) - keep], text[len(text) - keep :]
+            if text:
+                content += text
+                yield {"text": text}
         for fragment in getattr(delta, "tool_calls", None) or []:
             call = calls.setdefault(fragment.index, {"id": "", "name": "", "arguments": ""})
             if fragment.id:
@@ -1768,7 +1827,21 @@ def _streamed_round(client, request: dict):
                     call["name"] = fragment.function.name
                 if fragment.function.arguments:
                     call["arguments"] += fragment.function.arguments
+    if leaked:
+        logger.warning("The chat model wrote a tool call as text; dropped it")
+        held = "" if calls or content.strip() else _OUT_OF_STEPS
+    if held:
+        content += held
+        yield {"text": held}
     return content, [calls[index] for index in sorted(calls)], usage
+
+
+def _partial_marker_length(text: str) -> int:
+    """How many characters at the end of `text` could begin _LEAKED_CALL."""
+    for length in range(min(len(text), len(_LEAKED_CALL) - 1), 0, -1):
+        if _LEAKED_CALL.startswith(text[-length:]):
+            return length
+    return 0
 
 
 # --- Florence-2: the locate_object tool, and sync.py's captions -------------
