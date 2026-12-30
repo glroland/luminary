@@ -88,6 +88,17 @@
      "initial_list": {"select": {"tag": "Beach"}, "score": 1.0},
      "tag_first": "Concert", "first_search_in": ["search_photos_by_tag"], "expect": {"tag": "Concert"}},
 
+    {"id": "many-conditions", "category": "conditions", "prompt": "Show me pictures of Alice and Rex playing at home with a ball",
+     "expect": {"ids": ["p26"]}, "min_f1": 0.6, "query_words_from_prompt": true,
+     "_note": "Two individuals, a place and an object: every later search is a filter. p27 (not at home) is tolerated, since 'home' is only in the path."},
+    {"id": "empty-narrowing", "category": "conditions", "prompt": "Show me photos of Bob with Rex",
+     "keeps_first_search": true, "max_tool_calls": 4,
+     "reply_contains_any": ["no ", "none", "not ", "n't"],
+     "_note": "Bob and Rex are never in the same photo. The narrowing comes up empty; searching the second name afresh would drop the first."},
+    {"id": "no-added-detail", "category": "conditions", "prompt": "Show me photos of Alice playing with a ball",
+     "expect": {"ids": ["p26", "p27"]}, "min_f1": 0.8, "query_words_from_prompt": true,
+     "_note": "The description query must not gain details the user didn't give (a type of ball, a pose, a setting)."},
+
     {"id": "chat-no-search", "category": "no-search", "prompt": "Hi! What can you help me with?", "no_search": true,
      "must_not_call": ["search_photos_semantic", "search_photos_by_text", "search_photos_by_tag", "search_photos_by_individual"], "max_tool_calls": 2}
   ]

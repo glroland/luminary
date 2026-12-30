@@ -1788,7 +1788,7 @@ def _plain_round(client, request: dict) -> tuple[str, list[dict], object]:
     ]
     content = reply.content or ""
     if _LEAKED_CALL in content:
-        logger.warning("The chat model wrote a tool call as text; dropped it")
+        _note_leaked_call()
         content = content.partition(_LEAKED_CALL)[0].rstrip() or ("" if calls else _OUT_OF_STEPS)
     return content, calls, getattr(response, "usage", None)
 
@@ -1828,12 +1828,17 @@ def _streamed_round(client, request: dict):
                 if fragment.function.arguments:
                     call["arguments"] += fragment.function.arguments
     if leaked:
-        logger.warning("The chat model wrote a tool call as text; dropped it")
+        _note_leaked_call()
         held = "" if calls or content.strip() else _OUT_OF_STEPS
     if held:
         content += held
         yield {"text": held}
     return content, [calls[index] for index in sorted(calls)], usage
+
+
+def _note_leaked_call() -> None:
+    """A function of its own so evals/run_evals.py can count these."""
+    logger.warning("The chat model wrote a tool call as text; dropped it")
 
 
 def _partial_marker_length(text: str) -> int:

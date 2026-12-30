@@ -1,6 +1,7 @@
 """A tiny OpenAI-compatible /v1/chat/completions server with two scripted
 "models", used only to prove the eval harness itself scores correctly
-(`run_evals.py --selftest`). It is not a stand-in for a real model.
+(`run_evals.py --selftest`), plus "sloppy" for the multi-condition checks.
+It is not a stand-in for a real model.
 
 - "good": searches by a tag whenever the request names one (then narrows
   with the person / year / video words), else lists or searches the
@@ -39,6 +40,18 @@ def _plan(prompt: str, policy: str) -> list[tuple[str, dict]]:
         query = " ".join(w for w in words if w.casefold() not in _FILLER) or prompt
         return [("search_photos_semantic", {"query": query})]
     lowered = prompt.casefold()
+    if "bob with rex" in lowered:
+        steps = [
+            ("search_photos_by_individual", {"name": "Bob"}),
+            ("search_photos_by_individual", {"name": "Rex", "mode": "filter"}),
+        ]
+        return steps + [("search_photos_by_individual", {"name": "Rex"})] if policy == "sloppy" else steps
+    if "ball" in lowered:
+        steps = [("search_photos_by_individual", {"name": "Alice"})]
+        if "rex" in lowered:
+            steps.append(("search_photos_by_individual", {"name": "Rex", "mode": "filter"}))
+            steps.append(("search_photos_by_text", {"text": "home", "mode": "filter"}))
+        return steps + [("search_photos_semantic", {"query": "playing with a ball", "mode": "filter"})]
     tag = next((t for t in fixtures.TAG_NAMES if _singular(t) in {_singular(w) for w in words} or t.casefold() in lowered), None)
     if tag is None and "hiking" in lowered:
         tag = "Hiking"
@@ -94,6 +107,8 @@ def _respond(body: dict, policy: str) -> dict:
         last_tool = next((m["content"] for m in reversed(messages) if m["role"] == "tool"), "")
         message = {"role": "assistant", "content": last_tool or "I can search your photos by tag, person, album, trip, place or date."}
         finish = "stop"
+        if policy == "sloppy":
+            message["content"] = "<tool_call>\n<function=search_photos_by_text>\n</function>\n</tool_call>"
     return {
         "id": "mock", "object": "chat.completion", "created": 0, "model": body.get("model", "mock"),
         "choices": [{"index": 0, "message": message, "finish_reason": finish}],

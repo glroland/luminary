@@ -18,10 +18,10 @@ PYTHONPATH=api/src target/venv/bin/python evals/run_evals.py \
 `--category tag-first`, `--cases beach concert` to run a subset; `--list` to
 see the cases; `--streaming` to request streamed replies;
 `--min-accuracy 0.9` makes the exit code 1 below that (for CI).
-`make eval-selftest` checks the harness itself against scripted mock models.
+`make eval-selftest` (run it after changing the harness or `chat.py`'s tool loop) checks the harness itself against scripted mock models.
 
 Nothing touches Postgres or the photos backend. The data behind the tools
-is `fixtures.py`'s in-memory library (25 photos, 6 tags, 3 individuals, 2
+is `fixtures.py`'s in-memory library (28 photos, 6 tags, 3 individuals, 2
 albums, 3 trips) and time is frozen at 2026-12-15 so "last year" is stable.
 The fake semantic search is a crude word-overlap score: these evals judge
 *which tools the model chose and how it combined them*, not search ranking
@@ -51,7 +51,8 @@ reports are comparable.
 Categories: `tag-first` (the regression), `no-tag-fallback` (no tag covers
 it, so the description search is right, and a missing tag must not stop the
 model), `other-tools`, `listing`, `follow-up` (starts with an existing
-search list), `no-search` (plain conversation must not search).
+search list), `conditions` (several conditions at once, one of which may match
+nothing), `no-search` (plain conversation must not search).
 
 Each case has a `prompt`, optional `history` / `initial_list`, and checks:
 
@@ -64,9 +65,13 @@ Each case has a `prompt`, optional `history` / `initial_list`, and checks:
 | `no_search` | the search list is left untouched |
 | `reply_contains`, `reply_contains_any` | the reply text mentions these |
 | `max_tool_calls` | default 8 |
+| `keeps_first_search` | the final list is non-empty and within what the first search found |
+| `query_words_from_prompt` | semantic/text queries use no word the prompt didn't |
 
 Every case also requires: the request completed, a reply was given, and no
-tool call was rejected (`Invalid arguments`, `Unknown tool`, ...).
+tool call was rejected (`Invalid arguments`, `Unknown tool`, ...), no search
+was repeated (including a repeat `chat.py` refused to run), and no tool call
+was written out as text (which `chat.py` hides from the user).
 
 Models are not deterministic: use `--runs 3` or more; cases that pass only
 sometimes are listed as flaky. To add a case, append to `cases.json`; if it

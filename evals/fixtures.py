@@ -79,6 +79,13 @@ _ROWS = [
      ("Canada", "Quebec", "Montreal"), "image", [], [], None, []),
     ("p25", "misc/IMG_025.jpg", "2019-04-10T09:00:00", "A cat on a windowsill",
      ("United States", "Georgia", "Alpharetta"), "image", [], [], None, []),
+    # For the multi-condition cases: one condition differs between these.
+    ("p26", "home/IMG_026.jpg", "2022-04-02T15:00:00", "A girl playing with a ball in the back yard",
+     ("United States", "Georgia", "Alpharetta"), "image", [], ["Alice", "Rex"], None, []),
+    ("p27", "park/IMG_027.jpg", "2022-04-09T15:00:00", "A girl playing with a ball on the grass",
+     ("United States", "Georgia", "Alpharetta"), "image", [], ["Alice", "Rex"], None, []),
+    ("p28", "home/IMG_028.jpg", "2022-04-10T17:00:00", "A girl and a dog sitting on the porch steps",
+     ("United States", "Georgia", "Alpharetta"), "image", [], ["Alice", "Rex"], None, []),
 ]
 
 PEOPLE = {  # name -> (kind, group)
@@ -182,7 +189,7 @@ def _tokens(text: str) -> set[str]:
     return out
 
 
-def search_photos(query, threshold, limit=500, photo_ids=None, rerank=None):
+def search_photos(query, threshold, limit=500, photo_ids=None, rerank=None, progress=None, cancelled=None):
     """Word overlap between the query and the *description only* (like the
     real one, tags and names are not looked at)."""
     wanted = _tokens(query)

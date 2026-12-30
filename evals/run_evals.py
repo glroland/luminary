@@ -64,29 +64,49 @@ def install_hooks(args) -> None:
 
     chat.datetime = Frozen
 
-    prefer, run_call = chat._prefer_tag, chat._run_tool_call
+    prefer, reporting = chat._prefer_tag, chat._run_reporting
+    repeats, leaked = chat._repeats_empty_filter, chat._note_leaked_call
 
     def prefer_wrapper(call, turn):
         new_call, note = prefer(call, turn)
         _local.rewritten_from = call["name"] if new_call["name"] != call["name"] else None
         return new_call, note
 
-    def run_wrapper(call, turn):
-        started = time.monotonic()
-        result = run_call(call, turn)
+    def record(call, turn, result, **extra):
         _local.trace.append(
             {
                 "name": call["name"],
                 "arguments": chat._parsed_arguments(call),
+                "condition": chat._condition(call),
                 "result": result,
                 "rewritten_from": getattr(_local, "rewritten_from", None),
-                "seconds": round(time.monotonic() - started, 3),
+                "list_after": [e["id"] for e in turn.search_list],
+                **extra,
             }
         )
         _local.rewritten_from = None
+
+    # _run_reporting, not _run_tool_call: slow tools run the latter on a
+    # thread of their own, where this case's trace isn't visible.
+    def reporting_wrapper(call, turn):
+        started = time.monotonic()
+        result = yield from reporting(call, turn)
+        record(call, turn, result, seconds=round(time.monotonic() - started, 3))
         return result
 
-    chat._prefer_tag, chat._run_tool_call = prefer_wrapper, run_wrapper
+    # A repeat that chat.py refuses never runs, but the model still asked.
+    def repeats_wrapper(call, turn):
+        refused = repeats(call, turn)
+        if refused:
+            record(call, turn, chat._ALREADY_EMPTY, refused=True, seconds=0.0)
+        return refused
+
+    def leaked_wrapper():
+        _local.leaked += 1
+        leaked()
+
+    chat._prefer_tag, chat._run_reporting = prefer_wrapper, reporting_wrapper
+    chat._repeats_empty_filter, chat._note_leaked_call = repeats_wrapper, leaked_wrapper
 
     os.environ["LUMINARY_CHAT_TOOLS"] = "1"
     os.environ["LUMINARY_OPENAI_STREAMING"] = "1" if args.streaming else "0"
@@ -109,7 +129,7 @@ def initial_search_list(case: dict):
 
 
 def run_case(case: dict) -> dict:
-    _local.trace, _local.rewritten_from = [], None
+    _local.trace, _local.rewritten_from, _local.leaked = [], None, 0
     initial = initial_search_list(case)
     run = {"text": "", "search_results": None, "error": None, "initial_ids": [e["id"] for e in initial or []]}
     started = time.monotonic()
@@ -126,6 +146,7 @@ def run_case(case: dict) -> dict:
         run["error"] = f"{type(exc).__name__}: {exc}"
     run["seconds"] = round(time.monotonic() - started, 2)
     run["trace"] = list(_local.trace)
+    run["written_out_calls"] = _local.leaked
     return run
 
 
@@ -178,6 +199,31 @@ def evaluate(case: dict, run: dict) -> list[dict]:
     check("tool_call_budget", len(trace) <= limit, f"{len(trace)} tool calls (limit {limit}): {', '.join(names)}")
 
     searches = [t for t in trace if t["name"] in SEARCH_TOOLS]
+
+    check("no_written_out_call", not run["written_out_calls"],
+          f"the model wrote {run['written_out_calls']} tool call(s) out as text (out of rounds, or the server didn't parse it)")
+    seen, repeated = set(), []
+    for t in searches:
+        if t.get("refused") or t["condition"] in seen:
+            repeated.append(_fmt_call(t) + (" [refused]" if t.get("refused") else ""))
+        seen.add(t["condition"])
+    check("no_repeated_search", not repeated, "searched again for something already searched: " + "; ".join(repeated))
+
+    if case.get("keeps_first_search"):
+        first = next((t["list_after"] for t in searches if t["list_after"]), None)
+        got = final_ids(case, run)
+        check("keeps_first_search", first is not None and set(got) <= set(first) and got,
+              f"the final search list ({', '.join(got) or 'empty'}) is not within what the first search found ({', '.join(first or []) or 'nothing'})")
+
+    if case.get("query_words_from_prompt"):
+        said = fixtures._tokens(case["prompt"])
+        added = []
+        for t in searches:
+            key = {"search_photos_semantic": "query", "search_photos_by_text": "text"}.get(t["name"])
+            words = fixtures._tokens(str((t["arguments"] or {}).get(key, ""))) - said if key else set()
+            if words:
+                added.append(f"{_fmt_call(t)} adds {', '.join(sorted(words))}")
+        check("query_words_from_prompt", not added, "the query has words the user didn't say: " + "; ".join(added))
 
     if "tag_first" in case:
         tag = case["tag_first"]
@@ -456,7 +502,23 @@ def selftest(args) -> int:
         print(f"\n[{policy}] accuracy {100 * outcomes[policy]['accuracy']:.0f}%, tag-first {outcomes[policy]['tag_first']}\n")
     good, lazy = outcomes["good"], outcomes["lazy"]
     ok = good["accuracy"] == 1.0 and lazy["accuracy"] < 1.0 and lazy["tag_first"]["via_safety_net"] >= 1
-    print("SELFTEST", "OK" if ok else "FAILED: expected good=100%, lazy<100% with at least one run rescued by _prefer_tag")
+
+    # The multi-condition cases: "good" passes them, and "sloppy" (repeats an
+    # empty narrowing, then writes a call out as text) must be caught.
+    caught = {}
+    for policy in ("good", "sloppy"):
+        server, url = mock_model.serve(policy)
+        os.environ["LUMINARY_OPENAI_BASE_URL"], os.environ["LUMINARY_OPENAI_MODEL"] = url, f"mock-{policy}"
+        sub = argparse.Namespace(**{**vars(args), "category": "conditions", "cases": None, "runs": 1, "workers": 1})
+        results = run_all(load_cases(sub), sub)
+        server.shutdown()
+        caught[policy] = {(r["case"]["id"], c["name"]) for r in results for c in r["checks"] if not c["passed"]}
+        print(f"\n[{policy}] failed checks: {sorted(caught[policy]) or 'none'}\n")
+    ok = ok and not caught["good"] and {
+        ("empty-narrowing", "no_repeated_search"), ("empty-narrowing", "no_written_out_call"),
+    } <= caught["sloppy"]
+    print("SELFTEST", "OK" if ok else "FAILED: expected good=100%, lazy<100% with at least one run rescued by _prefer_tag, "
+          "good to pass the conditions cases and sloppy to be caught repeating and writing out a call")
     return 0 if ok else 1
 
 
