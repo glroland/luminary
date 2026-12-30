@@ -312,9 +312,8 @@ describe("PhotoModal", () => {
     pressF();
 
     await waitFor(() => expect(document.querySelectorAll(".photo-modal-bbox-face")).toHaveLength(2));
-    const [personBox, petBox] = document.querySelectorAll(".photo-modal-bbox-face");
-    expect(petBox).toHaveClass("photo-modal-bbox-pet");
-    expect(personBox).not.toHaveClass("photo-modal-bbox-pet");
+    const personBox = document.querySelector(".photo-modal-bbox-face:not(.photo-modal-bbox-pet)");
+    const petBox = document.querySelector(".photo-modal-bbox-pet");
 
     fireEvent.mouseDown(petBox, { button: 2, clientX: 50, clientY: 60 });
     let menu = await waitForElement(".face-tag-menu");
@@ -326,6 +325,24 @@ describe("PhotoModal", () => {
     menu = await waitForElement(".face-tag-menu");
     expect(within(menu).getByText("Alice")).toBeInTheDocument();
     expect(within(menu).queryByText("Luna")).not.toBeInTheDocument();
+  });
+
+  it("stacks the smallest of overlapping face boxes in front", async () => {
+    const face = { person_id: null, kind: "person" };
+    client.fetchFaces.mockResolvedValue([
+      { ...face, id: "small", x1: 200, y1: 200, x2: 300, y2: 300, detection_confidence: 0.11 },
+      { ...face, id: "large", x1: 100, y1: 100, x2: 700, y2: 700, detection_confidence: 0.99 },
+    ]);
+    client.fetchIndividuals.mockResolvedValue([]);
+
+    render(<PhotoModal photo={PHOTO} onClose={() => {}} />);
+    measureImage();
+    pressF();
+
+    await waitFor(() => expect(document.querySelectorAll(".photo-modal-bbox-face")).toHaveLength(2));
+    // Later siblings paint on top, so the small box comes last.
+    const scores = [...document.querySelectorAll(".photo-modal-bbox-score")].map((el) => el.textContent);
+    expect(scores).toEqual(["99%", "11%"]);
   });
 
   it("says so in the pet menu when no pets are catalogued", async () => {

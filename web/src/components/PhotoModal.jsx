@@ -93,6 +93,10 @@ function measureVisibleImageRect(img) {
 // When the photo is shown turned (photo.rotation), the boxes are still in
 // the upright photo's pixels but the displayed image is the turned canvas,
 // so they're mapped onto it first (rotation.js's rotateBox).
+function boxArea({ x1, y1, x2, y2 }) {
+  return (x2 - x1) * (y2 - y1);
+}
+
 function boxStyle(box, photo, imgRect) {
   const turned = photo.rotation ? rotateBox(box, photo.width, photo.height, photo.rotation) : null;
   const { x1, y1, x2, y2 } = turned ?? box;
@@ -634,6 +638,10 @@ export default function PhotoModal({
   const menuFaceKind = tagMenu ? (faceBoxes?.find((box) => box.id === tagMenu.faceId)?.kind ?? "person") : "person";
   const menuIndividuals = individuals?.filter((individual) => (individual.kind ?? "person") === menuFaceKind) ?? null;
 
+  // Painted largest first: a later sibling sits on top, so where boxes
+  // overlap the smallest one is in the foreground and gets the click.
+  const stackedFaceBoxes = [...(faceBoxes ?? [])].sort((a, b) => boxArea(b) - boxArea(a));
+
   // Catalog tags not already applied to this photo -- what the "add a
   // tag…" dropdown offers. New tags themselves are only ever created via
   // ManagementPage, not here.
@@ -749,7 +757,7 @@ export default function PhotoModal({
                 </div>
               ))}
             {canShowFaces &&
-              faceBoxes.map((box, index) => {
+              stackedFaceBoxes.map((box, index) => {
                 const taggedName = box.person_id
                   ? individuals?.find((individual) => individual.id === box.person_id)?.name
                   : null;
