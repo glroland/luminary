@@ -311,6 +311,28 @@ def get_face_thumbnail(face_id: str) -> Optional[bytes]:
         return row["thumbnail"] if row else None
 
 
+def _record_rejection(conn, face_id: str) -> None:
+    """If `face_id` carries an *auto* tag that is about to be removed or
+    changed by hand, recognition.py got it wrong: keep the crop and score as a
+    face_rejections row (recognition.py uses it as a negative example) before
+    the caller's UPDATE discards them. A manual tag records nothing -- see
+    this module's docstring."""
+    kind_row = conn.execute("SELECT kind FROM faces WHERE id = %s", (face_id,)).fetchone()
+    # The match threshold in force when the (wrong) auto-match was made is the
+    # one for the face's own kind -- pets use a different scale.
+    match_threshold = (
+        get_pet_match_threshold() if kind_row and kind_row["kind"] == "pet" else get_face_match_threshold()
+    )
+    conn.execute(
+        "INSERT INTO face_rejections (id, person_id, photo_id, x1, y1, x2, y2, thumbnail, "
+        "match_confidence, rejected_at_threshold) "
+        "SELECT %s, person_id, photo_id, x1, y1, x2, y2, thumbnail, match_confidence, %s "
+        "FROM faces WHERE id = %s AND tag_source = 'auto' AND person_id IS NOT NULL "
+        "AND thumbnail IS NOT NULL",
+        (str(uuid.uuid4()), match_threshold, face_id),
+    )
+
+
 def untag_face(face_id: str) -> bool:
     """Clear a face's tag (person_id, thumbnail, tag_source, and
     match_confidence together -- see this module's docstring) without
@@ -322,25 +344,7 @@ def untag_face(face_id: str) -> bool:
     transaction -- see this module's docstring. `RETURNING photo_id` gives
     the photo without a second query."""
     with get_connection() as conn:
-        # The match threshold in force when the (wrong) auto-match was made
-        # is the one for the face's own kind -- pets use a different scale.
-        kind_row = conn.execute("SELECT kind FROM faces WHERE id = %s", (face_id,)).fetchone()
-        match_threshold = (
-            get_pet_match_threshold() if kind_row and kind_row["kind"] == "pet" else get_face_match_threshold()
-        )
-        # An *auto* tag being removed means recognition.py got it wrong:
-        # keep the crop and score as a face_rejections row (recognition.py
-        # uses it as a negative example) before the UPDATE below discards
-        # them. A manual untag isn't recorded -- see this module's
-        # docstring on why only auto tags count as a "that's not them".
-        conn.execute(
-            "INSERT INTO face_rejections (id, person_id, photo_id, x1, y1, x2, y2, thumbnail, "
-            "match_confidence, rejected_at_threshold) "
-            "SELECT %s, person_id, photo_id, x1, y1, x2, y2, thumbnail, match_confidence, %s "
-            "FROM faces WHERE id = %s AND tag_source = 'auto' AND person_id IS NOT NULL "
-            "AND thumbnail IS NOT NULL",
-            (str(uuid.uuid4()), match_threshold, face_id),
-        )
+        _record_rejection(conn, face_id)
         previous = conn.execute("SELECT person_id FROM faces WHERE id = %s", (face_id,)).fetchone()
         cursor = conn.execute(
             "UPDATE faces SET person_id = NULL, thumbnail = NULL, tag_source = NULL, match_confidence = NULL "
@@ -506,6 +510,10 @@ def tag_face(face_id: str, person_id: str, defer_slow_work: bool = False) -> Opt
         ).fetchall():
             if box_iou(dict(face), dict(rejection)) >= REJECTION_MATCH_IOU:
                 conn.execute("DELETE FROM face_rejections WHERE id = %s", (rejection["id"],))
+        # Changing an auto tag to someone else is also "not them" for the
+        # one it named.
+        if face["person_id"] != person_id:
+            _record_rejection(conn, face_id)
         conn.execute(
             "UPDATE faces SET person_id = %s, thumbnail = %s, tag_source = 'manual', match_confidence = NULL "
             "WHERE id = %s",

@@ -114,6 +114,7 @@ bin/luminary-worker.sh                  # the whole chain, then exit
 bin/luminary-worker.sh sync             # just the library sync
 bin/luminary-worker.sh sync trips       # several steps, in the order given
 bin/luminary-worker.sh faces --full     # destructive full face refresh
+bin/luminary-worker.sh recheck          # preview the automatic tags `faces` would change
 bin/luminary-worker.sh pets --rescan    # scan every photo for pets again
 bin/luminary-worker.sh backfill locations descriptions --rescan  # redo it all (slow)
 bin/luminary-worker.sh --list           # the steps and what they do
@@ -136,6 +137,10 @@ quickly. Before starting, each step logs how many photos it has to process, and
 progress lines estimate the time left. `--rescan` redoes everything in the
 named steps: every note embedding, location lookup, pet scan or description.
 `pets --rescan` re-creates pet boxes, so pet tags on them are lost.
+
+`faces` first re-checks the automatic tags against your manual ones, keeping,
+moving or removing each, then matches untagged faces. Manual tags are never
+touched. `recheck` previews those changes without making them.
 
 See [docs/worker.md](docs/worker.md) for how each step works, how to get a new
 image and how to force work.

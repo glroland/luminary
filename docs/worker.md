@@ -19,6 +19,7 @@ bin/luminary-worker.sh --list           # steps and what they do
 bin/luminary-worker.sh backfill locations descriptions --rescan   # redo it all (slow)
 bin/luminary-worker.sh descriptions --rescan                      # rewrite every description
 bin/luminary-worker.sh locations --rescan                         # re-geocode every photo
+bin/luminary-worker.sh recheck                                    # preview auto tag changes
 bin/luminary-worker.sh pets --rescan                              # DESTRUCTIVE to pet tags
 bin/luminary-worker.sh faces --full                               # DESTRUCTIVE to all people's face tags
 ```
@@ -178,6 +179,25 @@ rewrites nothing until you use `--rescan`.
 
 A failed LLM call leaves the old text (or none) and is retried next run. A
 description with no search embedding is embedded again without calling the LLM.
+
+## Re-checking automatic face tags
+
+Every `faces` run first re-judges the automatic tags, so your corrections reach
+the ones already there, then matches untagged faces. It uses the same rule,
+thresholds and rejections for both, for people and pets:
+
+- Each automatic tag is kept, moved to someone else, or removed when nobody
+  scores high enough.
+- Manual tags are always considered right and are never touched. Picking the
+  same name again on a correct automatic tag makes it manual.
+- Removing or changing an automatic tag by hand records a rejection, so that
+  face and ones like it aren't tagged as that individual again.
+- A tag whose individual has no manually tagged face is left alone.
+
+`bin/luminary-worker.sh recheck` lists what the next `faces` run would change
+(lines starting `Re-check:`) and changes no tag or description. There is no
+undo short of a database backup, so preview after changing a match threshold.
+`faces --full` skips the re-check: it discards every tag anyway.
 
 ## Forcing work
 

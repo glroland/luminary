@@ -75,7 +75,12 @@ page; do not add either back.
   descriptions` (`worker.DEFAULT_CHAIN`). Sync no longer chains face matching
   itself (the old `_trigger_face_refresh` is gone); the worker's `faces` step
   does. `--full` (destructive) is refused unless `faces` is named, and
-  `--rescan` unless one of the steps it applies to is. A failed step stops the chain unless `--keep-going`.
+  `--rescan` unless one of the steps it applies to is. Every incremental `faces` run
+  first re-scores `'auto'` face tags against manual references and keeps, moves or
+  removes them (`face_recheck.py`, explicit requirement, no change-percentage trigger);
+  it shares `recognition._pick_person` with matching and is the one thing that overwrites
+  an existing auto tag (never a manual one). `recheck` (not in the default chain) only
+  reports those changes. A failed step stops the chain unless `--keep-going`.
 - Exit codes are a contract for schedulers: 0 ok, 1 step failed, 2 usage, 3 done
   but `sync.failed > 0`, 75 another worker holds the lock, 128+n signal.
   `tests/test_worker.py` pins them.
@@ -1195,8 +1200,8 @@ cached) is also per-pod, in-memory state — same caveat.
   (the `faces.tag_source`/`match_confidence` columns, the match threshold,
   etc.) — the two invariants worth repeating here since they're easy to
   accidentally break when touching this code: auto-tagging only ever
-  writes to faces where `person_id IS NULL` (never overwrites an existing
-  tag, manual or auto), and reference embeddings
+  writes to faces where `person_id IS NULL` (only `face_recheck.py` changes
+  an existing auto tag; a manual one is never overwritten), and reference embeddings
   (`_reference_embeddings()`) are built *only* from `tag_source = 'manual'`
   faces, never from previously auto-matched ones — an incorrect auto-match
   must never become a future reference that reinforces itself. Whenever
@@ -1286,7 +1291,7 @@ cached) is also per-pod, in-memory state — same caveat.
   time, so progress advances in per-photo batches.
 
   **Rejections.** `people.untag_face` on an `'auto'` face (never a manual
-  one) also inserts a `face_rejections` row (crop, `match_confidence`,
+  one), or `tag_face` changing it to someone else, inserts a `face_rejections` row (crop, `match_confidence`,
   threshold in force) before clearing the tag. `_rejection_embeddings()`
   embeds those crops each run and `_process_photo_faces` walks individuals
   best-score-first, skipping one (and logging it, and stamping the row's

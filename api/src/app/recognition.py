@@ -71,8 +71,9 @@ full=True's redetect step above, which is a different, explicitly
 destructive operation the person triggering it has already opted into:
 
 1. Auto-tagging (_process_photo_faces) only ever writes to faces where
-   `person_id IS NULL`. It never overwrites an existing tag, manual or
-   auto -- a manual correction can never be clobbered by matching itself,
+   `person_id IS NULL`, so a manual correction can never be clobbered.
+   (Existing *auto* tags are re-judged separately, by face_recheck.py, at
+   the start of an incremental run; manual ones never are.) Matching itself,
    and an incremental (`full=False`) run is cheap/idempotent after the
    first pass (only genuinely new untagged faces, e.g. from a later sync,
    do any work).
@@ -452,6 +453,30 @@ def _veto_reason(
     return None
 
 
+def _pick_person(
+    face: dict,
+    embedding,
+    ranked: list[tuple[str, float]],
+    threshold: float,
+    rejections: dict[str, list[dict]],
+    reject_threshold: float,
+) -> tuple[Optional[str], float, list[tuple[str, float, tuple[str, str, float]]]]:
+    """The matching rule, shared with face_recheck.py: the best person at or
+    above `threshold` not ruled out by one of their rejected faces
+    (face_rejections). A veto falls through to the runner-up: "not Alice"
+    doesn't say "not Bob". Returns (person id or None, score, vetoes), a veto
+    being (person id, score, _veto_reason's result)."""
+    vetoes = []
+    for person_id, score in ranked:
+        if score < threshold:
+            break
+        veto = _veto_reason(face, embedding, score, rejections.get(person_id, []), reject_threshold)
+        if veto is None:
+            return person_id, score, vetoes
+        vetoes.append((person_id, score, veto))
+    return None, 0.0, vetoes
+
+
 def _photos_with_tagged_faces() -> list[str]:
     """Distinct ids of every photo with at least one tagged face (manual
     or auto) -- read *before* _redetect_all_faces's storage.replace_faces
@@ -632,21 +657,11 @@ def _process_photo_faces(
 
         ranked = _rank_references(embedding, ids, matrix)
 
-        # Best person at or above the threshold not ruled out by one of
-        # their rejected faces (face_rejections). A veto falls through to
-        # the runner-up: "not Alice" doesn't say "not Bob".
-        best_person_id: Optional[str] = None
-        best_score = 0.0
-        vetoed = False
-        for person_id, score in ranked:
-            if score < threshold:
-                break
-            veto = _veto_reason(face, embedding, score, (rejections or {}).get(person_id, []), reject_threshold)
-            if veto is None:
-                best_person_id, best_score = person_id, score
-                break
-            vetoed = True
-            reason, rejection_id, veto_score = veto
+        best_person_id, best_score, vetoes = _pick_person(
+            face, embedding, ranked, threshold, rejections or {}, reject_threshold
+        )
+        vetoed = bool(vetoes)
+        for person_id, score, (reason, rejection_id, veto_score) in vetoes:
             logger.info(
                 "Candidate face %s in %s not tagged as %s (scored %.4f): %s (%.4f)",
                 face["id"],
@@ -742,6 +757,10 @@ class _RefreshProgress:
             "processed": 0,
             "total": 0,
             "matched": 0,
+            "kept": 0,
+            "moved": 0,
+            "removed": 0,
+            "skipped": 0,
             "error": None,
             "full": False,
         }
@@ -759,6 +778,10 @@ class _RefreshProgress:
                 "processed": 0,
                 "total": 0,
                 "matched": 0,
+                "kept": 0,
+                "moved": 0,
+                "removed": 0,
+                "skipped": 0,
                 "error": None,
                 # Recorded (not just passed through locally) so a caller
                 # polling status -- including one that wasn't the caller that
@@ -776,6 +799,11 @@ class _RefreshProgress:
         with self._lock:
             self._state["total"] = total
 
+    def record_recheck(self, outcome: str) -> None:
+        """One automatic tag re-checked (face_recheck.recheck)."""
+        with self._lock:
+            self._state[outcome] += 1
+
     def reset(self) -> None:
         """For tests -- see conftest.py's `client` fixture, which resets
         this module-level singleton between tests the same way it already
@@ -787,6 +815,10 @@ class _RefreshProgress:
                 "processed": 0,
                 "total": 0,
                 "matched": 0,
+                "kept": 0,
+                "moved": 0,
+                "removed": 0,
+                "skipped": 0,
                 "error": None,
                 "full": False,
             }
@@ -906,6 +938,25 @@ async def _run_refresh(full: bool = False) -> None:
         )
         for photo_id in affected_photo_ids:
             await loop.run_in_executor(_executor, enrich.enrich_description, photo_id)
+
+    # Automatic tags are re-judged first (face_recheck.py), so what manual
+    # corrections taught since the last run reaches the tags already there.
+    # A full refresh has just discarded every tag, so it has none to check.
+    if not full:
+        from . import face_recheck  # imports this module
+
+        try:
+            await loop.run_in_executor(_executor, face_recheck.recheck, True, progress)
+        except FaceRecognitionNotConfigured as exc:
+            progress.fail(str(exc))
+            return
+        except Exception as exc:
+            logger.exception("Refresh faces failed re-checking automatic tags")
+            progress.fail(str(exc))
+            return
+        if jobs.cancelled():
+            progress.cancel()
+            return
 
     try:
         await loop.run_in_executor(_executor, _backfill_missing_reference_thumbnails)
