@@ -1,11 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import FloatingReset from "./FloatingReset.jsx";
+import GoToTop from "./GoToTop.jsx";
 
 function scrollTo(y, headerBottom) {
   const header = { getBoundingClientRect: () => ({ bottom: headerBottom }) };
   window.scrollY = y;
-  render(<FloatingReset headerRef={{ current: header }} />);
+  render(<GoToTop headerRef={{ current: header }} />);
   fireEvent.scroll(window);
 }
 
@@ -14,20 +14,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("FloatingReset", () => {
+describe("GoToTop", () => {
   it("is absent while the header is in view", () => {
     scrollTo(20, 40);
-    expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Go to Top" })).toBeNull();
   });
 
-  it("reloads the page from the top once the header has scrolled away", () => {
+  it("only scrolls to the top, without reloading, so filters are kept", () => {
     const reload = vi.fn();
     const scroll = vi.fn();
     vi.stubGlobal("location", { reload });
     vi.stubGlobal("scrollTo", scroll);
     scrollTo(500, -400);
-    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    fireEvent.click(screen.getByRole("button", { name: "Go to Top" }));
     expect(scroll).toHaveBeenCalledWith(0, 0);
-    expect(reload).toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
   });
 });

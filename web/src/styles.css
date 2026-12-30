@@ -117,9 +117,9 @@ textarea {
   margin-bottom: 1.5rem;
 }
 
-/* Shown once the header has scrolled away (FloatingReset.jsx). z-index: above
+/* Shown once the header has scrolled away (GoToTop.jsx). z-index: above
    the sticky section headers, below the photo viewer. */
-.floating-reset {
+.go-to-top {
   position: fixed;
   top: 0.5rem;
   right: 1.25rem;

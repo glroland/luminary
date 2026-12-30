@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 
 // Appears at the top right once the page header has scrolled out of view, as
-// the quick way back: it does what refreshing the page does.
-export default function FloatingReset({ headerRef }) {
+// the quick way back up. Only scrolls: filters, albums and search results stay.
+export default function GoToTop({ headerRef }) {
   const [shown, setShown] = useState(false);
 
   useEffect(() => {
@@ -24,14 +24,10 @@ export default function FloatingReset({ headerRef }) {
   return (
     <button
       type="button"
-      className="floating-reset"
-      onClick={() => {
-        // Otherwise the browser may restore this scroll position after reloading.
-        window.scrollTo(0, 0);
-        window.location.reload();
-      }}
+      className="go-to-top"
+      onClick={() => window.scrollTo(0, 0)}
     >
-      Reset
+      Go to Top
     </button>
   );
 }
