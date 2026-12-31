@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import FacesPage from "./FacesPage.jsx";
 import * as client from "../api/client.js";
@@ -76,6 +76,139 @@ describe("FacesPage", () => {
     view.rerender(
       <FacesPage individuals={[ALICE, REX]} photos={[PHOTO]} onBack={() => {}} onOpenPhoto={() => {}} reloadKey={1} />
     );
+    await waitFor(() => expect(client.fetchIndividualFaces).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("FacesPage confirming", () => {
+  const REVIEW = [
+    { id: "high", photo_id: "ph1", tag_source: "auto", match_confidence: 0.9 },
+    { id: "low", photo_id: "ph1", tag_source: "auto", match_confidence: 0.5 },
+    { id: "mid", photo_id: "ph1", tag_source: "auto", match_confidence: 0.7 },
+    { id: "done", photo_id: "ph1", tag_source: "manual", match_confidence: null },
+  ];
+  let confirm;
+
+  beforeEach(() => {
+    vi.spyOn(client, "fetchIndividualFaces").mockResolvedValue(REVIEW);
+    confirm = vi.spyOn(client, "confirmFaces").mockImplementation(async (personId, ids) => ids);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  async function expand(props) {
+    renderPage(props);
+    fireEvent.click(screen.getByRole("button", { name: "Expand Alice" }));
+    const toReview = await screen.findByRole("region", { name: "To review" });
+    return { toReview, confirmed: screen.getByRole("region", { name: "Confirmed" }) };
+  }
+  const boxes = () => screen.getAllByRole("checkbox", { name: "Select this face" });
+  const images = (region) => within(region).getAllByTitle("Open the photo this face is in");
+  const bulk = () => screen.getByRole("button", { name: /Confirm selected/ });
+
+  it("lists automatic matches lowest score first, apart from confirmed ones", async () => {
+    const { toReview, confirmed } = await expand();
+    expect(within(toReview).getAllByText(/auto - /).map((el) => el.textContent)).toEqual([
+      "auto - 50%",
+      "auto - 70%",
+      "auto - 90%",
+    ]);
+    expect(images(confirmed)).toHaveLength(1);
+    expect(within(confirmed).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(within(confirmed).queryByRole("button", { name: /Confirm this/ })).not.toBeInTheDocument();
+  });
+
+  it("confirms one face and moves it to Confirmed", async () => {
+    const { confirmed } = await expand();
+    fireEvent.click(screen.getAllByRole("button", { name: "Confirm this is Alice" })[0]);
+    expect(confirm).toHaveBeenCalledWith("p1", ["low"]);
+    await waitFor(() => expect(images(confirmed)).toHaveLength(2));
+    expect(screen.queryByText("auto - 50%")).not.toBeInTheDocument();
+    expect(client.fetchIndividualFaces).toHaveBeenCalledTimes(1);
+  });
+
+  it("selects with checkboxes, Cmd-click and Shift-click, while a plain click opens the photo", async () => {
+    const onOpenPhoto = vi.fn();
+    const { toReview } = await expand({ onOpenPhoto });
+    expect(bulk()).toBeDisabled();
+
+    fireEvent.click(images(toReview)[0], { metaKey: true });
+    expect(bulk()).toHaveTextContent("Confirm selected (1)");
+    fireEvent.click(images(toReview)[2], { shiftKey: true });
+    expect(bulk()).toHaveTextContent("Confirm selected (3)");
+    fireEvent.click(images(toReview)[1], { ctrlKey: true });
+    expect(bulk()).toHaveTextContent("Confirm selected (2)");
+    fireEvent.click(boxes()[0]);
+    expect(bulk()).toHaveTextContent("Confirm selected (1)");
+    fireEvent.click(boxes()[0], { shiftKey: true });
+    expect(onOpenPhoto).not.toHaveBeenCalled();
+
+    fireEvent.click(images(toReview)[0]);
+    expect(onOpenPhoto).toHaveBeenCalledWith(PHOTO);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("extends a selection from a checkbox with Shift", async () => {
+    await expand();
+    fireEvent.click(boxes()[0]);
+    fireEvent.click(boxes()[2], { shiftKey: true });
+    expect(bulk()).toHaveTextContent("Confirm selected (3)");
+  });
+
+  it("selects all to review and confirms them in one request", async () => {
+    const { confirmed } = await expand();
+    fireEvent.click(screen.getByRole("button", { name: "Select all to review" }));
+    fireEvent.click(bulk());
+    expect(confirm).toHaveBeenCalledWith("p1", ["low", "mid", "high"]);
+    await waitFor(() => expect(images(confirmed)).toHaveLength(4));
+    expect(screen.getByText("Nothing to review.")).toBeInTheDocument();
+  });
+
+  it("confirms a face dragged onto Confirmed", async () => {
+    const { toReview, confirmed } = await expand();
+    fireEvent.dragStart(images(toReview)[1]);
+    fireEvent.dragOver(confirmed);
+    fireEvent.drop(confirmed);
+    expect(confirm).toHaveBeenCalledWith("p1", ["mid"]);
+  });
+
+  it("drags the whole selection, but only the dragged face if it is not selected", async () => {
+    const { toReview, confirmed } = await expand();
+    fireEvent.click(boxes()[0]);
+    fireEvent.click(boxes()[1]);
+    fireEvent.dragStart(images(toReview)[2]);
+    fireEvent.drop(confirmed);
+    expect(confirm).toHaveBeenLastCalledWith("p1", ["high"]);
+    await waitFor(() => expect(images(confirmed)).toHaveLength(2));
+
+    fireEvent.dragStart(images(toReview)[0]);
+    fireEvent.drop(confirmed);
+    expect(confirm).toHaveBeenLastCalledWith("p1", ["low", "mid"]);
+  });
+
+  it("ignores a drop that did not start on a face to review", async () => {
+    const { toReview, confirmed } = await expand();
+    fireEvent.drop(confirmed);
+    fireEvent.dragStart(images(confirmed)[0]);
+    fireEvent.drop(confirmed);
+    fireEvent.dragStart(images(toReview)[0]);
+    fireEvent.dragEnd(images(toReview)[0]);
+    fireEvent.drop(confirmed);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("shows a failure and reloads that person's faces", async () => {
+    confirm.mockRejectedValue(new Error("Editor access required"));
+    await expand();
+    fireEvent.click(screen.getAllByRole("button", { name: "Confirm this is Alice" })[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Editor access required");
+    expect(client.fetchIndividualFaces).toHaveBeenCalledTimes(2);
+    expect(client.fetchIndividualFaces).toHaveBeenLastCalledWith("p1");
+  });
+
+  it("reloads when the server skips a face that changed", async () => {
+    confirm.mockResolvedValue([]);
+    await expand();
+    fireEvent.click(screen.getAllByRole("button", { name: "Confirm this is Alice" })[0]);
     await waitFor(() => expect(client.fetchIndividualFaces).toHaveBeenCalledTimes(2));
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  faceThumbnailUrl,
+  confirmFaces,
   fetchIndividualFaces,
   fetchUnmatchedPhotoIds,
   individualThumbnailUrl,
@@ -8,11 +8,12 @@ import {
   untagFace,
 } from "../api/client.js";
 import { sortIndividuals } from "../individuals.js";
+import FaceReview from "./FaceReview.jsx";
 
 const UNMATCHED_BATCH = 48;
 
 // Face correction for editors and admins: each existing individual's tagged
-// faces, with remove (untag) and add (pick a photo with unmatched faces and
+// faces, with confirm (see FaceReview.jsx), remove (untag) and add (pick a photo with unmatched faces and
 // tag in the viewer). Deliberately has no way to create, rename, delete or
 // group individuals -- that stays on the admin's Manage page.
 //
@@ -82,6 +83,27 @@ export default function FacesPage({ individuals, photos, onBack, onOpenPhoto, re
       .catch((err) => setError(err.message));
   }
 
+  // Anything not confirmed (failed, or changed since it was listed) means the
+  // list on screen is out of date, so it is fetched again.
+  function handleConfirm(personId, faceIds) {
+    confirmFaces(personId, faceIds)
+      .then((confirmedIds) => {
+        const confirmed = new Set(confirmedIds);
+        setFacesByIndividual((prev) => ({
+          ...prev,
+          [personId]: (prev[personId] ?? []).map((face) =>
+            confirmed.has(face.id) ? { ...face, tag_source: "manual", match_confidence: null } : face
+          ),
+        }));
+        setError(null);
+        if (confirmedIds.length < faceIds.length) loadFaces(personId);
+      })
+      .catch((err) => {
+        setError(err.message);
+        loadFaces(personId);
+      });
+  }
+
   const ordered = sortIndividuals(individuals);
   const photoById = new Map(photos.map((photo) => [photo.id, photo]));
   const unmatchedPhotos = (unmatchedIds ?? []).map((id) => photoById.get(id)).filter(Boolean);
@@ -94,8 +116,8 @@ export default function FacesPage({ individuals, photos, onBack, onOpenPhoto, re
 
       <h2>Faces</h2>
       <p className="management-hint">
-        Correct who is tagged in your photos. Remove a face that was matched to the wrong person, or add faces that
-        are not matched yet. To tag a face, open a photo, press F to show its faces, then right-click and hold a face box and release over a name (or over Unmatch to remove its tag).
+        Correct who is tagged in your photos. Confirm the automatic matches that are right (✓, or drag them to
+        Confirmed), remove a face that was matched to the wrong person, or add faces that are not matched yet. To tag a face, open a photo, press F to show its faces, then right-click and hold a face box and release over a name (or over Unmatch to remove its tag).
       </p>
 
       {error && (
@@ -175,46 +197,23 @@ export default function FacesPage({ individuals, photos, onBack, onOpenPhoto, re
                   </div>
                 )}
 
-                {expanded && (
-                  <div className="management-individual-faces">
-                    {faces === undefined ? (
-                      <p>Loading…</p>
-                    ) : faces.length === 0 ? (
-                      <p className="empty-state">No faces tagged yet.</p>
-                    ) : (
-                      faces.map((face) => (
-                        <div key={face.id} className="management-face">
-                          <button
-                            type="button"
-                            className="management-face-image"
-                            onClick={() => {
-                              const photo = photoById.get(face.photo_id);
-                              if (photo) onOpenPhoto(photo);
-                            }}
-                            title="Open the photo this face is in"
-                          >
-                            <img src={faceThumbnailUrl(face.id)} alt="" />
-                          </button>
-                          {face.tag_source === "auto" && (
-                            <span className="management-face-auto-badge">
-                              auto
-                              {typeof face.match_confidence === "number" &&
-                                ` - ${Math.round(face.match_confidence * 100)}%`}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            className="management-face-remove"
-                            onClick={() => handleUntag(individual.id, face.id)}
-                            aria-label={`Remove this tag from ${individual.name}`}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                )}
+                {expanded &&
+                  (faces === undefined ? (
+                    <p className="faces-page-status">Loading…</p>
+                  ) : faces.length === 0 ? (
+                    <p className="empty-state">No faces tagged yet.</p>
+                  ) : (
+                    <FaceReview
+                      name={individual.name}
+                      faces={faces}
+                      onOpen={(face) => {
+                        const photo = photoById.get(face.photo_id);
+                        if (photo) onOpenPhoto(photo);
+                      }}
+                      onRemove={(faceId) => handleUntag(individual.id, faceId)}
+                      onConfirm={(faceIds) => handleConfirm(individual.id, faceIds)}
+                    />
+                  ))}
               </li>
             );
           })}

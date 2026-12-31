@@ -223,7 +223,8 @@ Configuration (environment variables):
 Three roles. A **guest** can browse everything (gallery, viewer, sidebar
 trees, the search chat) but change nothing. An **editor** can also correct
 face tagging (tag/untag faces of existing individuals in the viewer, and in
-the Faces page behind the person icon in the header) but cannot create
+the Faces page behind the person icon in the header, which also confirms
+automatic tags: see "Confirming automatic tags") but cannot create
 individuals or groups or change anything else. An **admin** has the full app,
 including the Manage page and every background job. With
 `LUMINARY_AUTH_ENABLED` off (local development) everyone is an admin.
@@ -540,6 +541,20 @@ plus the downloaded model weights) — bump `api.resources` accordingly if you
 turn it on. The `api` image installs the CPU-only `torch`/`torchvision`
 wheels; for `cuda`, build it with
 `--build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/<cuNNN>`.
+
+### Confirming automatic tags
+
+On the Faces page, expand a person or pet. Their faces are split into **To
+review** (tagged automatically, lowest match score first) and **Confirmed**
+(tagged or confirmed by hand). Confirm a correct match with its ✓, or select
+several (checkboxes, Cmd/Ctrl-click, Shift-click for a range, or **Select all
+to review**) and press **Confirm selected**. You can also drag a face, or the
+selection, onto **Confirmed**. × removes a wrong tag.
+
+A confirmed tag is the same as one you made by hand, including as a reference
+for later matching, so confirm only what is right: there is no un-confirm (you
+can still remove the tag). Confirming never changes a tag that is already
+manual.
 
 ### Face detection
 

@@ -360,6 +360,41 @@ def untag_face(face_id: str) -> bool:
     return row is not None
 
 
+def confirm_faces(person_id: str, face_ids: list[str]) -> list[str]:
+    """Turn `person_id`'s *auto* tags among `face_ids` into manual ones, which
+    from then on are ordinary manual tags (matching references included).
+    Returns the ids confirmed.
+
+    A manual tag, whoever it names, is never written to: the `auto` and
+    `person_id` conditions are part of the UPDATE itself, so a face that
+    changed since the caller listed it is skipped rather than overwritten.
+    Skipped ids (manual, stale, unknown) are not an error. Database only:
+    who is in a photo doesn't change, so no description is touched."""
+    with get_connection() as conn:
+        confirmed = conn.execute(
+            "UPDATE faces SET tag_source = 'manual', match_confidence = NULL "
+            "WHERE id = ANY(%s) AND person_id = %s AND tag_source = 'auto' "
+            "RETURNING id, photo_id, x1, y1, x2, y2",
+            (face_ids, person_id),
+        ).fetchall()
+        for face in confirmed:
+            _delete_overlapping_rejections(conn, person_id, face)
+        conn.commit()
+    return [face["id"] for face in confirmed]
+
+
+def _delete_overlapping_rejections(conn, person_id: str, face: dict) -> None:
+    """A manual "this is them" overrides an earlier "not them" rejection of
+    the same face (same photo, overlapping box -- its id may differ if the
+    photo was re-detected since)."""
+    for rejection in conn.execute(
+        "SELECT id, x1, y1, x2, y2 FROM face_rejections WHERE person_id = %s AND photo_id = %s",
+        (person_id, face["photo_id"]),
+    ).fetchall():
+        if box_iou(dict(face), dict(rejection)) >= REJECTION_MATCH_IOU:
+            conn.execute("DELETE FROM face_rejections WHERE id = %s", (rejection["id"],))
+
+
 def box_iou(a: dict, b: dict) -> float:
     """Intersection-over-union of two x1/y1/x2/y2 boxes."""
     width = min(a["x2"], b["x2"]) - max(a["x1"], b["x1"])
@@ -501,15 +536,7 @@ def tag_face(face_id: str, person_id: str, defer_slow_work: bool = False) -> Opt
         thumbnail = _crop_for_face(dict(face))
 
     with get_connection() as conn:
-        # Manually tagging a face to someone overrides an earlier "not
-        # them" rejection of the same face (same photo, overlapping box --
-        # its id may differ if the photo was re-detected since).
-        for rejection in conn.execute(
-            "SELECT id, x1, y1, x2, y2 FROM face_rejections WHERE person_id = %s AND photo_id = %s",
-            (person_id, face["photo_id"]),
-        ).fetchall():
-            if box_iou(dict(face), dict(rejection)) >= REJECTION_MATCH_IOU:
-                conn.execute("DELETE FROM face_rejections WHERE id = %s", (rejection["id"],))
+        _delete_overlapping_rejections(conn, person_id, face)
         # Changing an auto tag to someone else is also "not them" for the
         # one it named.
         if face["person_id"] != person_id:

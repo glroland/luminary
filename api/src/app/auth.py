@@ -478,6 +478,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # editor (or admin): correct face tagging, and read what that needs
     ("POST", "/api/faces/{face_id}/tag"): EDITOR_UP,
     ("DELETE", "/api/faces/{face_id}/tag"): EDITOR_UP,
+    ("POST", "/api/faces/confirm"): EDITOR_UP,
     ("GET", "/api/individuals/{person_id}/faces"): EDITOR_UP,
     ("GET", "/api/faces/{face_id}/thumbnail"): EDITOR_UP,
     # admin: changes
@@ -542,6 +543,7 @@ NON_ADMIN_MUTATIONS = {
     ("DELETE", "/api/notes/{note_id}"),
     ("POST", "/api/faces/{face_id}/tag"),
     ("DELETE", "/api/faces/{face_id}/tag"),
+    ("POST", "/api/faces/confirm"),
     ("POST", "/api/albums"),
     ("PATCH", "/api/albums/{album_id}"),
     ("DELETE", "/api/albums/{album_id}"),

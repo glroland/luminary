@@ -233,6 +233,17 @@ export async function untagFace(faceId) {
   await request(`/faces/${faceId}/tag`, { method: "DELETE" });
 }
 
+// Turns this individual's auto tags among `faceIds` into manual ones. Resolves
+// to the ids confirmed; the server skips manual, stale and unknown ones.
+export async function confirmFaces(personId, faceIds) {
+  const data = await request("/faces/confirm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ person_id: personId, face_ids: faceIds }),
+  });
+  return data.face_ids;
+}
+
 // `changes` holds only what should change: { name?, group_id?, sort_order? }.
 // An explicit null group_id / sort_order clears it. A bare string is a rename
 // (kept for existing callers).

@@ -3,7 +3,7 @@ import logging
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
 
 from .. import people
-from ..models import FaceBox, TagFaceRequest
+from ..models import ConfirmFacesRequest, ConfirmFacesResponse, FaceBox, TagFaceRequest
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +23,11 @@ def tag_face(face_id: str, body: TagFaceRequest, background_tasks: BackgroundTas
         raise HTTPException(status_code=404, detail="Face or individual not found")
     background_tasks.add_task(people.finish_tag, face_id, body.person_id)
     return face
+
+
+@router.post("/faces/confirm", response_model=ConfirmFacesResponse)
+def confirm_faces(body: ConfirmFacesRequest) -> dict:
+    return {"face_ids": people.confirm_faces(body.person_id, body.face_ids)}
 
 
 @router.delete("/faces/{face_id}/tag", status_code=204)

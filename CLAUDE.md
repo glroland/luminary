@@ -155,7 +155,7 @@ explicitly, just not by the `target/` rename.
 
 Design: `docs/security.md` (read it before touching auth). Three roles ordered
 `guest` < `editor` < `admin`: `guest` (read-only browsing, incl. chat), `editor`
-(a guest plus correcting face tagging only: `POST`/`DELETE /faces/{id}/tag`,
+(a guest plus correcting face tagging only: `POST`/`DELETE /faces/{id}/tag`, `POST /faces/confirm`,
 `GET /individuals/{id}/faces`, `GET /faces/{id}/thumbnail`; **never** creating
 individuals/groups, which stays `admin`; optional `LUMINARY_EDITOR_PASSWORD`),
 and `admin` (everything, incl. Manage and all jobs). `LUMINARY_AUTH_ENABLED` off (the local default) means every request is
@@ -187,7 +187,7 @@ auth is on and they're missing/weak.
   `enforce_policy`. **A route missing from the table is refused (fail
   closed).** Adding any route means adding its policy; `tests/test_auth.py`
   fails if the table and the app disagree or a non-GET route isn't
-  admin-only (allowlist: login, logout, chat, face tag/untag, album writes). Everything the Manage page
+  admin-only (allowlist: login, logout, chat, face tag/untag/confirm, album writes). Everything the Manage page
   reads is admin-only too; the sidebar's guest-readable data has its own
   endpoints (e.g. `GET /individuals/{id}/photos` — ids only — vs the admin-only
   `/faces`). A handler can narrow further with `auth.require_admin(request)`
@@ -203,7 +203,7 @@ auth is on and they're missing/weak.
   `isAdmin` hides Manage, tag/trip/rotate controls and job polling; `isEditor`
   (editor or admin) gates face tagging in `PhotoModal.jsx` and the header's
   "Faces" button, which opens `FacesPage.jsx` (view `"faces"`: each existing
-  individual's faces with remove, and "Add faces" listing photos with unmatched
+  individual's faces with confirm (see "Confirming auto tags") and remove, and "Add faces" listing photos with unmatched
   faces, which open in the viewer with the face boxes already on; no create/
   rename/delete/group controls);
   `LoginScreen` replaces the app when sign-in is required. GUI checks are
@@ -1125,6 +1125,21 @@ cached) is also per-pod, in-memory state — same caveat.
   while `untag_face`, `delete_individual` and a re-tag to someone else set it
   to `NULL` and delete its description `photo_embeddings` rows in the same
   transaction. The worker's `descriptions` step regenerates it.)
+
+- **Confirming auto tags** (`people.confirm_faces`, `POST /api/faces/confirm`
+  `{person_id, face_ids}`, `EDITOR_UP`, `web/src/components/FaceReview.jsx`): sets
+  `tag_source = 'manual'` and clears `match_confidence`; a confirmed tag *is* a
+  manual tag everywhere, matching references included. **It never writes to a
+  manual face** (explicit requirement), whoever it names: `tag_source = 'auto' AND
+  person_id = ...` is part of the `UPDATE` itself -- don't turn it into a
+  check-then-write. Skipped ids (manual, stale, unknown) aren't errors; the
+  response lists the ids confirmed. Only those faces' overlapping rejections for
+  that person are deleted. No model work, original read or description change.
+  More generally, no run or bulk action may change who a face is tagged as unless
+  the user chose those faces. There is no un-confirm. The Faces page splits each
+  list into "To review" (auto, lowest score first) and "Confirmed", with a ✓ per
+  tile, selection (checkbox, Cmd/Ctrl-click, Shift-click) with bulk confirm, and
+  drag onto "Confirmed". The Manage page and iOS have none of this.
 
 - **Individual groups** (`people.py`'s "Groups" section, `routers/individuals.py`'s
   `/individual-groups`, `web/src/individuals.js`): optional. `individual_groups`

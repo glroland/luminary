@@ -234,6 +234,17 @@ class TagFaceRequest(BaseModel):
     person_id: str
 
 
+class ConfirmFacesRequest(BaseModel):
+    person_id: str
+    face_ids: list[str]
+
+
+class ConfirmFacesResponse(BaseModel):
+    # Only the faces actually confirmed: ids that were manual, stale or
+    # unknown are left out.
+    face_ids: list[str]
+
+
 class TaggedFace(BaseModel):
     # The management page's per-individual face list -- deliberately
     # minimal (no x1-y2 box, no photo filename): the frontend already has

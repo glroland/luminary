@@ -470,6 +470,43 @@
         "title": "ChatResume",
         "type": "object"
       },
+      "ConfirmFacesRequest": {
+        "properties": {
+          "face_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Face Ids",
+            "type": "array"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "person_id",
+          "face_ids"
+        ],
+        "title": "ConfirmFacesRequest",
+        "type": "object"
+      },
+      "ConfirmFacesResponse": {
+        "properties": {
+          "face_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Face Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "face_ids"
+        ],
+        "title": "ConfirmFacesResponse",
+        "type": "object"
+      },
       "ConnectionStep": {
         "properties": {
           "label": {
@@ -3734,6 +3771,44 @@
           }
         },
         "summary": "Get Refresh Status"
+      }
+    },
+    "/api/faces/confirm": {
+      "post": {
+        "operationId": "confirm_faces_api_faces_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmFacesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmFacesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Faces"
       }
     },
     "/api/faces/{face_id}/tag": {

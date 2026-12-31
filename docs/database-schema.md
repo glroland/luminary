@@ -76,7 +76,7 @@ Written exclusively by `storage.replace_faces`, called from
 | `y2`        | `DOUBLE PRECISION` | no       | Bottom edge. |
 | `person_id` | `TEXT`             | yes      | Assigned via `people.tag_face` (`POST /api/faces/{id}/tag`, manual) or `recognition.py`'s face matching (the worker's `faces` step, automatic) — logically references `individuals.id` (see "No foreign key" below). `NULL` until either tags this face; Florence-2's detection pass never sets this itself. See `tag_source` for which of the two set it. |
 | `thumbnail` | `BYTEA`            | yes      | A small (160×160 max) JPEG crop of *this* face, set alongside `person_id` whether the tag is manual or automatic — the management page's per-individual face list (`GET /api/individuals/{id}/faces`, `GET /api/faces/{id}/thumbnail`) reads this, one row per tagged face, unlike `individuals.representative_thumbnail` below which only ever holds the latest. Always `NULL` exactly when `person_id` is — `people.tag_face`/`untag_face`/`delete_individual`/`recognition.py`'s auto-tagging all keep the two in lockstep, clearing/setting both together. |
-| `tag_source` | `TEXT`            | yes      | `'manual'` (`people.tag_face`) or `'auto'` (`recognition.py`'s "Refresh Faces", matched by face-embedding similarity against that person's *manually* tagged faces only — see `recognition.py`'s module docstring for why auto matches never themselves become future reference faces). `NULL` exactly when `person_id` is. Drives the "auto-detected"/"auto" badges in `PhotoModal.jsx`'s "People in this photo" panel and `ManagementPage.jsx`'s per-face thumbnails. |
+| `tag_source` | `TEXT`            | yes      | `'manual'` (`people.tag_face`, or a user confirming an auto tag: `people.confirm_faces`) or `'auto'` (`recognition.py`'s "Refresh Faces", matched by face-embedding similarity against that person's *manually* tagged faces only — see `recognition.py`'s module docstring for why auto matches never themselves become future reference faces). `NULL` exactly when `person_id` is. Drives the "auto-detected"/"auto" badges in `PhotoModal.jsx`'s "People in this photo" panel and `ManagementPage.jsx`'s per-face thumbnails. |
 | `match_confidence` | `DOUBLE PRECISION` | yes | Cosine similarity score from `recognition.py`'s match (0–1-ish, higher is more confident). `NULL` for manual tags and untagged faces. Stored for troubleshooting/future use; not currently surfaced in any API response or UI. |
 | `kind` | `TEXT` | no | `'person'` (default; `face_detection.py`'s MTCNN) or `'pet'` (`pet_detection.py`). Added with a constant `DEFAULT`, so every pre-existing row correctly reads `'person'` with no backfill. A face can only be tagged to an `individuals` row of the same `kind` (`people.tag_face` raises `KindMismatch` → `409`), and `recognition.py` only ever considers `'person'` faces. |
 | `species` | `TEXT` | yes | `'cat'` or `'dog'` for a pet; `NULL` for a person. A pet's box is the whole animal, not its face. |
@@ -493,6 +493,13 @@ faces and only reports which would now be moved or removed. See `docs/worker.md`
 
 A manual change of an `'auto'` tag to someone else records a
 `face_rejections` row for the old individual, as removing it does.
+
+A user can **confirm** auto tags (`POST /api/faces/confirm`, the Faces page).
+This sets `tag_source = 'manual'` and `match_confidence = NULL`, so the face is
+from then on an ordinary manual tag, reference embeddings included, and deletes
+that individual's overlapping `face_rejections`. The `UPDATE` itself is limited
+to `tag_source = 'auto' AND person_id = <that individual>`, so a manual tag is
+never written to.
 
 `start_refresh(full=...)` has two callers with two very differently-scoped
 behaviors. `sync.py`'s post-sync trigger passes the default, `full=False`:
