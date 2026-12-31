@@ -8,7 +8,7 @@
 #   bin/luminary-worker.sh sync               # one step
 #   bin/luminary-worker.sh sync trips         # several, in the order given
 #   bin/luminary-worker.sh faces --full       # destructive full face refresh
-#   bin/luminary-worker.sh recheck            # preview the auto tags `faces` would change
+#   bin/luminary-worker.sh recheck            # report auto tags that no longer match
 #   bin/luminary-worker.sh pets --rescan
 #   bin/luminary-worker.sh --keep-going       # run the rest after a failed step
 #   bin/luminary-worker.sh --list             # steps and what they do

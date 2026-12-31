@@ -182,18 +182,7 @@ def test_api_startup_runs_no_backfill(monkeypatch):
 
 def test_refresh_status_defaults_to_idle(client):
     status = recognition.progress.snapshot()
-    assert status == {
-        "status": "idle",
-        "processed": 0,
-        "total": 0,
-        "matched": 0,
-        "kept": 0,
-        "moved": 0,
-        "removed": 0,
-        "skipped": 0,
-        "error": None,
-        "full": False,
-    }
+    assert status == {"status": "idle", "processed": 0, "total": 0, "matched": 0, "error": None, "full": False}
 
 
 def test_refresh_with_no_manual_tags_does_nothing(client, tmp_path, monkeypatch):

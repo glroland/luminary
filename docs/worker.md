@@ -19,7 +19,7 @@ bin/luminary-worker.sh --list           # steps and what they do
 bin/luminary-worker.sh backfill locations descriptions --rescan   # redo it all (slow)
 bin/luminary-worker.sh descriptions --rescan                      # rewrite every description
 bin/luminary-worker.sh locations --rescan                         # re-geocode every photo
-bin/luminary-worker.sh recheck                                    # preview auto tag changes
+bin/luminary-worker.sh recheck                                    # report doubtful auto tags
 bin/luminary-worker.sh pets --rescan                              # DESTRUCTIVE to pet tags
 bin/luminary-worker.sh faces --full                               # DESTRUCTIVE to all people's face tags
 ```
@@ -182,22 +182,17 @@ description with no search embedding is embedded again without calling the LLM.
 
 ## Re-checking automatic face tags
 
-Every `faces` run first re-judges the automatic tags, so your corrections reach
-the ones already there, then matches untagged faces. It uses the same rule,
-thresholds and rejections for both, for people and pets:
+`bin/luminary-worker.sh recheck` re-scores every automatic tag with the current
+references, thresholds and rejections, for people and pets, and lists (lines
+starting `Re-check:`) those that would now be moved to someone else or removed.
+It changes no tag or description, and `faces` never re-checks or overwrites an
+existing tag.
 
-- Each automatic tag is kept, moved to someone else, or removed when nobody
-  scores high enough.
-- Manual tags are always considered right and are never touched. Picking the
-  same name again on a correct automatic tag makes it manual.
+- Manual tags are not re-checked. Picking the same name again on a correct
+  automatic tag makes it manual.
 - Removing or changing an automatic tag by hand records a rejection, so that
   face and ones like it aren't tagged as that individual again.
-- A tag whose individual has no manually tagged face is left alone.
-
-`bin/luminary-worker.sh recheck` lists what the next `faces` run would change
-(lines starting `Re-check:`) and changes no tag or description. There is no
-undo short of a database backup, so preview after changing a match threshold.
-`faces --full` skips the re-check: it discards every tag anyway.
+- A tag whose individual has no manually tagged face is skipped.
 
 ## Forcing work
 

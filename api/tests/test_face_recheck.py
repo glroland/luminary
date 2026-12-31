@@ -93,26 +93,15 @@ def test_report_only_changes_nothing(client, monkeypatch, caplog):
     assert "would remove Red" in caplog.text
 
 
-def test_the_faces_run_moves_and_removes_only_auto_tags(client, monkeypatch):
-    red, blue, unreferenced = _setup(client, monkeypatch)
-    with get_connection() as conn:
-        conn.execute("UPDATE faces SET person_id = %s WHERE id = 'manual'", (blue,))
-        conn.commit()
+def test_the_faces_run_leaves_existing_tags_alone(client, monkeypatch):
+    _setup(client, monkeypatch)
+    before = _tags()
 
     status = _wait(recognition.start_refresh, recognition, "faces")
 
-    assert (status["kept"], status["moved"], status["removed"], status["skipped"]) == (1, 1, 1, 1)
-    tags = _tags()
-    assert tags["right"] == (red, "auto")
-    assert tags["wrong"] == (blue, "auto")
-    assert tags["stranger"] == (None, None)
-    assert tags["unjudged"] == (unreferenced, "auto")
-    assert tags["manual"] == (blue, "manual")
-    descriptions = _descriptions()
-    assert descriptions["wrong"] is None and descriptions["stranger"] is None
-    assert descriptions["right"] == "old"
-    with get_connection() as conn:
-        assert conn.execute("SELECT COUNT(*) AS n FROM face_rejections").fetchone()["n"] == 0
+    assert status["status"] == "completed"
+    assert _tags() == before
+    assert set(_descriptions().values()) == {"old"}
 
 
 def test_recheck_is_not_in_the_default_chain():

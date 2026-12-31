@@ -480,8 +480,7 @@ comment on the `facenet-pytorch` line).
 
 Two invariants worth knowing if you're touching this code:
 
-- **Never overwrites an existing tag** (the one exception is the re-check
-  of automatic tags below). Matching only ever writes to faces
+- **Never overwrites an existing tag.** Matching only ever writes to faces
   with `person_id IS NULL`; a manual correction can never be clobbered by
   a later run, and an incremental run is cheap/idempotent after the first
   pass.
@@ -489,11 +488,8 @@ Two invariants worth knowing if you're touching this code:
   An auto-matched face is never itself used as a reference for future
   matches — otherwise one bad match could compound into more bad matches.
 
-Before matching, every incremental run re-scores `tag_source = 'auto'` faces
-against the manual references with the same rule (`face_recheck.py`): a tag is
-kept, moved (stays `'auto'`, new `match_confidence`) or removed, and the
-photo's description rewritten; no `face_rejections` row is added. The worker's
-`recheck` step only reports what would change. See `docs/worker.md`.
+The worker's `recheck` step (`face_recheck.py`) re-scores `tag_source = 'auto'`
+faces and only reports which would now be moved or removed. See `docs/worker.md`.
 
 A manual change of an `'auto'` tag to someone else records a
 `face_rejections` row for the old individual, as removing it does.

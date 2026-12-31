@@ -10,7 +10,7 @@ is how that caller learns what happened.
     python -m app.worker                  # the whole chain, in order
     python -m app.worker sync             # just the library sync
     python -m app.worker faces --full     # destructive full face refresh
-    python -m app.worker recheck          # preview the auto tags `faces` would move or remove
+    python -m app.worker recheck          # report auto tags that no longer match
     python -m app.worker pets --rescan    # rescan every photo for pets
     python -m app.worker backfill locations descriptions --rescan  # redo it all
     python -m app.worker sync trips       # several steps, in the order given
@@ -233,8 +233,8 @@ STEPS: list[Step] = [
     Step("locations", "reverse-geocode photos that have no location yet (--rescan: every photo with GPS)", _step_locations),
     Step("trips", "rebuild trips from dates and locations", _step_trips),
     Step("pets", "detect cats and dogs in photos not yet scanned (--rescan: every photo)", _step_pets),
-    Step("faces", "re-check automatic tags, then match untagged faces (--full: re-detect every face first; DESTRUCTIVE)", _step_faces),
-    Step("recheck", "report the automatic face tags `faces` would move or remove; changes nothing", _step_recheck, in_default_chain=False),
+    Step("faces", "match untagged faces to known individuals (--full: re-detect every face first; DESTRUCTIVE)", _step_faces),
+    Step("recheck", "report automatic face tags that no longer match; changes nothing", _step_recheck, in_default_chain=False),
     Step("descriptions", "rewrite descriptions that are missing or out of date (--rescan: all of them)", _step_descriptions),
 ]
 STEPS_BY_NAME = {step.name: step for step in STEPS}

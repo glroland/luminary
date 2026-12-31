@@ -72,8 +72,8 @@ destructive operation the person triggering it has already opted into:
 
 1. Auto-tagging (_process_photo_faces) only ever writes to faces where
    `person_id IS NULL`, so a manual correction can never be clobbered.
-   (Existing *auto* tags are re-judged separately, by face_recheck.py, at
-   the start of an incremental run; manual ones never are.) Matching itself,
+   (face_recheck.py only reports how existing auto tags would score now.)
+   Matching itself,
    and an incremental (`full=False`) run is cheap/idempotent after the
    first pass (only genuinely new untagged faces, e.g. from a later sync,
    do any work).
@@ -757,10 +757,6 @@ class _RefreshProgress:
             "processed": 0,
             "total": 0,
             "matched": 0,
-            "kept": 0,
-            "moved": 0,
-            "removed": 0,
-            "skipped": 0,
             "error": None,
             "full": False,
         }
@@ -778,10 +774,6 @@ class _RefreshProgress:
                 "processed": 0,
                 "total": 0,
                 "matched": 0,
-                "kept": 0,
-                "moved": 0,
-                "removed": 0,
-                "skipped": 0,
                 "error": None,
                 # Recorded (not just passed through locally) so a caller
                 # polling status -- including one that wasn't the caller that
@@ -799,11 +791,6 @@ class _RefreshProgress:
         with self._lock:
             self._state["total"] = total
 
-    def record_recheck(self, outcome: str) -> None:
-        """One automatic tag re-checked (face_recheck.recheck)."""
-        with self._lock:
-            self._state[outcome] += 1
-
     def reset(self) -> None:
         """For tests -- see conftest.py's `client` fixture, which resets
         this module-level singleton between tests the same way it already
@@ -815,10 +802,6 @@ class _RefreshProgress:
                 "processed": 0,
                 "total": 0,
                 "matched": 0,
-                "kept": 0,
-                "moved": 0,
-                "removed": 0,
-                "skipped": 0,
                 "error": None,
                 "full": False,
             }
@@ -938,25 +921,6 @@ async def _run_refresh(full: bool = False) -> None:
         )
         for photo_id in affected_photo_ids:
             await loop.run_in_executor(_executor, enrich.enrich_description, photo_id)
-
-    # Automatic tags are re-judged first (face_recheck.py), so what manual
-    # corrections taught since the last run reaches the tags already there.
-    # A full refresh has just discarded every tag, so it has none to check.
-    if not full:
-        from . import face_recheck  # imports this module
-
-        try:
-            await loop.run_in_executor(_executor, face_recheck.recheck, True, progress)
-        except FaceRecognitionNotConfigured as exc:
-            progress.fail(str(exc))
-            return
-        except Exception as exc:
-            logger.exception("Refresh faces failed re-checking automatic tags")
-            progress.fail(str(exc))
-            return
-        if jobs.cancelled():
-            progress.cancel()
-            return
 
     try:
         await loop.run_in_executor(_executor, _backfill_missing_reference_thumbnails)
