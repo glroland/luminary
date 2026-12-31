@@ -14,13 +14,18 @@
 # owners/privileges (use it when the roles in the dump, e.g. "luminary", don't
 # exist on the target server). -p sets the port (default 5432).
 #
+# The database is created with CONNECTION LIMIT 0, which keeps out everyone but
+# superusers: an API or worker that connects mid-restore creates tables and
+# indexes of its own and makes pg_restore fail with "already exists". The limit
+# is lifted only when the restore succeeds.
+#
 # Requires psql, pg_restore (and unzip for a .zip backup).
 #
 # Exit codes: 0 done, 1 failed, 2 bad usage.
 
 set -uo pipefail
 
-usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 FORCE=0
 NOOWNER=()
@@ -87,11 +92,13 @@ if [ -n "$EXISTS" ]; then
 fi
 
 echo "Creating ${DB} ..."
-"${PSQL[@]}" <<< 'CREATE DATABASE :"db"' || exit 1
+"${PSQL[@]}" <<< 'CREATE DATABASE :"db" CONNECTION LIMIT 0' || exit 1
 
 echo "Restoring ${DUMP} into ${DB} on ${HOST} ..."
 if ! pg_restore -h "$HOST" -p "$PORT" -U postgres -d "$DB" --exit-on-error "${NOOWNER[@]}" "$DUMP"; then
     echo "error: pg_restore failed; database \"$DB\" is partially restored (drop it or rerun with -f)" >&2
     exit 1
 fi
+"${PSQL[@]}" <<< 'ALTER DATABASE :"db" CONNECTION LIMIT -1' \
+    || { echo "error: restored, but \"$DB\" still refuses connections (CONNECTION LIMIT 0)" >&2; exit 1; }
 echo "Restore complete."
