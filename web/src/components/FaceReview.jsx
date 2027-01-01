@@ -1,22 +1,35 @@
 import { useRef, useState } from "react";
 import { faceThumbnailUrl } from "../api/client.js";
 
+// Comparators for "To review". "date-desc" has none: it is the order received.
+// Ties keep that order, and undated photos stay last in both date orders.
+const SORTS = {
+  "date-asc": (dateOf) => (a, b) => {
+    const [first, second] = [dateOf(a), dateOf(b)];
+    if (!first || !second) return Boolean(second) - Boolean(first);
+    return first.localeCompare(second);
+  },
+  confidence: () => (a, b) => (b.match_confidence ?? 0) - (a.match_confidence ?? 0),
+};
+
 // One individual's faces on the Faces page: automatic matches still "To
-// review" (least certain first) and "Confirmed" (manual) ones. An automatic
+// review" and "Confirmed" (manual) ones, each collapsible ("Confirmed" starts
+// collapsed). Faces arrive newest photo first; "To review" can be re-sorted. An automatic
 // match is confirmed with its ✓, in bulk from a selection, or by dragging it
 // onto "Confirmed"; checkboxes and buttons cover touch screens, where dragging
 // may not work. There is no un-confirm.
-export default function FaceReview({ name, faces, onOpen, onRemove, onConfirm }) {
+export default function FaceReview({ name, faces, dateOf, onOpen, onRemove, onConfirm }) {
   const [selection, setSelection] = useState(() => new Set());
   const [dropping, setDropping] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(true);
+  const [confirmedOpen, setConfirmedOpen] = useState(false);
+  const [sort, setSort] = useState("date-desc");
   const anchorRef = useRef(null);
   // The ids being dragged. Held here, not in the DataTransfer, so only a drag
   // that started in this individual's own list can be dropped on it.
   const draggedRef = useRef(null);
 
-  const toReview = faces
-    .filter((face) => face.tag_source === "auto")
-    .sort((a, b) => (a.match_confidence ?? 0) - (b.match_confidence ?? 0));
+  const toReview = faces.filter((face) => face.tag_source === "auto").sort(SORTS[sort]?.(dateOf));
   const confirmed = faces.filter((face) => face.tag_source !== "auto");
   // A selected face may since have been confirmed or removed.
   const selected = toReview.filter((face) => selection.has(face.id)).map((face) => face.id);
@@ -110,11 +123,21 @@ export default function FaceReview({ name, faces, onOpen, onRemove, onConfirm })
     );
   }
 
+  function renderHeading(title, count, open, setOpen) {
+    return (
+      <h3>
+        <button type="button" className="faces-review-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
+          <span aria-hidden="true">{open ? "▾" : "▸"}</span> {title} ({count})
+        </button>
+      </h3>
+    );
+  }
+
   return (
     <>
       <section className="faces-review-section" aria-label="To review">
-        <h3>To review ({toReview.length})</h3>
-        {toReview.length === 0 ? (
+        {renderHeading("To review", toReview.length, reviewOpen, setReviewOpen)}
+        {!reviewOpen ? null : toReview.length === 0 ? (
           <p className="faces-page-status">Nothing to review.</p>
         ) : (
           <>
@@ -125,6 +148,14 @@ export default function FaceReview({ name, faces, onOpen, onRemove, onConfirm })
               <button type="button" onClick={() => setSelection(new Set(toReview.map((face) => face.id)))}>
                 Select all to review
               </button>
+              <label className="sort-control">
+                Sort by
+                <select value={sort} onChange={(event) => setSort(event.target.value)}>
+                  <option value="date-desc">Date (Descending)</option>
+                  <option value="date-asc">Date (Ascending)</option>
+                  <option value="confidence">Confidence</option>
+                </select>
+              </label>
             </div>
             <div className="management-individual-faces">{toReview.map(renderFace)}</div>
           </>
@@ -149,8 +180,8 @@ export default function FaceReview({ name, faces, onOpen, onRemove, onConfirm })
           confirm(faceIds);
         }}
       >
-        <h3>Confirmed ({confirmed.length})</h3>
-        <div className="management-individual-faces">{confirmed.map(renderFace)}</div>
+        {renderHeading("Confirmed", confirmed.length, confirmedOpen, setConfirmedOpen)}
+        {confirmedOpen && <div className="management-individual-faces">{confirmed.map(renderFace)}</div>}
       </section>
     </>
   );

@@ -3348,6 +3348,21 @@ textarea {
   font-size: 0.9rem;
 }
 
+.faces-review-section:last-child h3 {
+  padding-bottom: 0.6rem;
+}
+
+.faces-review-toggle {
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
 .faces-review-actions {
   display: flex;
   flex-wrap: wrap;

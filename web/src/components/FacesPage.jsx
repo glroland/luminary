@@ -106,7 +106,11 @@ export default function FacesPage({ individuals, photos, onBack, onOpenPhoto, re
 
   const ordered = sortIndividuals(individuals);
   const photoById = new Map(photos.map((photo) => [photo.id, photo]));
-  const unmatchedPhotos = (unmatchedIds ?? []).map((id) => photoById.get(id)).filter(Boolean);
+  // Newest first; undated photos last.
+  const unmatchedPhotos = (unmatchedIds ?? [])
+    .map((id) => photoById.get(id))
+    .filter(Boolean)
+    .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
 
   return (
     <div className="management-page">
@@ -206,6 +210,7 @@ export default function FacesPage({ individuals, photos, onBack, onOpenPhoto, re
                     <FaceReview
                       name={individual.name}
                       faces={faces}
+                      dateOf={(face) => photoById.get(face.photo_id)?.created_at}
                       onOpen={(face) => {
                         const photo = photoById.get(face.photo_id);
                         if (photo) onOpenPhoto(photo);

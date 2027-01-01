@@ -36,7 +36,8 @@ describe("FacesPage", () => {
     const untag = vi.spyOn(client, "untagFace").mockResolvedValue();
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: "Expand Alice" }));
-    const removes = await screen.findAllByRole("button", { name: "Remove this tag from Alice" });
+    fireEvent.click(await screen.findByRole("button", { name: /^Confirmed/ }));
+    const removes = screen.getAllByRole("button", { name: "Remove this tag from Alice" });
     expect(removes).toHaveLength(2);
     expect(screen.getByText(/auto - 81%/)).toBeInTheDocument();
 
@@ -61,6 +62,19 @@ describe("FacesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add faces to Alice" }));
     fireEvent.click(await screen.findByAltText("a.jpg"));
     expect(onOpenPhoto).toHaveBeenCalledWith(PHOTO);
+  });
+
+  it("lists photos with unmatched faces newest first, undated last", async () => {
+    const photos = [
+      { id: "old", filename: "old.jpg", created_at: "2019-05-01T10:00:00+00:00" },
+      { id: "undated", filename: "undated.jpg", created_at: null },
+      { id: "new", filename: "new.jpg", created_at: "2024-05-01T10:00:00+00:00" },
+    ];
+    vi.spyOn(client, "fetchUnmatchedPhotoIds").mockResolvedValue(["old", "undated", "new"]);
+    renderPage({ photos });
+    fireEvent.click(screen.getByRole("button", { name: "Add faces to Alice" }));
+    await screen.findByAltText("new.jpg");
+    expect(screen.getAllByRole("img").map((img) => img.alt)).toEqual(["new.jpg", "old.jpg", "undated.jpg"]);
   });
 
   it("does not offer unmatched-photo adding for a pet", () => {
@@ -95,34 +109,77 @@ describe("FacesPage confirming", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  async function expand(props) {
+  async function expand(props, { openConfirmed = true } = {}) {
     renderPage(props);
     fireEvent.click(screen.getByRole("button", { name: "Expand Alice" }));
     const toReview = await screen.findByRole("region", { name: "To review" });
+    if (openConfirmed) fireEvent.click(screen.getByRole("button", { name: /^Confirmed/ }));
     return { toReview, confirmed: screen.getByRole("region", { name: "Confirmed" }) };
   }
   const boxes = () => screen.getAllByRole("checkbox", { name: "Select this face" });
   const images = (region) => within(region).getAllByTitle("Open the photo this face is in");
   const bulk = () => screen.getByRole("button", { name: /Confirm selected/ });
 
-  it("lists automatic matches lowest score first, apart from confirmed ones", async () => {
+  it("starts with Confirmed collapsed and can collapse either subsection", async () => {
+    const { toReview, confirmed } = await expand({}, { openConfirmed: false });
+    const toggle = (name) => screen.getByRole("button", { name });
+    expect(toggle(/^Confirmed/)).toHaveAttribute("aria-expanded", "false");
+    expect(within(confirmed).queryByTitle("Open the photo this face is in")).not.toBeInTheDocument();
+    expect(images(toReview)).toHaveLength(3);
+
+    fireEvent.click(toggle(/^To review/));
+    expect(within(toReview).queryByTitle("Open the photo this face is in")).not.toBeInTheDocument();
+    fireEvent.click(toggle(/^Confirmed/));
+    expect(images(confirmed)).toHaveLength(1);
+  });
+
+  it("confirms a face dropped on a collapsed Confirmed", async () => {
+    const { toReview, confirmed } = await expand({}, { openConfirmed: false });
+    fireEvent.dragStart(images(toReview)[0]);
+    fireEvent.dragOver(confirmed);
+    fireEvent.drop(confirmed);
+    expect(confirm).toHaveBeenCalledWith("p1", ["high"]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirmed (2)" })).toBeInTheDocument());
+  });
+
+  it("lists automatic matches in the order received, apart from confirmed ones", async () => {
     const { toReview, confirmed } = await expand();
     expect(within(toReview).getAllByText(/auto - /).map((el) => el.textContent)).toEqual([
+      "auto - 90%",
       "auto - 50%",
       "auto - 70%",
-      "auto - 90%",
     ]);
     expect(images(confirmed)).toHaveLength(1);
     expect(within(confirmed).queryByRole("checkbox")).not.toBeInTheDocument();
     expect(within(confirmed).queryByRole("button", { name: /Confirm this/ })).not.toBeInTheDocument();
   });
 
+  it("sorts To review by date either way or by confidence", async () => {
+    const dated = { a: "2020-01-01", b: "2023-01-01", c: null };
+    const photos = Object.entries(dated).map(([id, created_at]) => ({ id, filename: `${id}.jpg`, created_at }));
+    // As the server sends them: newest first, undated last.
+    client.fetchIndividualFaces.mockResolvedValue([
+      { id: "newer", photo_id: "b", tag_source: "auto", match_confidence: 0.6 },
+      { id: "older", photo_id: "a", tag_source: "auto", match_confidence: 0.5 },
+      { id: "undated", photo_id: "c", tag_source: "auto", match_confidence: 0.9 },
+    ]);
+    const { toReview } = await expand({ photos });
+    const scores = () => within(toReview).getAllByText(/auto - /).map((el) => el.textContent.slice(7));
+    const sort = screen.getByRole("combobox", { name: "Sort by" });
+    expect(sort).toHaveValue("date-desc");
+    expect(scores()).toEqual(["60%", "50%", "90%"]);
+    fireEvent.change(sort, { target: { value: "date-asc" } });
+    expect(scores()).toEqual(["50%", "60%", "90%"]);
+    fireEvent.change(sort, { target: { value: "confidence" } });
+    expect(scores()).toEqual(["90%", "60%", "50%"]);
+  });
+
   it("confirms one face and moves it to Confirmed", async () => {
     const { confirmed } = await expand();
     fireEvent.click(screen.getAllByRole("button", { name: "Confirm this is Alice" })[0]);
-    expect(confirm).toHaveBeenCalledWith("p1", ["low"]);
+    expect(confirm).toHaveBeenCalledWith("p1", ["high"]);
     await waitFor(() => expect(images(confirmed)).toHaveLength(2));
-    expect(screen.queryByText("auto - 50%")).not.toBeInTheDocument();
+    expect(screen.queryByText("auto - 90%")).not.toBeInTheDocument();
     expect(client.fetchIndividualFaces).toHaveBeenCalledTimes(1);
   });
 
@@ -158,7 +215,7 @@ describe("FacesPage confirming", () => {
     const { confirmed } = await expand();
     fireEvent.click(screen.getByRole("button", { name: "Select all to review" }));
     fireEvent.click(bulk());
-    expect(confirm).toHaveBeenCalledWith("p1", ["low", "mid", "high"]);
+    expect(confirm).toHaveBeenCalledWith("p1", ["high", "low", "mid"]);
     await waitFor(() => expect(images(confirmed)).toHaveLength(4));
     expect(screen.getByText("Nothing to review.")).toBeInTheDocument();
   });
@@ -168,7 +225,7 @@ describe("FacesPage confirming", () => {
     fireEvent.dragStart(images(toReview)[1]);
     fireEvent.dragOver(confirmed);
     fireEvent.drop(confirmed);
-    expect(confirm).toHaveBeenCalledWith("p1", ["mid"]);
+    expect(confirm).toHaveBeenCalledWith("p1", ["low"]);
   });
 
   it("drags the whole selection, but only the dragged face if it is not selected", async () => {
@@ -177,12 +234,12 @@ describe("FacesPage confirming", () => {
     fireEvent.click(boxes()[1]);
     fireEvent.dragStart(images(toReview)[2]);
     fireEvent.drop(confirmed);
-    expect(confirm).toHaveBeenLastCalledWith("p1", ["high"]);
+    expect(confirm).toHaveBeenLastCalledWith("p1", ["mid"]);
     await waitFor(() => expect(images(confirmed)).toHaveLength(2));
 
     fireEvent.dragStart(images(toReview)[0]);
     fireEvent.drop(confirmed);
-    expect(confirm).toHaveBeenLastCalledWith("p1", ["low", "mid"]);
+    expect(confirm).toHaveBeenLastCalledWith("p1", ["high", "low"]);
   });
 
   it("ignores a drop that did not start on a face to review", async () => {

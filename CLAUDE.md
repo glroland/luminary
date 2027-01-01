@@ -1137,7 +1137,9 @@ cached) is also per-pod, in-memory state — same caveat.
   that person are deleted. No model work, original read or description change.
   More generally, no run or bulk action may change who a face is tagged as unless
   the user chose those faces. There is no un-confirm. The Faces page splits each
-  list into "To review" (auto, lowest score first) and "Confirmed", with a ✓ per
+  list into "To review" (auto) and "Confirmed" (collapsible, "Confirmed" collapsed by
+  default), both newest photo first (the server's order; "To review" has a sort menu: date
+  either way, or confidence highest first), with a ✓ per
   tile, selection (checkbox, Cmd/Ctrl-click, Shift-click) with bulk confirm, and
   drag onto "Confirmed". The Manage page and iOS have none of this.
 
