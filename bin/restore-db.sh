@@ -95,7 +95,7 @@ echo "Creating ${DB} ..."
 "${PSQL[@]}" <<< 'CREATE DATABASE :"db" CONNECTION LIMIT 0' || exit 1
 
 echo "Restoring ${DUMP} into ${DB} on ${HOST} ..."
-if ! pg_restore -h "$HOST" -p "$PORT" -U postgres -d "$DB" --exit-on-error "${NOOWNER[@]}" "$DUMP"; then
+if ! pg_restore -h "$HOST" -p "$PORT" -U postgres -d "$DB" --exit-on-error ${NOOWNER[@]+"${NOOWNER[@]}"} "$DUMP"; then
     echo "error: pg_restore failed; database \"$DB\" is partially restored (drop it or rerun with -f)" >&2
     exit 1
 fi
