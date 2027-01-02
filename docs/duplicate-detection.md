@@ -214,7 +214,7 @@ photos cluster around 32.
 - **Screenshots and graphics** with large flat areas have low-entropy hashes
   and collide. The flat-image guard handles the extreme; the correlation check
   handles the rest.
-- **Threshold choice:** same philosophy as `LUMINARY_FACE_MATCH_THRESHOLD`:
+- **Threshold choice:** same philosophy as `LUMINARY_ARCFACE_MATCH_THRESHOLD`:
   don't guess a number, measure. The job logs a histogram of pair distances
   at `INFO` (count per distance 0..16) so the real gap between "same picture"
   and "different picture" in this library is visible.

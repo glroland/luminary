@@ -1,5 +1,5 @@
 """Pet *recognition* embeddings -- turning a cropped cat/dog into a vector so
-recognition.py can decide *which* pet it is, the way its InceptionResnetV1
+recognition.py can decide *which* pet it is, the way face_embedding.py
 does for human faces (that model only knows human identities, so it can't
 tell two cats apart).
 

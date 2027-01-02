@@ -32,9 +32,12 @@ transformers==4.49.0
 accelerate==1.15.0
 timm==1.0.30
 einops==0.8.2
-# Face detection (MTCNN) and recognition (InceptionResnetV1); pet matching uses
+# Face detection (MTCNN); pet matching uses
 # DINOv2 through transformers.
 facenet-pytorch==2.5.3
+# ArcFace face recognition and its landmark detector (face_embedding.py). The
+# image is Python 3.12; there is no build for 3.15 yet, hence the marker.
+onnxruntime==1.32.0; python_version < "3.15"
 # photo_embeddings (embeddings.py) -- the same local model the API embeds
 # queries with.
 sentence-transformers==3.3.1

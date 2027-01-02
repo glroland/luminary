@@ -162,6 +162,10 @@ hand**, and tags the matches. It never overwrites a tag. Embeddings of faces,
 references and rejected faces are computed once and stored, so later runs only
 compare numbers. Threshold changes take effect on the next normal run.
 
+People's faces are aligned and embedded from the original photos, so the first
+run after the ArcFace upgrade reads every photo with a face once. A face whose
+landmarks can't be found stays blank.
+
 ### `descriptions`
 
 A description is rewritten when it is missing, or when any fact it was built
@@ -191,7 +195,8 @@ existing tag.
 - Manual tags are not re-checked. Picking the same name again on a correct
   automatic tag makes it manual.
 - Removing or changing an automatic tag by hand records a rejection, so that
-  face and ones like it aren't tagged as that individual again.
+  face isn't tagged as that individual again. For pets, ones like it aren't
+  either.
 - A tag whose individual has no manually tagged face is skipped.
 
 ## Forcing work
@@ -316,7 +321,7 @@ Worker settings (the README lists the rest):
 | `LUMINARY_MAX_CONCURRENCY` | `8` | Parallel work in `sync` and `faces` |
 | `LUMINARY_WORKER_PROGRESS_SECONDS` | `30` | Progress interval; `0` turns it off |
 | `LUMINARY_GEOCODE_BASE_URL`, `_ZOOM` | public Nominatim, `18` | Reverse geocoding |
-| `LUMINARY_FACE_MATCH_THRESHOLD`, `LUMINARY_PET_MATCH_THRESHOLD` | `0.4`, `0.8` | Automatic tagging |
+| `LUMINARY_ARCFACE_MATCH_THRESHOLD`, `LUMINARY_PET_MATCH_THRESHOLD` | `0.37`, `0.8` | Automatic tagging |
 | `LUMINARY_LOG_LEVEL` | `INFO` | |
 
 ## Scheduling

@@ -12,7 +12,8 @@ For each face with `tag_source = 'auto'`, using the matching rule
 - skipped: nothing to judge it by -- its individual has no manually tagged
   face, or there is no usable crop.
 
-Scores the crop stored with each tag, so auto-tagged originals aren't read.
+Embeddings are cached; a person's face with none is embedded from its original,
+a pet's from the stored crop.
 """
 
 import logging
@@ -114,12 +115,20 @@ def recheck() -> None:
         threshold = recognition._match_threshold(kind)
         reject_threshold = recognition._reject_threshold(kind)
         ids, matrix = recognition._reference_matrix(references) if references else ([], None)
+        embeddings = {}
+        if kind == "person":
+            judged = [face for face in faces if face["person_id"] in references]
+            embeddings = recognition._face_embeddings("faces", judged)
         for face in faces:
             if jobs.cancelled():
                 break
             current = face["person_id"]
             embedding = None
-            if current in references and face["thumbnail"]:
+            if kind == "person":
+                embedding = embeddings.get(face["id"]) if current in references else None
+                if embedding is not None and not embedding.any():
+                    embedding = None  # no face landmarks
+            elif current in references and face["thumbnail"]:
                 try:
                     embedding = recognition._stored_embedding("faces", face, kind)
                 except pet_embedding.PetRecognitionNotConfigured as exc:
@@ -130,7 +139,7 @@ def recheck() -> None:
 
             ranked = recognition._rank_references(embedding, ids, matrix)
             person_id, score, _ = recognition._pick_person(
-                face, embedding, ranked, threshold, rejections, reject_threshold
+                face, embedding, ranked, threshold, rejections, reject_threshold, recognition._veto_rules(kind)
             )
             if person_id == current:
                 progress.record("kept")

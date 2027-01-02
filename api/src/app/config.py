@@ -237,7 +237,7 @@ def get_geocode_zoom() -> int:
     areas (city/county/state), high values (up to 18) resolve to individual
     buildings/named businesses. There's no single right value across very
     different photo subjects (a building interior vs. a large state park)
-    -- like LUMINARY_FACE_MATCH_THRESHOLD below, this is a starting point
+    -- like LUMINARY_PET_MATCH_THRESHOLD below, this is a starting point
     to tune against your own library's real photos, not a
     verified-correct number. Defaults to 18 (the maximum, building-level)
     rather than a coarser value specifically so a named business mapped in
@@ -303,7 +303,7 @@ def get_face_detection_threshold() -> float:
     R-Net/O-Net) -- see face_detection.py's module docstring for why a
     single value instead of per-stage tuning is good enough here. Lower
     catches more faces (partial/angled/small, or in a crowded photo) at the
-    cost of more false positives; like LUMINARY_FACE_MATCH_THRESHOLD below,
+    cost of more false positives; like LUMINARY_PET_MATCH_THRESHOLD below,
     there's no single verified-correct value across different libraries'
     real photos. MTCNN's own published default for its final stage is 0.7;
     this started lower (0.5, when detection first switched from Florence-2's
@@ -374,7 +374,7 @@ def get_pet_embedding_model() -> str:
 
 
 def get_pet_match_threshold() -> float:
-    """Pet counterpart of LUMINARY_FACE_MATCH_THRESHOLD: the minimum
+    """Pet counterpart of LUMINARY_ARCFACE_MATCH_THRESHOLD: the minimum
     cosine similarity between a pet box's embedding and an individual's
     reference embedding for recognition.py to auto-tag it. A *different
     scale* from the face threshold -- DINOv2 embeddings of two photos of the
@@ -391,7 +391,7 @@ def get_pet_match_threshold() -> float:
 
 
 def get_pet_reject_threshold() -> float:
-    """Pet counterpart of LUMINARY_FACE_REJECT_THRESHOLD: cosine similarity
+    """Cosine similarity
     to a pet box a user previously unmatched at or above which
     recognition.py refuses to auto-tag the candidate as that individual
     again. Higher than the face one for the same reason the match threshold
@@ -403,32 +403,26 @@ def get_pet_reject_threshold() -> float:
 
 
 def get_face_match_threshold() -> float:
-    """Minimum cosine similarity between a candidate face's embedding and
-    an individual's reference embedding (recognition.py's
-    _reference_embeddings(), built from their manually tagged faces only)
-    for recognition.py to auto-tag a match. facenet-pytorch's
-    InceptionResnetV1 L2-normalizes its output (confirmed empirically,
-    not just assumed -- see recognition.py's module docstring), so cosine
-    similarity is a valid metric for it, but there's no reliable published
-    "same person" cutoff for this exact model/weights combination the way
-    there is for e.g. the original FaceNet L2-distance threshold -- 0.6
-    turned out too strict in practice (real matches scored below it and
-    were silently skipped). 0.4 is a looser starting point, not a
-    verified-correct one either -- if a refresh run matches nothing,
-    check its log line naming the closest unmatched candidate's actual
-    score (or set LUMINARY_LOG_LEVEL=DEBUG for every candidate's score)
-    and tune this against those real numbers rather than guessing again."""
-    return float(os.environ.get("LUMINARY_FACE_MATCH_THRESHOLD", "0.4"))
+    """Minimum cosine similarity between a candidate face's ArcFace embedding
+    and an individual's reference (the mean of their manually tagged faces)
+    for recognition.py to auto-tag it. 0.37 was measured on this library
+    (api/eval_faces.py): of 1180 hand-tagged faces, 68% named correctly, 1.2%
+    as the wrong person, 11% of simulated strangers named. Higher means more
+    blanks and fewer wrong names (0.40: about 64% / 1% / 5%).
+
+    Named for the model on purpose: scores from another model are on another
+    scale, so a value tuned for the earlier one (LUMINARY_FACE_MATCH_THRESHOLD,
+    no longer read) must not carry over."""
+    return float(os.environ.get("LUMINARY_ARCFACE_MATCH_THRESHOLD", "0.37"))
 
 
-def get_face_reject_threshold() -> float:
-    """Cosine similarity between a candidate face and a face a user
-    previously rejected for an individual (face_rejections) at or above
-    which recognition.py refuses to auto-tag the candidate as that
-    individual. Like LUMINARY_FACE_MATCH_THRESHOLD there's no verified-
-    correct value; 0.7 is a starting point -- recognition.py logs each veto
-    and records the score on the rejection row (last_vetoed_score)."""
-    return float(os.environ.get("LUMINARY_FACE_REJECT_THRESHOLD", "0.7"))
+def get_face_model_dir() -> str:
+    """Where face_embedding.py's model files are, as download_models.py
+    leaves them: LUMINARY_FACE_MODEL_DIR, else `insightface/` in torch's
+    cache (TORCH_HOME), which the worker image and `make` already set."""
+    explicit = os.environ.get("LUMINARY_FACE_MODEL_DIR")
+    torch_home = os.environ.get("TORCH_HOME") or os.path.expanduser("~/.cache/torch")
+    return explicit or os.path.join(torch_home, "insightface")
 
 
 def get_duplicate_max_distance() -> int:

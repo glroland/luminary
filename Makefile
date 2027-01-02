@@ -172,13 +172,14 @@ LUMINARY_TEST_DATABASE_ENV = LUMINARY_DATABASE_HOST=$(LUMINARY_DATABASE_HOST) \
         db db-recreate db-drop db-update db-create \
         helm-lint helm-template \
         openapi openapi-check openapi-slideshow \
-        eval-chat eval-chat-help eval-selftest \
+        eval-chat eval-chat-help eval-selftest eval-faces \
         clean
 
 help:
 	@echo "Available targets:"
 	@echo "  install         Install dependencies for both api and web, and download the models (install-models)"
 	@echo "  install-models  Download the ML models into target/model-cache (run-api uses them; LUMINARY_USE_MODEL_CACHE=0 to opt out)"
+	@echo "  eval-faces      Read-only face matching eval (see README; ARGS=...)"
 	@echo "  eval-chat       Score a model's chat tool use against evals/ (BASE_URL= MODEL= required; eval-chat-help for details)"
 	@echo "  test            Run tests for both api and web"
 	@echo "  lint            Run lint checks for web"
@@ -231,6 +232,14 @@ test-api:
 # (api/eval_search.py). Usage: make eval-search QUERIES=queries.json
 eval-search:
 	$(LUMINARY_DATABASE_ENV) $(MODEL_CACHE_ENV) PYTHONPATH=api/src $(VENV_DIR)/bin/python api/eval_search.py $(QUERIES)
+
+# Read-only face matching eval (api/eval_faces.py): measures the matcher
+# against manually tagged faces. PGOPTIONS makes the database session
+# read-only; the script refuses to run otherwise. Reports (family faces) go to
+# target/eval-results/faces/. Usage: make eval-faces [ARGS="--pose ..."]
+eval-faces:
+	$(LUMINARY_DATABASE_ENV) $(MODEL_CACHE_ENV) PGOPTIONS="-c default_transaction_read_only=on" \
+		PYTHONPATH=api/src $(VENV_DIR)/bin/python api/eval_faces.py $(ARGS)
 
 # Runs the chat-tool evals (evals/) against an OpenAI-compatible endpoint and
 # prints an accuracy score plus a pass/fail report. No database needed.

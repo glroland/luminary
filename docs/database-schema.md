@@ -81,7 +81,7 @@ Written exclusively by `storage.replace_faces`, called from
 | `kind` | `TEXT` | no | `'person'` (default; `face_detection.py`'s MTCNN) or `'pet'` (`pet_detection.py`). Added with a constant `DEFAULT`, so every pre-existing row correctly reads `'person'` with no backfill. A face can only be tagged to an `individuals` row of the same `kind` (`people.tag_face` raises `KindMismatch` → `409`), and `recognition.py` only ever considers `'person'` faces. |
 | `species` | `TEXT` | yes | `'cat'` or `'dog'` for a pet; `NULL` for a person. A pet's box is the whole animal, not its face. |
 | `detection_confidence` | `DOUBLE PRECISION` | yes | MTCNN's own per-candidate detection probability (`face_detection.detect_faces`) — the same score `LUMINARY_FACE_DETECTION_THRESHOLD` is compared against to decide whether a box is reported at all, set for every freshly (re)detected row regardless of tag state. Unrelated to `match_confidence` above (a different, later score answering *whose* face this is, not *whether* it's a face). `NULL` for any row detected before this column existed — there's no stored probability to backfill it from, only a future sync/"Refresh Faces" redetect. Surfaced in `GET /api/photos/{id}/faces` (`FaceBox.detection_confidence`) and shown as a rounded percentage on every face box in `PhotoModal.jsx`'s "f" overlay. |
-| `embedding` | `BYTEA` | yes | float32 bytes of this box's embedding, written by `recognition.py` the first time it embeds an untagged face (cache: later refreshes compare vectors instead of re-reading the original). Cleared with the row on re-detection, since a re-detected face gets a new `id`. `NULL` until a refresh has seen the face. |
+| `embedding` | `BYTEA` | yes | float32 bytes of this box's embedding, written by `recognition.py` the first time it embeds the face, as a candidate or a reference (cache: later runs compare vectors instead of re-reading the original). All zeros for a person's face whose landmarks couldn't be found: never matched, never a reference. Cleared with the row on re-detection, since a re-detected face gets a new `id`. `NULL` until a refresh has seen the face. |
 | `embedding_model` | `TEXT` | yes | Which embedder produced `embedding` (`recognition._embedder_id`); a mismatch (e.g. `LUMINARY_PET_EMBEDDING_MODEL` changed) makes the cache ignored and refreshed. |
 
 **Backfill for faces tagged before `tag_source` existed**: a face tagged
@@ -110,7 +110,7 @@ once per "Refresh Faces" run, right before `_reference_embeddings()` reads
 backfilled. Without this, such a face is invisible to `_reference_embeddings()`'s
 `thumbnail IS NOT NULL` filter, so that individual has *no* reference
 embedding at all and can never be auto-matched against no matter what
-`LUMINARY_FACE_MATCH_THRESHOLD` is set to — a stricter failure than the
+the match threshold is set to — a stricter failure than the
 `tag_source` gap above (that one at least left the row visible once
 `tag_source` was backfilled; this one hides it regardless).
 
@@ -196,17 +196,17 @@ re-detect gives every face a new `id`. So the row keeps the crop, and
 | `photo_id`, `x1`, `y1`, `x2`, `y2` | | no | Where the face was; used for the same-box veto (IoU ≥ 0.5). |
 | `thumbnail` | `BYTEA` | no | The face crop, copied from `faces.thumbnail`. |
 | `match_confidence` | `DOUBLE PRECISION` | yes | The wrong match's cosine score. |
-| `rejected_at_threshold` | `DOUBLE PRECISION` | yes | `LUMINARY_FACE_MATCH_THRESHOLD` when it was rejected — scores aren't comparable across threshold changes. |
+| `rejected_at_threshold` | `DOUBLE PRECISION` | yes | The match threshold in force when it was rejected — scores aren't comparable across threshold changes. |
 | `created_at` | `TIMESTAMPTZ` | no | |
 | `last_vetoed_score`, `last_vetoed_at` | | yes | The most recent time this row blocked a candidate; `NULL` = never has. Rows that never fire are candidates for pruning. |
 
 **How it's used**: for each candidate, in score order among individuals at
-or above `LUMINARY_FACE_MATCH_THRESHOLD`, an individual is skipped
-(and the runner-up considered) if the candidate (1) has the same box as one
-of that person's rejections in the same photo, (2) has cosine similarity
-≥ `LUMINARY_FACE_REJECT_THRESHOLD` (default `0.7`, untuned — see each veto
-logged at `INFO` and `last_vetoed_score`) to one, or (3) is at least as
-similar to one as to the person's references. Rejections survive
+or above the match threshold, an individual is skipped (and the runner-up
+considered) if the candidate has the same box as one of that person's
+rejections in the same photo. **For pets only**, it is also skipped if the
+candidate's cosine similarity to a rejection is ≥ `LUMINARY_PET_REJECT_THRESHOLD`,
+or at least its similarity to the pet's references. (People dropped those two
+rules after measuring them: a higher match threshold does as well.) Rejections survive
 re-detection and "Refresh Faces" (full); they are deleted by
 `people.delete_individual`, `storage.delete_photo`/`purge_all`,
 `sync._delete_missing`, and `people.tag_face` (manually tagging a face to
@@ -471,12 +471,12 @@ auto-assigns `faces.person_id` to other faces by embedding similarity
 against the faces a user has already manually tagged for that individual
 — the goal is one manual tag per person, not one per photo. It never
 detects faces itself (Florence-2/`sync.py` already did that); it only
-decides *whose* face an already-detected, still-untagged box is. Uses
-facenet-pytorch's `InceptionResnetV1(pretrained="vggface2")` for
-embeddings — a torch-native model, deliberately not DeepFace (which would
-require TensorFlow, a second multi-GB ML framework, alongside the torch/
-transformers stack Florence-2 already needs — see `requirements.txt`'s
-comment on the `facenet-pytorch` line).
+decides *whose* face an already-detected, still-untagged box is. A person's
+face is aligned from the original and embedded with ArcFace
+(`face_embedding.py`; InsightFace `buffalo_l`, licensed for non-commercial
+research only); a pet's stored crop with DINOv2. The match threshold is
+`LUMINARY_ARCFACE_MATCH_THRESHOLD` (default `0.37`, measured with
+`make eval-faces`).
 
 Two invariants worth knowing if you're touching this code:
 
@@ -529,37 +529,10 @@ trade-off: after a full refresh, every individual needs at least one face
 manually re-tagged again before `_reference_embeddings` has anything to
 match future candidates against.
 
-No embeddings are persisted anywhere — every run recomputes reference
-embeddings (from `faces.thumbnail` rows already in the database, no need
-to re-fetch originals for those) and re-embeds/re-compares every
-currently-untagged face from scratch. The match threshold
-(`LUMINARY_FACE_MATCH_THRESHOLD`, default `0.4`, a cosine similarity) is
-read via `config.get_face_match_threshold()`.
-
-**Tuning the threshold**: `InceptionResnetV1`'s output is confirmed
-L2-normalized (`.norm()` ≈ 1.0), so cosine similarity is a valid metric
-here, but there's no reliable published "same person" cosine cutoff for
-this specific model/weights the way there is an L2-distance threshold for
-the original FaceNet paper's own embeddings — `0.4` is a starting point,
-not a verified-correct value (an earlier default of `0.6` turned out too
-strict in practice: real same-person matches scored below it and were
-silently skipped, so a run completed having matched nothing despite
-plenty of eligible photos). If a run matches 0 faces, `_run_refresh` logs
-the single closest unmatched candidate's actual score at `INFO` — naming
-the photo's *filename* and the individual's *name* (via
-`_individual_names()`), not `face_id`/`person_id` UUIDs, so there's
-actually something to go look at — that number, from your own library, is
-what to tune `LUMINARY_FACE_MATCH_THRESHOLD` against, not a value to
-guess. `LUMINARY_LOG_LEVEL=DEBUG` additionally logs every candidate's
-best-match score the same way.
-
-If real same-person pairs keep scoring low even after tuning, suspect the
-crop itself before the threshold: candidates are Florence-2's generic
-object-detection box with no face-alignment step (no eye/landmark-based
-rotation/scaling) before embedding — `recognition.py` deliberately skips
-facenet-pytorch's own `MTCNN`, which normally provides that alignment as
-part of detecting+cropping (see its module docstring). A loose or
-off-center box can suppress genuine similarity scores across the board.
+Embeddings are cached on `faces` and `face_rejections` with the model that made
+them. If a run matches nothing, the closest unmatched candidate's score is
+logged at `INFO` with the photo's filename and the individual's name;
+`LUMINARY_LOG_LEVEL=DEBUG` logs every candidate's.
 
 ## `photo_embeddings`
 

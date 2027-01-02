@@ -1,6 +1,6 @@
 """A worker run with nothing new does no model work; --rescan redoes it."""
 
-from app import embeddings, enrich, geocode, pets, recognition, worker
+from app import embeddings, enrich, geocode, pet_embedding, pets, recognition, worker
 from app.database import get_connection
 from conftest import refresh_descriptions_and_wait, refresh_locations_and_wait, refresh_pets_and_wait
 
@@ -169,7 +169,7 @@ def test_pets_with_nothing_to_scan_loads_no_model(client, monkeypatch):
 
 def test_a_rejected_face_is_embedded_only_once(client, monkeypatch):
     with get_connection() as conn:
-        conn.execute("INSERT INTO individuals (id, name, created_at) VALUES ('p', 'Alice', '2024')")
+        conn.execute("INSERT INTO individuals (id, name, created_at, kind) VALUES ('p', 'Rex', '2024', 'pet')")
         conn.execute(
             "INSERT INTO face_rejections (id, person_id, photo_id, x1, y1, x2, y2, thumbnail) "
             "VALUES ('r', 'p', 'a', 0, 0, 1, 1, %s)",
@@ -177,10 +177,10 @@ def test_a_rejected_face_is_embedded_only_once(client, monkeypatch):
         )
         conn.commit()
     embeds = []
-    monkeypatch.setattr(recognition, "_embed", lambda image: embeds.append(1) or [1.0, 0.0])
+    monkeypatch.setattr(pet_embedding, "embed", lambda image: embeds.append(1) or [1.0, 0.0])
 
-    first = recognition._rejection_embeddings("person")["p"][0]["embedding"]
-    second = recognition._rejection_embeddings("person")["p"][0]["embedding"]
+    first = recognition._rejection_embeddings("pet")["p"][0]["embedding"]
+    second = recognition._rejection_embeddings("pet")["p"][0]["embedding"]
     assert len(embeds) == 1
     assert list(first) == list(second) == [1.0, 0.0]
 

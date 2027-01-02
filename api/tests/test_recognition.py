@@ -2,6 +2,7 @@ import io
 import time
 import uuid
 
+import numpy as np
 import pytest
 from PIL import Image
 
@@ -33,7 +34,7 @@ def _incremental_refresh_and_wait(timeout=5.0):
     raise AssertionError(f"incremental face refresh did not finish in time: {status}")
 
 
-def _solid_color_embed(image):
+def _solid_color_embed(image, box=None):
     """Deterministic stand-in for the real facenet-pytorch model: the
     average color of the (solid-color, in these tests) image, as a 3-d
     vector. Two faces cropped from same-colored test photos embed
@@ -455,38 +456,30 @@ def test_redetect_photo_faces_leaves_existing_faces_alone_when_original_cannot_b
     assert [f["id"] for f in still_there] == ["face-missing"]
 
 
-def test_reference_embeddings_only_use_manually_tagged_faces(client, monkeypatch):
+def test_reference_embeddings_only_use_manually_tagged_faces(client, tmp_path, monkeypatch):
     monkeypatch.setattr(recognition, "_embed", _solid_color_embed)
     person_id = client.post("/api/individuals", json={"name": "Quinn"}).json()["id"]
+    write_image(tmp_path / "photos" / "red.jpg", size=(20, 20), color=(255, 0, 0))
+    write_image(tmp_path / "photos" / "blue.jpg", size=(20, 20), color=(0, 0, 255))
 
     with get_connection() as conn:
-        conn.execute(
-            "INSERT INTO photos (id, filename, content_type, size_bytes, created_at) VALUES (%s, %s, %s, %s, %s)",
-            ("photo-x", "x.jpg", "image/jpeg", 1, "2024-01-01T00:00:00"),
-        )
-        conn.execute(
-            "INSERT INTO faces (id, photo_id, x1, y1, x2, y2, person_id, thumbnail, tag_source) "
-            "VALUES (%s, %s, 0, 0, 1, 1, %s, %s, 'manual')",
-            (str(uuid.uuid4()), "photo-x", person_id, _solid_jpeg_bytes((255, 0, 0))),
-        )
-        # An auto-matched face for the same person, a different color --
-        # must NOT be averaged into the reference embedding below.
-        conn.execute(
-            "INSERT INTO faces (id, photo_id, x1, y1, x2, y2, person_id, thumbnail, tag_source) "
-            "VALUES (%s, %s, 0, 0, 1, 1, %s, %s, 'auto')",
-            (str(uuid.uuid4()), "photo-x", person_id, _solid_jpeg_bytes((0, 0, 255))),
-        )
+        # The auto match must NOT be averaged into the reference.
+        for name, source in (("red", "manual"), ("blue", "auto")):
+            conn.execute(
+                "INSERT INTO photos (id, filename, content_type, size_bytes) VALUES (%s, %s, 'image/jpeg', 1)",
+                (name, f"{name}.jpg"),
+            )
+            conn.execute(
+                "INSERT INTO faces (id, photo_id, x1, y1, x2, y2, person_id, tag_source) "
+                "VALUES (%s, %s, 0, 0, 10, 10, %s, %s)",
+                (name, name, person_id, source),
+            )
         conn.commit()
 
-    # JPEG is lossy -- round-tripping a pure (255, 0, 0) 4x4 swatch through
-    # it can shift a channel by a shade (e.g. to 254), so compare
-    # approximately rather than exactly.
     embeddings = recognition._reference_embeddings()
     assert embeddings.keys() == {person_id}
-    r, g, b = embeddings[person_id]
-    assert r == pytest.approx(255.0, abs=2.0)
-    assert g == pytest.approx(0.0, abs=2.0)
-    assert b == pytest.approx(0.0, abs=2.0)
+    # JPEG is lossy, so approximately.
+    assert list(embeddings[person_id]) == pytest.approx([255.0, 0.0, 0.0], abs=2.0)
 
 
 def test_mean_embedding_pools_multiple_manually_tagged_faces():
@@ -521,7 +514,7 @@ def test_untagging_an_auto_match_records_a_rejection_that_blocks_the_next_refres
     assert rejection["person_id"] == alice
     assert rejection["photo_id"] == photos["b.jpg"]
     assert rejection["match_confidence"] is not None
-    assert rejection["rejected_at_threshold"] == pytest.approx(0.4)
+    assert rejection["rejected_at_threshold"] == pytest.approx(0.37)
     assert rejection["last_vetoed_at"] is None
 
     status = _incremental_refresh_and_wait()
@@ -570,7 +563,7 @@ def test_untagging_a_manual_tag_records_no_rejection(client, tmp_path, monkeypat
     assert _rejections() == []
 
 
-def test_rejection_blocks_a_near_duplicate_face_with_a_different_box(client, tmp_path, monkeypatch):
+def test_a_rejection_of_a_person_only_blocks_the_same_box(client, tmp_path, monkeypatch):
     photos, face_a, face_b, alice = _auto_tag_face_b(client, tmp_path, monkeypatch)
     client.delete(f"/api/faces/{face_b['id']}/tag")
     # Simulate a re-detect: the same face now has a new id and a different box.
@@ -582,7 +575,7 @@ def test_rejection_blocks_a_near_duplicate_face_with_a_different_box(client, tmp
         conn.execute("UPDATE face_rejections SET x1 = 100, y1 = 100, x2 = 110, y2 = 110")
         conn.commit()
 
-    assert _incremental_refresh_and_wait()["matched"] == 0  # blocked by embedding similarity alone
+    assert _incremental_refresh_and_wait()["matched"] == 1  # looking alike isn't enough to veto a person
 
 
 def test_manually_tagging_a_rejected_face_removes_the_rejection(client, tmp_path, monkeypatch):
@@ -633,7 +626,7 @@ def _count_embeds_and_reads(monkeypatch):
     calls = {"embed": 0, "read": 0}
     real_read = storage.read_original_bytes
 
-    def counting_embed(image):
+    def counting_embed(image, box):
         calls["embed"] += 1
         return _solid_color_embed(image)
 
@@ -706,3 +699,100 @@ def test_rank_references_matches_the_pure_python_cosine():
     for person, score in ranked:
         assert score == pytest.approx(recognition._cosine_similarity([1.0, 0.5, 0.0], refs[person]))
     assert recognition._rank_references([0.0, 0.0, 0.0], ids, matrix)[0][1] == 0.0
+
+
+# --- the veto rules, one at a time -----------------------------------------
+
+_BOX = {"x1": 0, "y1": 0, "x2": 100, "y2": 100}
+_ELSEWHERE = {"x1": 500, "y1": 500, "x2": 600, "y2": 600}
+
+
+def _rejected(embedding, photo_id="other", box=_ELSEWHERE):
+    return {"id": "r", "photo_id": photo_id, "embedding": embedding, **box}
+
+
+def _reason(rejection, rules, positive_score=0.9, reject_threshold=0.7):
+    candidate = {"photo_id": "p", **_BOX}
+    veto = recognition._veto_reason(candidate, [1.0, 0.0], positive_score, [rejection], reject_threshold, rules)
+    return veto[0] if veto else None
+
+
+def test_same_box_rule_needs_the_same_photo_and_place():
+    rules = frozenset({recognition.SAME_BOX})
+    unlike = [0.0, 1.0]
+    assert _reason(_rejected(unlike, "p", _BOX), rules) == "same box as a rejected face"
+    assert _reason(_rejected(unlike, "p", _ELSEWHERE), rules) is None
+    assert _reason(_rejected(unlike, "other", _BOX), rules) is None
+    assert _reason(_rejected(unlike, "p", _BOX), recognition.ALL_VETO_RULES - rules) is None
+
+
+def test_near_duplicate_rule_uses_the_reject_threshold():
+    rules = frozenset({recognition.NEAR_DUPLICATE})
+    assert _reason(_rejected([1.0, 0.0]), rules) == "near-duplicate of a rejected face"
+    assert _reason(_rejected([0.6, 0.8]), rules) is None
+    assert _reason(_rejected([1.0, 0.0]), recognition.ALL_VETO_RULES - rules, positive_score=1.1) is None
+
+
+def test_closer_than_reference_rule_compares_with_the_reference_score():
+    rules = frozenset({recognition.CLOSER_THAN_REFERENCE})
+    halfway = _rejected([0.6, 0.8])  # scores 0.6, under the reject threshold
+    assert _reason(halfway, rules, positive_score=0.5) == "closer to a rejected face than to the reference"
+    assert _reason(halfway, rules, positive_score=0.65) is None
+    assert _reason(halfway, recognition.ALL_VETO_RULES - rules, positive_score=0.5) is None
+
+
+def test_refresh_leaves_an_existing_auto_tag_alone(client, tmp_path, monkeypatch):
+    # face_b looks exactly like Alice but carries an auto tag for Bob: a run
+    # that re-judged tags would move it.
+    photos, face_a, face_b = _sync_two_photos(client, tmp_path, monkeypatch, "red", "red")
+    alice = client.post("/api/individuals", json={"name": "Alice"}).json()["id"]
+    bob = client.post("/api/individuals", json={"name": "Bob"}).json()["id"]
+    client.post(f"/api/faces/{face_a['id']}/tag", json={"person_id": alice})
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE faces SET person_id = %s, tag_source = 'auto', match_confidence = 0.41 WHERE id = %s",
+            (bob, face_b["id"]),
+        )
+        conn.commit()
+
+    assert _incremental_refresh_and_wait()["total"] == 0
+
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT person_id, tag_source, match_confidence FROM faces WHERE id = %s", (face_b["id"],)
+        ).fetchone()
+    assert (row["person_id"], row["tag_source"], row["match_confidence"]) == (bob, "auto", 0.41)
+
+
+# --- faces with no landmarks -----------------------------------------------
+
+
+def test_a_face_with_no_landmarks_is_never_matched_and_is_read_once(client, tmp_path, monkeypatch):
+    photos, face_a, face_b = _sync_two_photos(client, tmp_path, monkeypatch, "red", "red")
+    person_id = client.post("/api/individuals", json={"name": "Alice"}).json()["id"]
+    client.post(f"/api/faces/{face_a['id']}/tag", json={"person_id": person_id})
+    calls = _count_embeds_and_reads(monkeypatch)
+    # Zeros: what recognition._embed gives when no face is found.
+    monkeypatch.setattr(recognition, "_embed", lambda image, box: _count(calls))
+    monkeypatch.setattr(recognition, "_match_threshold", lambda kind: -1.0)
+
+    assert _incremental_refresh_and_wait()["matched"] == 0
+    reads = calls["read"]
+    assert _incremental_refresh_and_wait()["matched"] == 0
+    assert calls["read"] == reads
+
+
+def _count(calls):
+    calls["embed"] += 1
+    return np.zeros(512)
+
+
+def test_embed_returns_zeros_when_no_landmarks_are_found(monkeypatch):
+    monkeypatch.setattr(recognition.face_embedding, "embed", lambda image, box: None)
+    vector = recognition._embed(Image.new("RGB", (10, 10)), _BOX)
+    assert vector.shape == (512,) and not vector.any()
+
+
+def test_people_veto_only_the_same_box_and_pets_keep_every_rule():
+    assert recognition._veto_rules("person") == {recognition.SAME_BOX}
+    assert recognition._veto_rules("pet") == recognition.ALL_VETO_RULES

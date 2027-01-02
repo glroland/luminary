@@ -285,7 +285,7 @@ def test_recognition_ignores_pet_boxes_and_pet_references(client, tmp_path, monk
     luna = client.post("/api/individuals", json={"name": "Luna", "kind": "pet"}).json()["id"]
     client.post(f"/api/faces/{pet_face['id']}/tag", json={"person_id": luna})
     assert [c["id"] for c in recognition._candidate_faces()] == [person_face["id"]]
-    monkeypatch.setattr(recognition, "_embed", lambda image: [1.0, 0.0])
+    monkeypatch.setattr(recognition, "_embed", lambda image, box: [1.0, 0.0])
     assert recognition._reference_embeddings() == {}
 
 
@@ -500,7 +500,7 @@ def two_photos_with_a_person_and_a_cat(client, tmp_path, monkeypatch):
 
     calls = {"person": 0, "pet": 0}
 
-    def person_embed(image):
+    def person_embed(image, box):
         calls["person"] += 1
         return _color_vector(image)
 
@@ -613,7 +613,7 @@ def test_the_pet_threshold_is_its_own_setting_and_is_named_in_the_log(
     monkeypatch.setattr(pet_embedding, "embed", lambda image: next(vectors))
     monkeypatch.setenv("LUMINARY_PET_MATCH_THRESHOLD", "0.95")
     # A face threshold this high/low must not matter to pets.
-    monkeypatch.setenv("LUMINARY_FACE_MATCH_THRESHOLD", "0.0")
+    monkeypatch.setenv("LUMINARY_ARCFACE_MATCH_THRESHOLD", "0.0")
 
     with caplog.at_level(logging.INFO, logger="app.recognition"):
         status = _refresh_and_wait()
@@ -643,7 +643,7 @@ def test_unmatching_an_auto_tagged_pet_vetoes_it_and_records_the_pet_threshold(
 
     with get_connection() as conn:
         rejection = conn.execute("SELECT rejected_at_threshold FROM face_rejections WHERE person_id = %s", (luna,)).fetchone()
-    assert rejection["rejected_at_threshold"] == 0.8  # the pet default, not the face one (0.4)
+    assert rejection["rejected_at_threshold"] == 0.8  # the pet default, not the face one (0.37)
 
     # And a later run does not tag it as Luna again.
     assert _refresh_and_wait()["matched"] == 0

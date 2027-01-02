@@ -556,6 +556,71 @@ for later matching, so confirm only what is right: there is no un-confirm (you
 can still remove the tag). Confirming never changes a tag that is already
 manual.
 
+### How faces are matched
+
+The worker finds each face's landmarks in the **original** photo, aligns it,
+and compares it (ArcFace) with the average of the faces you tagged by hand for
+each person. A face whose landmarks can't be found stays blank. Removing an
+automatic tag stops that name for that face in that photo only. Pets are
+matched separately (DINOv2).
+
+The face models are InsightFace's `buffalo_l` (`det_10g`, `w600k_r50`),
+downloaded into the worker image at build time. **Their licence allows
+non-commercial research use only**
+([InsightFace](https://github.com/deepinsight/insightface#license)).
+
+The first `faces` run after upgrading reads the originals of every tagged,
+untagged and rejected face once; later runs use the stored embeddings.
+Existing tags are never changed. `bin/luminary-worker.sh recheck` lists the
+automatic tags the new matching disagrees with.
+
+### Measuring face matching
+
+`make eval-faces` (`api/eval_faces.py`) measures automatic matching (people
+only) against the faces tagged by hand, so a change to the matcher can be
+compared with what runs now. It writes nothing to the database or the photo
+library: the session is read-only and the script refuses to run otherwise.
+
+```bash
+# A restored backup is the safest copy to run on (bin/restore-db.sh).
+# onnxruntime has no Python 3.15 build yet, so use a 3.13 venv.
+uv venv -p 3.13 target/venv-eval
+uv pip install -p target/venv-eval/bin/python -r api/requirements-dev.txt
+
+make eval-faces VENV_DIR=target/venv-eval LUMINARY_DATABASE_HOST=localhost LUMINARY_DATABASE_NAME=luminary-restored \
+  LUMINARY_PHOTOS_URI=smb://server/share/photos \
+  ARGS="--birthdates target/birthdates.json --pose"
+```
+
+- `LUMINARY_DATABASE_USER`/`_PASSWORD` and `LUMINARY_PHOTOS_USERNAME`/`_PASSWORD`
+  work as elsewhere. Add `LUMINARY_USE_MODEL_CACHE=0` if you haven't run
+  `make install-models`. Use the same face thresholds as the worker. `make install-models` puts the
+  face models where it looks; otherwise set `LUMINARY_FACE_MODEL_DIR`.
+- Faces are aligned from their originals, so `LUMINARY_PHOTOS_URI` is required
+  (read only). Embeddings are cached under `target/`.
+- Options: `--birthdates file.json` (`{"name": "YYYY-MM-DD"}`, for results by
+  age; keep it out of git), `--pose` (by face angle, a rough estimate from
+  MTCNN's landmarks), `--sample N` (untagged faces to try, default 200, 0 for
+  none), `--compare old/results.json`, `--seed`.
+
+Output is `summary.md`, `results.json` and `sample.html` in
+`target/eval-results/faces/<timestamp>/`. **They show family names and faces:
+never commit, upload or publish them.** `sample.html` lists the untagged faces
+the matcher would name, to judge by eye. `audit.html` lists rejections (auto
+tags you removed) that closely match (0.5 or more) a face you tagged by hand as
+the same person, so you can spot mistaken ones; nothing is changed.
+
+The summary's "Rejection rules" table compares the ways a rejection can rule a
+person out, over match thresholds 0.4-0.8 and reject thresholds 0.6/0.7/0.8.
+The same-box rule can't show there: a held-out face shares no photo with its
+rejections.
+
+How to read it: tagged faces are split into 5 folds by photo day and each is
+matched against references from the other folds. Faces whose person has no
+reference there are reported on their own. "Simulated stranger" removes one
+person's references and rejections and counts how often their faces still get
+a name. Confirmed auto tags count as manual; unconfirmed ones are never used.
+
 ### Face detection
 
 The worker's `sync` detects faces in each indexed photo via facenet-pytorch's
@@ -572,7 +637,8 @@ tunables:
 | `LUMINARY_PET_EMBEDDING_MODEL`     | `facebook/dinov2-small` | Image-embedding model that tells one pet from another (DINOv2 via `transformers`, ~90 MB; must be in the container's model cache) |
 | `LUMINARY_PET_MATCH_THRESHOLD`     | `0.8`   | Cosine similarity at or above which a pet box is auto-tagged as a pet you tagged by hand. A different scale from the face one — DINOv2 scores run high (two unrelated test images already scored 0.79), so it starts strict; a too-loose value writes wrong tags, a too-strict one only matches nothing, and the log names the closest unmatched score to tune from. Not a verified value |
 | `LUMINARY_PET_REJECT_THRESHOLD`    | `0.92`  | Pet counterpart of the face reject threshold below: similarity to a pet box you unmatched at or above which it won't be tagged as that pet again |
-| `LUMINARY_FACE_REJECT_THRESHOLD`   | `0.7`   | Cosine similarity to a face you previously untagged (an auto-match you removed) at or above which "Refresh Faces" won't tag a candidate as that same person again; no verified-correct value, tune against the veto lines in the log |
+| `LUMINARY_ARCFACE_MATCH_THRESHOLD` | `0.37`  | Cosine similarity at or above which a face is auto-tagged as someone you tagged by hand. Measured with `make eval-faces`; higher gives more blanks and fewer wrong names (`0.40` roughly halves the strangers named). Replaces `LUMINARY_FACE_MATCH_THRESHOLD`, which is no longer read: it was for the earlier model's scale |
+| `LUMINARY_FACE_MODEL_DIR`          | `$TORCH_HOME/insightface` | Where the face recognition model files are (`download_models.py` puts them there) |
 
 For local testing, just set them in your shell before running `make
 run-api` or `make test-api` (`config.py` reads both lazily, same as every
@@ -948,8 +1014,8 @@ be pointed at any API service URL without rebuilding.
 The api image's build also downloads and bakes in Florence-2
 (`LUMINARY_FLORENCE_MODEL`, same Makefile variable `run-api` uses --
 `make build-api LUMINARY_FLORENCE_MODEL=...` passes it through as a
-`--build-arg`), facenet-pytorch's vggface2 face-embedding weights
-("Refresh Faces"), and the local embedding model behind similarity search
+`--build-arg`), the worker image the ArcFace face
+recognition models, and the local embedding model behind similarity search
 (`LUMINARY_EMBEDDING_MODEL`, same override story — see "Similarity
 search" below), so none of the three is ever downloaded at container
 startup or on a pod's first real chat/sync/"Refresh Faces"/search

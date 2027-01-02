@@ -2,7 +2,7 @@ import pytest
 
 from app import enrich, face_recheck, people, recognition, worker
 from app.database import get_connection
-from conftest import _run_and_wait
+from conftest import _run_and_wait, write_image
 
 RED = (255, 0, 0)
 BLUE = (0, 0, 255)
@@ -11,7 +11,7 @@ BLUE = (0, 0, 255)
 pytestmark = pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
 
 
-def _embed(image):
+def _embed(image, box=None):
     r, g, b = image.convert("RGB").resize((1, 1)).getpixel((0, 0))
     return [float(r), float(g), float(b)]
 
@@ -26,7 +26,8 @@ def _jpeg(color):
     return buffer.getvalue()
 
 
-def _add_face(name, color, person_id, source):
+def _add_face(photos, name, color, person_id, source):
+    write_image(photos / f"{name}.jpg", size=(20, 20), color=color)
     with get_connection() as conn:
         conn.execute(
             "INSERT INTO photos (id, filename, content_type, size_bytes, description) "
@@ -47,19 +48,19 @@ def _tags():
     return {row["id"]: (row["person_id"], row["tag_source"]) for row in rows}
 
 
-def _setup(client, monkeypatch):
+def _setup(client, photos, monkeypatch):
     monkeypatch.setattr(recognition, "_embed", _embed)
     monkeypatch.setattr(enrich, "enrich_description", lambda photo_id: None)
     red, blue, unreferenced = (
         client.post("/api/individuals", json={"name": name}).json()["id"] for name in ("Red", "Blue", "Nobody")
     )
-    _add_face("ref-red", RED, red, "manual")
-    _add_face("ref-blue", BLUE, blue, "manual")
-    _add_face("right", RED, red, "auto")
-    _add_face("wrong", BLUE, red, "auto")
-    _add_face("stranger", (0, 255, 0), red, "auto")
-    _add_face("unjudged", RED, unreferenced, "auto")
-    _add_face("manual", BLUE, red, "manual")
+    _add_face(photos, "ref-red", RED, red, "manual")
+    _add_face(photos, "ref-blue", BLUE, blue, "manual")
+    _add_face(photos, "right", RED, red, "auto")
+    _add_face(photos, "wrong", BLUE, red, "auto")
+    _add_face(photos, "stranger", (0, 255, 0), red, "auto")
+    _add_face(photos, "unjudged", RED, unreferenced, "auto")
+    _add_face(photos, "manual", BLUE, red, "manual")
     return red, blue, unreferenced
 
 
@@ -74,8 +75,8 @@ def _descriptions():
         return {r["id"]: r["description"] for r in conn.execute("SELECT id, description FROM photos").fetchall()}
 
 
-def test_report_only_changes_nothing(client, monkeypatch, caplog):
-    red, blue, _ = _setup(client, monkeypatch)
+def test_report_only_changes_nothing(client, tmp_path, monkeypatch, caplog):
+    red, blue, _ = _setup(client, tmp_path / "photos", monkeypatch)
     # "manual" (a blue face tagged Red by hand) would pull Red's reference off.
     with get_connection() as conn:
         conn.execute("DELETE FROM faces WHERE id = 'manual'")
@@ -93,8 +94,8 @@ def test_report_only_changes_nothing(client, monkeypatch, caplog):
     assert "would remove Red" in caplog.text
 
 
-def test_the_faces_run_leaves_existing_tags_alone(client, monkeypatch):
-    _setup(client, monkeypatch)
+def test_the_faces_run_leaves_existing_tags_alone(client, tmp_path, monkeypatch):
+    _setup(client, tmp_path / "photos", monkeypatch)
     before = _tags()
 
     status = _wait(recognition.start_refresh, recognition, "faces")
@@ -109,10 +110,10 @@ def test_recheck_is_not_in_the_default_chain():
 
 
 @pytest.mark.parametrize("starting, rejected", [("auto", True), ("manual", False)])
-def test_retagging_an_auto_tag_rejects_the_old_individual(client, monkeypatch, starting, rejected):
+def test_retagging_an_auto_tag_rejects_the_old_individual(client, tmp_path, monkeypatch, starting, rejected):
     monkeypatch.setattr(enrich, "enrich_description", lambda photo_id: None)
     red, blue = (client.post("/api/individuals", json={"name": n}).json()["id"] for n in ("Red", "Blue"))
-    _add_face("face", RED, red, starting)
+    _add_face(tmp_path / "photos", "face", RED, red, starting)
 
     people.tag_face("face", blue, defer_slow_work=True)
 
@@ -121,9 +122,9 @@ def test_retagging_an_auto_tag_rejects_the_old_individual(client, monkeypatch, s
     assert [row["person_id"] for row in rows] == ([red] if rejected else [])
 
 
-def test_confirming_an_auto_tag_rejects_nobody(client, monkeypatch):
+def test_confirming_an_auto_tag_rejects_nobody(client, tmp_path, monkeypatch):
     red = client.post("/api/individuals", json={"name": "Red"}).json()["id"]
-    _add_face("face", RED, red, "auto")
+    _add_face(tmp_path / "photos", "face", RED, red, "auto")
 
     people.tag_face("face", red, defer_slow_work=True)
 

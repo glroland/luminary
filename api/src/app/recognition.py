@@ -53,17 +53,11 @@ needs at least one face manually re-tagged before _reference_embeddings
 has anything to match future candidates against again -- the matching
 phase that follows will legitimately report 0 matches until that happens.
 
-Embeddings come from facenet-pytorch's `InceptionResnetV1(pretrained=
-"vggface2")` -- a torch-native model, deliberately not DeepFace (which
-would additionally require TensorFlow, a second multi-GB ML framework,
-alongside the torch/transformers stack Florence-2 already requires -- see
-requirements.txt's comment). This module only ever uses that embedding
-half, applied to crops of boxes that already exist -- the boxes themselves
-come from sync.py's indexing pipeline, via face_detection.py (which *does*
-use facenet-pytorch's own MTCNN, as of switching face detection off of
-Florence-2's <OD> task -- see that module's docstring for why). This
-module still doesn't use MTCNN's alignment step (eye/landmark-based
-rotation/cropping before embedding) -- see below.
+Human faces are embedded with ArcFace after landmark alignment, from the
+original photo (face_embedding.py); pets with DINOv2 from the stored crop
+(pet_embedding.py). The boxes themselves come from face_detection.py's MTCNN,
+through sync.py. A human face whose landmarks can't be found is embedded as
+zeros: it is never matched and never a reference.
 
 Two safety invariants, both load-bearing for correctness -- both are
 about the *matching* step specifically, and deliberately don't apply to
@@ -83,44 +77,15 @@ destructive operation the person triggering it has already opted into:
    reinforces itself -- that compounding-error path is exactly what this
    restriction closes off.
 
-No embeddings are persisted -- every refresh run recomputes reference
-embeddings (cheap: usually few manually-tagged faces per person, and their
-crops are already sitting in `faces.thumbnail`) and re-embeds/re-compares
-every still-untagged face (simplest correct behavior: a face that didn't
-match last run might match this run if someone tagged more reference faces
-for that person since). Revisit only if a real library size makes that
-full rescan too slow.
+Embeddings are cached (`faces.embedding`/`face_rejections.embedding`, with the
+model that made them), so an original is read for a face once, not every run.
 
-Matching is cosine similarity against `config.get_face_match_threshold()`
-(`LUMINARY_FACE_MATCH_THRESHOLD`). Confirmed empirically (not just assumed)
-that `InceptionResnetV1`'s output is L2-normalized -- `model(tensor)[0]
-.norm()` comes back ~1.0 -- so cosine similarity is a mathematically valid
-choice of metric here, as opposed to e.g. raw (non-normalized) Euclidean
-distance. That said, there's no reliable published "same person" cosine
-cutoff for this exact model/weights combination (unlike the original
-FaceNet paper's well-known L2-distance threshold on *its* embeddings) --
-the right value is something to tune against your own library's real
-photos, not a number to trust blindly. If a run matches nothing,
-`_run_refresh` logs the single closest unmatched candidate's actual score
-at INFO (so it's visible without changing `LUMINARY_LOG_LEVEL`) -- that's
-the number to look at before assuming the threshold, not the code, is
-wrong. Setting `LUMINARY_LOG_LEVEL=DEBUG` additionally logs every
-candidate's best-match score in `_process_photo_faces`. Both log lines
-name the photo's *filename* and the individual's *name* (via
-`_individual_names()`), not just `face_id`/`person_id` UUIDs -- an
-operator debugging "why didn't this match" needs to go look at the actual
-photo and person, not resolve two ids by hand first.
-
-Candidate crops come straight from face_detection.py's MTCNN box
-(`sync.py`/`face_detection.detect_faces`), with no face *alignment* step
-(no eye/landmark-based rotation/scaling) before embedding -- this module
-deliberately doesn't call MTCNN's own alignment-aware detect-and-crop path
-(see above), even though MTCNN is now in the pipeline for detection
-itself. A loose or off-center box, or the lack of alignment, can suppress
-genuine same-person similarity scores across the board, not just for one
-unlucky photo -- if real same-person pairs are consistently scoring lower
-than expected, this is as likely an explanation as the threshold itself
-being wrong.
+Matching is cosine similarity with each person's mean reference against
+`config.get_face_match_threshold()` (`LUMINARY_ARCFACE_MATCH_THRESHOLD`),
+measured with api/eval_faces.py; measure again before changing it. If a run
+matches nothing, `_run_refresh` logs the closest unmatched candidate's score,
+naming the photo and the person; `LUMINARY_LOG_LEVEL=DEBUG` logs every
+candidate's.
 
 Whenever _process_photo_faces auto-tags at least one face in a photo, it
 also calls enrich.enrich_description(photo_id) once for that photo (not
@@ -133,6 +98,7 @@ recomputes it, same as people.py's manual tag_face/untag_face.
 import asyncio
 import io
 import logging
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
@@ -140,16 +106,16 @@ from typing import Optional
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import enrich, face_detection, jobs, people, pet_embedding, storage
+from . import enrich, face_detection, face_embedding, jobs, people, pet_embedding, storage
 from .config import (
     get_face_match_threshold,
-    get_face_reject_threshold,
     get_max_concurrency,
     get_pet_embedding_model,
     get_pet_match_threshold,
     get_pet_reject_threshold,
 )
 from .database import get_connection, repair_representative_thumbnails
+from .face_embedding import FaceRecognitionNotConfigured
 
 logger = logging.getLogger(__name__)
 
@@ -159,83 +125,47 @@ logger = logging.getLogger(__name__)
 MAX_CONCURRENCY = get_max_concurrency()
 _executor = ThreadPoolExecutor(max_workers=MAX_CONCURRENCY)
 
-_embedder_lock = threading.Lock()
-_embedder = None
-
-
-class FaceRecognitionNotConfigured(Exception):
-    """Raised when the torch/facenet-pytorch dependencies aren't
-    installed -- mirrors chat.ChatNotConfigured."""
-
-
-def _load_embedder():
-    """Lazily load and cache facenet-pytorch's embedding model, under a
-    lock, on first use -- mirrors chat.py's _load_florence() exactly (see
-    its docstring/comments for the rationale: heavy optional dependency,
-    deferred import, cached for the life of the process)."""
-    global _embedder
-    with _embedder_lock:
-        if _embedder is not None:
-            return _embedder
-
-        try:
-            from facenet_pytorch import InceptionResnetV1
-        except ImportError as exc:
-            raise FaceRecognitionNotConfigured(
-                "Face recognition requires the torch/facenet-pytorch dependencies to be installed."
-            ) from exc
-
-        logger.info("Loading face recognition model (first use only)")
-        _embedder = InceptionResnetV1(pretrained="vggface2").eval()
-        logger.info("Face recognition model ready")
-        return _embedder
-
-
-def _embed(image: Image.Image) -> list[float]:
-    """Embed a face crop (any size/aspect ratio -- resized here to the
-    160x160 InceptionResnetV1 expects) into a 512-d vector. `_load_embedder`
-    is called first so a missing dependency surfaces as
-    FaceRecognitionNotConfigured before the bare imports below, which
-    assume it already succeeded -- same ordering chat.py's
-    _run_florence_task uses relative to _load_florence."""
-    model = _load_embedder()
-    import torch
-    from facenet_pytorch import fixed_image_standardization
-    from torchvision.transforms.functional import pil_to_tensor
-
-    resized = image.convert("RGB").resize((160, 160))
-    tensor = fixed_image_standardization(pil_to_tensor(resized).float()).unsqueeze(0)
-    with torch.no_grad():
-        embedding = model(tensor)[0]
-    return embedding.tolist()
-
-
 # The two kinds recognition matches, each with its own embedder and its own
 # thresholds (and so its own env vars -- named in the logs so an operator
 # knows which one to tune). Humans are matched first.
 KINDS = ("person", "pet")
 
 
-def _embed_for(kind: str, image: Image.Image) -> list[float]:
-    """Embed a crop with the embedder for `kind`: InceptionResnetV1 for a
-    human face, DINOv2 (pet_embedding.py) for a pet. The two vectors live in
-    different spaces and must never be compared with each other -- every
-    reference/candidate/rejection below is therefore fetched per kind."""
-    if kind == "pet":
-        return pet_embedding.embed(image)
-    return _embed(image)
+def _embed(image: Image.Image, box: dict) -> np.ndarray:
+    """A human face's embedding, from the upright original and the face's box
+    (face_embedding.py aligns it). All zeros if no face landmarks are found:
+    such a face matches nothing and is left out of references, and caching the
+    zeros means its original isn't read again."""
+    vector = face_embedding.embed(image, box)
+    return np.zeros(face_embedding.DIMENSIONS, np.float32) if vector is None else np.asarray(vector, np.float32)
 
+
+def _decode_upright(data: bytes) -> Optional[Image.Image]:
+    """The original as face boxes see it (EXIF-transposed RGB), or None."""
+    try:
+        with Image.open(io.BytesIO(data)) as raw:
+            with ImageOps.exif_transpose(raw) as transposed:
+                return transposed.convert("RGB")
+    except Exception:
+        logger.warning("Could not decode an original to embed its faces", exc_info=True)
+        return None
+
+
+# Pets and humans are embedded by different models whose vectors live in
+# different spaces and must never be compared with each other -- every
+# reference/candidate/rejection below is therefore fetched per kind.
 
 def _match_threshold(kind: str) -> float:
     return get_pet_match_threshold() if kind == "pet" else get_face_match_threshold()
 
 
 def _reject_threshold(kind: str) -> float:
-    return get_pet_reject_threshold() if kind == "pet" else get_face_reject_threshold()
+    # Only pets have the near-duplicate rule that uses it (see _veto_rules).
+    return get_pet_reject_threshold() if kind == "pet" else 1.0
 
 
 def _threshold_variable(kind: str) -> str:
-    return "LUMINARY_PET_MATCH_THRESHOLD" if kind == "pet" else "LUMINARY_FACE_MATCH_THRESHOLD"
+    return "LUMINARY_PET_MATCH_THRESHOLD" if kind == "pet" else "LUMINARY_ARCFACE_MATCH_THRESHOLD"
 
 
 def _cosine_similarity(a, b) -> float:
@@ -271,7 +201,7 @@ def _rank_references(embedding, ids: list[str], matrix: np.ndarray) -> list[tupl
 def _embedder_id(kind: str) -> str:
     """Names the embedder behind a cached `faces.embedding`; a different id
     means the cache is stale and is recomputed."""
-    return f"dinov2:{get_pet_embedding_model()}" if kind == "pet" else "facenet:vggface2"
+    return f"dinov2:{get_pet_embedding_model()}" if kind == "pet" else face_embedding.EMBEDDER_ID
 
 
 def _cached_embedding(face: dict, embedder_id: str) -> Optional[np.ndarray]:
@@ -307,11 +237,8 @@ def _backfill_missing_reference_thumbnails() -> None:
     everything's backfilled, so there's no reason to gate this behind a
     separate one-time migration step.
 
-    Without this, `_reference_embeddings()`'s `thumbnail IS NOT NULL`
-    filter silently excludes every face tagged this way, so that
-    individual has *no* reference embedding at all and can never be
-    auto-matched against, no matter what `LUMINARY_FACE_MATCH_THRESHOLD`
-    is set to."""
+    Without this such a face has no preview, and a pet's is silently left out
+    of the references (`_reference_embeddings` embeds pets from the crop)."""
     with get_connection() as conn:
         rows = conn.execute(
             "SELECT id, photo_id, x1, y1, x2, y2, kind FROM faces "
@@ -352,8 +279,62 @@ def _backfill_missing_reference_thumbnails() -> None:
         logger.info("Backfilled missing thumbnails for %d pre-existing manually tagged face(s)", backfilled)
 
 
-def _stored_embedding(table: str, row: dict, kind: str):
-    """The embedding of a stored crop, cached on its row (`faces` or
+def _save_embeddings(table: str, values: list[tuple[bytes, str, str]]) -> None:
+    """(bytes, embedder id, row id) onto `faces` or `face_rejections`."""
+    if not values:
+        return
+    with get_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.executemany(f"UPDATE {table} SET embedding = %s, embedding_model = %s WHERE id = %s", values)
+        conn.commit()
+
+
+def _photo_embeddings(table: str, photo_id: str, rows: list[dict]) -> dict:
+    """One photo's uncached human faces, embedded from its original. Empty if
+    the original can't be read or decoded, so a later run tries again."""
+    if jobs.cancelled():
+        return {}
+    with get_connection() as conn:
+        photo = conn.execute("SELECT filename FROM photos WHERE id = %s", (photo_id,)).fetchone()
+    if not photo:
+        return {}
+    try:
+        data = storage.read_original_bytes(dict(photo))
+    except Exception:
+        logger.warning("Could not read original for photo %s to embed its faces", photo_id, exc_info=True)
+        return {}
+    image = _decode_upright(data) if data else None
+    if image is None:
+        return {}
+    found = {row["id"]: np.asarray(_embed(image, row), dtype=np.float32) for row in rows}
+    embedder_id = _embedder_id("person")
+    _save_embeddings(table, [(vector.tobytes(), embedder_id, row_id) for row_id, vector in found.items()])
+    return found
+
+
+def _face_embeddings(table: str, rows: list[dict]) -> dict:
+    """row id -> embedding for human faces (`faces` or `face_rejections` rows
+    with photo_id and box): from the row's cache, else from the photo's
+    original, several photos at a time. Must not be called from an executor
+    thread (it waits on the executor)."""
+    embedder_id = _embedder_id("person")
+    found: dict = {}
+    by_photo: dict[str, list[dict]] = {}
+    for row in rows:
+        cached = _cached_embedding(row, embedder_id)
+        if cached is None:
+            by_photo.setdefault(row["photo_id"], []).append(row)
+        else:
+            found[row["id"]] = cached
+    if by_photo:
+        logger.info("Embedding faces from %d original(s)", len(by_photo))
+        for result in _executor.map(lambda item: _photo_embeddings(table, *item), by_photo.items()):
+            found.update(result)
+    return found
+
+
+def _stored_embedding(table: str, row: dict, kind: str = "pet"):
+    """A pet's embedding of a stored crop, cached on its row (`faces` or
     `face_rejections`), so a run with nothing new loads no model. None if the
     crop can't be decoded."""
     embedder_id = _embedder_id(kind)
@@ -365,45 +346,52 @@ def _stored_embedding(table: str, row: dict, kind: str):
     except Exception:
         logger.warning("Could not decode a stored face crop; skipping it", exc_info=True)
         return None
-    embedding = np.asarray(_embed_for(kind, image), dtype=np.float32)
-    with get_connection() as conn:
-        conn.execute(
-            f"UPDATE {table} SET embedding = %s, embedding_model = %s WHERE id = %s",
-            (embedding.tobytes(), embedder_id, row["id"]),
-        )
-        conn.commit()
+    embedding = np.asarray(pet_embedding.embed(image), dtype=np.float32)
+    _save_embeddings(table, [(embedding.tobytes(), embedder_id, row["id"])])
     return embedding
 
 
 def _reference_embeddings(kind: str = "person") -> dict[str, list[float]]:
-    """One mean-pooled embedding per individual, from their manually
-    tagged faces' already-stored thumbnails only (see this module's
-    docstring for why never auto-matched ones). Individuals with no
-    manually tagged face are absent from the result -- nothing to match
-    candidates against yet."""
+    """One mean-pooled embedding per individual, from their manually tagged
+    faces only (see this module's docstring for why never auto-matched ones):
+    human faces from the originals, pets from the stored crops. Individuals
+    with no usable manually tagged face are absent from the result."""
+    crop_needed = "AND thumbnail IS NOT NULL " if kind == "pet" else ""
     with get_connection() as conn:
-        rows = conn.execute(
-            "SELECT id, person_id, thumbnail, embedding, embedding_model FROM faces "
-            "WHERE tag_source = 'manual' AND person_id IS NOT NULL AND thumbnail IS NOT NULL "
-            "AND kind = %s",
-            (kind,),
-        ).fetchall()
+        rows = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT id, photo_id, x1, y1, x2, y2, person_id, thumbnail, embedding, embedding_model FROM faces "
+                f"WHERE tag_source = 'manual' AND person_id IS NOT NULL {crop_needed}AND kind = %s",
+                (kind,),
+            ).fetchall()
+        ]
+
+    if kind == "pet":
+        embeddings = {row["id"]: _stored_embedding("faces", row) for row in rows}
+    else:
+        embeddings = _face_embeddings("faces", rows)
+        if len(embeddings) < len(rows) and not jobs.cancelled():
+            logger.warning(
+                "%d tagged face(s) can't be used as references: their original couldn't be read",
+                len(rows) - len(embeddings),
+            )
 
     by_person: dict[str, list] = {}
     for row in rows:
-        embedding = _stored_embedding("faces", row, kind)
-        if embedding is not None:
+        embedding = embeddings.get(row["id"])
+        if embedding is not None and np.any(embedding):
             by_person.setdefault(row["person_id"], []).append(embedding)
 
-    return {person_id: _mean_embedding(embeddings) for person_id, embeddings in by_person.items()}
+    return {person_id: _mean_embedding(found) for person_id, found in by_person.items()}
 
 
 def _rejection_embeddings(kind: str = "person") -> dict[str, list[dict]]:
     """person_id -> that person's rejected faces (people.untag_face's
     face_rejections), each {"id", "photo_id", box, "embedding"}. Unlike
     references these stay separate embeddings, not a mean: averaging would
-    blur distinct lookalikes together. Embedded from the stored crop, same
-    as _reference_embeddings."""
+    blur distinct lookalikes together. Embedded the same way as
+    _reference_embeddings."""
     with get_connection() as conn:
         # face_rejections has no kind of its own: it is the kind of the
         # individual the face was rejected *for*.
@@ -413,9 +401,18 @@ def _rejection_embeddings(kind: str = "person") -> dict[str, list[dict]]:
             (kind,),
         ).fetchall()
 
+    rows = [dict(row) for row in rows]
+    if kind == "pet":
+        embeddings = {row["id"]: _stored_embedding("face_rejections", row) for row in rows}
+    else:
+        embeddings = _face_embeddings("face_rejections", rows)
+
     by_person: dict[str, list[dict]] = {}
     for row in rows:
-        embedding = _stored_embedding("face_rejections", row, kind)
+        embedding = embeddings.get(row["id"])
+        # A person's rejection still vetoes the same box without an embedding.
+        if embedding is None and kind == "person":
+            embedding = np.zeros(face_embedding.DIMENSIONS, np.float32)
         if embedding is None:
             continue
         entry = {key: row[key] for key in ("id", "photo_id", "x1", "y1", "x2", "y2")}
@@ -424,16 +421,34 @@ def _rejection_embeddings(kind: str = "person") -> dict[str, list[dict]]:
     return by_person
 
 
+# The three ways a rejected face can rule a person out for a candidate (see
+# _veto_reason). Selectable so api/eval_faces.py can measure each with this
+# code rather than a copy of it.
+SAME_BOX = "same_box"
+NEAR_DUPLICATE = "near_duplicate"
+CLOSER_THAN_REFERENCE = "closer_than_reference"
+ALL_VETO_RULES = frozenset({SAME_BOX, NEAR_DUPLICATE, CLOSER_THAN_REFERENCE})
+
+
+def _veto_rules(kind: str) -> frozenset:
+    """The rules in force for `kind`, for matching and for face_recheck.py.
+    People: only the same face in the same photo. Measured with
+    api/eval_faces.py: with ArcFace the similarity rules buy nothing a higher
+    match threshold doesn't; pets weren't measured."""
+    return ALL_VETO_RULES if kind == "pet" else frozenset({SAME_BOX})
+
+
 def _veto_reason(
     face: dict,
     embedding: list[float],
     positive_score: float,
     rejections: list[dict],
     reject_threshold: float,
+    rules: frozenset = ALL_VETO_RULES,
 ) -> Optional[tuple[str, str, float]]:
     """Whether a person's rejected faces rule them out for this candidate:
-    (reason, rejection id, score against it) or None. Checks: the same box
-    in the same photo; a near-duplicate of a rejected face (cosine >=
+    (reason, rejection id, score against it) or None. Checks, each only if in
+    `rules`: the same box in the same photo; a near-duplicate of a rejected face (cosine >=
     reject_threshold); looking at least as much like a rejected face as
     like the person's references (cosine >= positive_score)."""
     best: Optional[tuple[float, dict]] = None
@@ -441,14 +456,18 @@ def _veto_reason(
         score = _cosine_similarity(embedding, rejection["embedding"])
         if best is None or score > best[0]:
             best = (score, rejection)
-        if rejection["photo_id"] == face["photo_id"] and people.box_iou(face, rejection) >= people.REJECTION_MATCH_IOU:
+        if (
+            SAME_BOX in rules
+            and rejection["photo_id"] == face["photo_id"]
+            and people.box_iou(face, rejection) >= people.REJECTION_MATCH_IOU
+        ):
             return "same box as a rejected face", rejection["id"], score
     if best is None:
         return None
     score, rejection = best
-    if score >= reject_threshold:
+    if NEAR_DUPLICATE in rules and score >= reject_threshold:
         return "near-duplicate of a rejected face", rejection["id"], score
-    if score >= positive_score:
+    if CLOSER_THAN_REFERENCE in rules and score >= positive_score:
         return "closer to a rejected face than to the reference", rejection["id"], score
     return None
 
@@ -460,6 +479,7 @@ def _pick_person(
     threshold: float,
     rejections: dict[str, list[dict]],
     reject_threshold: float,
+    rules: frozenset = ALL_VETO_RULES,
 ) -> tuple[Optional[str], float, list[tuple[str, float, tuple[str, str, float]]]]:
     """The matching rule, shared with face_recheck.py: the best person at or
     above `threshold` not ruled out by one of their rejected faces
@@ -470,7 +490,7 @@ def _pick_person(
     for person_id, score in ranked:
         if score < threshold:
             break
-        veto = _veto_reason(face, embedding, score, rejections.get(person_id, []), reject_threshold)
+        veto = _veto_reason(face, embedding, score, rejections.get(person_id, []), reject_threshold, rules)
         if veto is None:
             return person_id, score, vetoes
         vetoes.append((person_id, score, veto))
@@ -631,6 +651,12 @@ def _process_photo_faces(
                 original_state["bytes"] = None
         return original_state["bytes"]
 
+    def upright() -> Optional[Image.Image]:
+        if "image" not in original_state:
+            data = original()
+            original_state["image"] = _decode_upright(data) if data else None
+        return original_state["image"]
+
     ids, matrix = reference_matrix if reference_matrix is not None else _reference_matrix(references)
     embedder_id = _embedder_id(kind)
     new_embeddings: list[tuple[bytes, str, str]] = []
@@ -641,24 +667,32 @@ def _process_photo_faces(
         thumbnail: Optional[bytes] = None
         embedding = _cached_embedding(face, embedder_id)
         if embedding is None:
-            original_bytes = original()
-            if not original_bytes:
-                continue
-            thumbnail = people.crop_face_thumbnail(original_bytes, face)
-            if not thumbnail:
-                continue
-            try:
-                image = Image.open(io.BytesIO(thumbnail))
-            except Exception:
-                logger.warning("Could not decode a cropped candidate face; skipping it", exc_info=True)
-                continue
-            embedding = np.asarray(_embed_for(kind, image), dtype=np.float32)
+            if kind == "pet":
+                original_bytes = original()
+                if not original_bytes:
+                    continue
+                thumbnail = people.crop_face_thumbnail(original_bytes, face)
+                if not thumbnail:
+                    continue
+                try:
+                    image = Image.open(io.BytesIO(thumbnail))
+                except Exception:
+                    logger.warning("Could not decode a cropped candidate face; skipping it", exc_info=True)
+                    continue
+                embedding = np.asarray(pet_embedding.embed(image), dtype=np.float32)
+            else:
+                image = upright()
+                if image is None:
+                    continue
+                embedding = np.asarray(_embed(image, face), dtype=np.float32)
             new_embeddings.append((embedding.tobytes(), embedder_id, face["id"]))
+        if not np.any(embedding):
+            continue  # no face landmarks: nothing to match
 
         ranked = _rank_references(embedding, ids, matrix)
 
         best_person_id, best_score, vetoes = _pick_person(
-            face, embedding, ranked, threshold, rejections or {}, reject_threshold
+            face, embedding, ranked, threshold, rejections or {}, reject_threshold, _veto_rules(kind)
         )
         vetoed = bool(vetoes)
         for person_id, score, (reason, rejection_id, veto_score) in vetoes:
@@ -725,14 +759,8 @@ def _process_photo_faces(
                 matched += 1
             conn.commit()
 
-    if new_embeddings:
-        # Persist what this pass embedded, matched or not (the cache).
-        with get_connection() as conn:
-            with conn.cursor() as cursor:
-                cursor.executemany(
-                    "UPDATE faces SET embedding = %s, embedding_model = %s WHERE id = %s", new_embeddings
-                )
-            conn.commit()
+    # Persist what this pass embedded, matched or not (the cache).
+    _save_embeddings("faces", new_embeddings)
 
     if matched:
         # "Who's in this photo" changed -- regenerate photos.description
@@ -922,6 +950,12 @@ async def _run_refresh(full: bool = False) -> None:
         for photo_id in affected_photo_ids:
             await loop.run_in_executor(_executor, enrich.enrich_description, photo_id)
 
+    if os.environ.get("LUMINARY_FACE_MATCH_THRESHOLD"):
+        logger.warning(
+            "LUMINARY_FACE_MATCH_THRESHOLD is no longer used (it was for the earlier face model); "
+            "set LUMINARY_ARCFACE_MATCH_THRESHOLD instead"
+        )
+
     try:
         await loop.run_in_executor(_executor, _backfill_missing_reference_thumbnails)
         await loop.run_in_executor(_executor, _repair_previews)
@@ -932,9 +966,9 @@ async def _run_refresh(full: bool = False) -> None:
         plans: dict[str, tuple[dict, list[dict], dict]] = {}
         for kind in KINDS:
             try:
-                references = await loop.run_in_executor(_executor, _reference_embeddings, kind)
+                references = await asyncio.to_thread(_reference_embeddings, kind)
                 candidates = await loop.run_in_executor(_executor, _candidate_faces, kind)
-                rejections = await loop.run_in_executor(_executor, _rejection_embeddings, kind)
+                rejections = await asyncio.to_thread(_rejection_embeddings, kind)
             except pet_embedding.PetRecognitionNotConfigured as exc:
                 # Pets are optional: a missing pet model costs the pets
                 # this run, never the human matching.
@@ -942,6 +976,11 @@ async def _run_refresh(full: bool = False) -> None:
                 continue
             plans[kind] = (references, candidates, rejections)
         progress.set_total(sum(len(candidates) for _, candidates, _ in plans.values()))
+        if jobs.cancelled():
+            # References may be incomplete: matching against them could
+            # name someone wrongly.
+            progress.cancel()
+            return
     except FaceRecognitionNotConfigured as exc:
         progress.fail(str(exc))
         return

@@ -94,7 +94,7 @@ page; do not add either back.
   inline in the request instead of starting a job.
 - Images: `api/Containerfile` (no ffmpeg, no facenet-pytorch; torchvision is installed only because timm needs it, pinned to match torch, models:
   Florence-2, embedding, reranker) and `api/Containerfile.worker` (ffmpeg, face
-  and pet models, no reranker/uvicorn/mlflow). Requirements are split
+  (MTCNN, ArcFace) and pet models, no reranker/uvicorn/mlflow). Requirements are split
   (`requirements.txt` / `requirements-worker.txt`; dev installs both);
   `download_models.py [api|worker|all]` picks the model list. The API still
   loads torch for semantic search, rerank, `locate_object` and the embedding on
@@ -122,6 +122,7 @@ make db-recreate # drops and recreates them
 make db-drop     # drops them
 make db-update   # applies db/update.sql's schema change in place, then clears it (no drop/rebuild)
 make eval-chat BASE_URL=... MODEL=... # evals/: scripts chat requests against a model endpoint, scores tool choice (tag-first etc.); change a chat tool description or the model -> rerun
+make eval-faces VENV_DIR=target/venv-eval # read-only face matching eval (needs the DB and LUMINARY_PHOTOS_URI; README)
 make eval-selftest # checks the eval harness against scripted mock models
 make openapi     # regenerates docs/openapi.json from the FastAPI app (commit it)
 make openapi-check # fails if docs/openapi.json is stale or the slideshow API changed
@@ -577,7 +578,7 @@ cached) is also per-pod, in-memory state — same caveat.
   (`config.get_geocode_zoom`, default `18`, the maximum) picks which OSM
   feature layer the lookup resolves to (low = broad administrative area,
   high = up to building/named-business-level) — like
-  `LUMINARY_FACE_MATCH_THRESHOLD` elsewhere, this has no single
+  `LUMINARY_PET_MATCH_THRESHOLD` elsewhere, this has no single
   verified-correct value across very different photo subjects; treat it
   as a starting point to tune against your own library's real photos
   (lower it if a mostly-outdoor/park library ends up with overly narrow
@@ -1173,7 +1174,7 @@ cached) is also per-pod, in-memory state — same caveat.
   (`KINDS`; `_reference_embeddings`/`_candidate_faces`/`_rejection_embeddings`
   all take a `kind`, rejections via a join to `individuals.kind` since
   `face_rejections` has no kind column) and `_match_kind` runs the pass.
-  Humans use InceptionResnetV1; pets use DINOv2 (`pet_embedding.py`, via
+  Humans use ArcFace (`face_embedding.py`); pets use DINOv2 (`pet_embedding.py`, via
   `transformers` — no new package; CLS + mean patch tokens, L2-normalized,
   crop squashed to 224x224, not centre-cropped). `_embed_for(kind, image)`
   is the dispatch; `_embed` itself stays the face embedder so existing
@@ -1277,108 +1278,44 @@ cached) is also per-pod, in-memory state — same caveat.
   enrich pattern — "who's in this photo" just changed there too,
   independent of whatever the subsequent re-match does or doesn't find.
 
-  Uses facenet-pytorch's `InceptionResnetV1(pretrained="vggface2")` for
-  embeddings, deliberately not DeepFace (which would need TensorFlow, a
-  *second* multi-GB ML framework, alongside the torch/transformers stack
-  Florence-2 above already requires) — see `requirements.txt`'s comment.
-  Matching itself only ever uses that embedding half against boxes that
-  already exist, from `face_detection.py`'s MTCNN (see that module's own
-  entry above for why detection moved off Florence-2's `<OD>` task) —
-  this module doesn't call `detect_faces` itself for the *matching* step.
-  The one exception is the `full=True` redetect step above, which does
-  call `face_detection.detect_faces` directly, through the same MTCNN
-  `face_detection.py` already loads for `sync.py`'s own indexing.
-  `_embed()`
-  calls `_load_embedder()` first (raises `FaceRecognitionNotConfigured`,
-  mirroring `chat.ChatNotConfigured`, if torch/facenet-pytorch aren't
-  installed) before its own bare `import torch`/`torchvision`/
-  `facenet_pytorch` imports — same ordering as `chat.py`'s
-  `_run_florence_task` relative to `_load_florence()`. The background job
-  itself (`_RefreshProgress`/`progress`/`start_refresh()`) mirrors
-  `sync.py`'s `_SyncProgress`/`progress`/`start_sync()` almost verbatim
-  (same atomic `try_start()` locking, same "runs in its own thread with its
-  own event loop" reasoning, same "errors surface via polling status, the
-  POST itself never fails synchronously" shape) — don't reinvent that
-  pattern if you add a third background job, copy this one (or sync.py's).
-  One deliberate difference: `_RefreshProgress.record(count)` takes a
-  count, not always 1 — a whole photo's candidate faces are processed (and
-  its original read) together as one executor unit, not one face at a
-  time, so progress advances in per-photo batches.
+  **Human embeddings** are ArcFace on a landmark-aligned face
+  (`face_embedding.py`: SCRFD + `w600k_r50` from InsightFace's `buffalo_l`, via
+  onnxruntime; **non-commercial research licence**, accepted by the owner).
+  They need the **original** photo: `recognition._face_embeddings` (references,
+  rejections, recheck) and `_process_photo_faces` (candidates) read it once and
+  cache the result on the row. No landmarks = zeros: never matched or a
+  reference, and not re-read. Change `face_embedding.EMBEDDER_ID` whenever the
+  models or alignment change. onnxruntime has no Python 3.15 build; tests fake
+  `recognition._embed(image, box)`. Boxes are still face_detection.py's MTCNN.
+  The background job (`_RefreshProgress`/`progress`/`start_refresh()`) mirrors
+  `sync.py`'s -- copy that pattern for another job. `record(count)` takes a
+  photo's worth of faces. A run cancelled while building references matches
+  nothing (partial references could name the wrong person).
 
   **Rejections.** `people.untag_face` on an `'auto'` face (never a manual
   one), or `tag_face` changing it to someone else, inserts a `face_rejections` row (crop, `match_confidence`,
-  threshold in force) before clearing the tag. `_rejection_embeddings()`
-  embeds those crops each run and `_process_photo_faces` walks individuals
-  best-score-first, skipping one (and logging it, and stamping the row's
-  `last_vetoed_*`) when `_veto_reason` finds the same box, a near-duplicate
-  (`LUMINARY_FACE_REJECT_THRESHOLD`), or a rejection at least as similar as
-  the reference; the runner-up can still win. Rejections survive re-detection
-  (unlike tags) and are removed by manual re-tag, `delete_individual`,
-  `delete_photo`/`purge_all` and `sync._delete_missing`. The Manage page
-  shows them per individual in a collapsed "Unmatched auto-tags" `<details>`
-  under the faces grid (`routers/individuals.py`'s `/rejections`,
-  `routers/rejections.py`); its "Allow matching again" button just deletes
-  the row. See `docs/database-schema.md`.
+  threshold in force) before clearing the tag. `_veto_rules(kind)` picks the rules:
+  **people only the same face in the same photo** (measured: a higher
+  threshold does as well as the similarity rules; don't re-add one without
+  running `api/eval_faces.py`); pets also a near-duplicate
+  (`LUMINARY_PET_REJECT_THRESHOLD`) and "at least as like the rejection as the
+  reference". A veto is logged, stamped on the row's `last_vetoed_*`, and the
+  runner-up can still win. Rejections survive re-detection and are removed by
+  manual re-tag, `delete_individual`, `delete_photo`/`purge_all` and
+  `sync._delete_missing`. The Manage page shows them per individual under
+  "Unmatched auto-tags"; "Allow matching again" just deletes the row. See
+  `docs/database-schema.md`.
 
-  `LUMINARY_FACE_MATCH_THRESHOLD` (`config.get_face_match_threshold()`,
-  default `0.4`) has no verified-correct value — confirmed empirically
-  that `InceptionResnetV1`'s output is L2-normalized (`.norm()` ≈ 1.0, so
-  cosine similarity is at least a valid metric for it), but there's no
-  published "same person" cosine cutoff for this exact model/weights the
-  way there is an L2-distance threshold for the original FaceNet paper's
-  own embeddings. An earlier default of `0.6` was confirmed too strict in
-  practice — real same-person matches scored below it and were silently
-  skipped, so a whole run completed having matched nothing. Don't just
-  pick another number if this comes up again: `_run_refresh` logs the
-  single closest unmatched candidate's actual score at `INFO` whenever a
-  run matches 0 faces (`LUMINARY_LOG_LEVEL=DEBUG` logs every candidate's
-  score, inside `_process_photo_faces`) specifically so the real number
-  from the user's own library drives the threshold, not another guess.
-  Both log lines resolve `_individual_names()` and the photo's `filename`
-  rather than logging bare `face_id`/`person_id` UUIDs -- there has to be
-  something an operator can actually go look at to answer "is this really
-  the same person" (the real original ask that exposed the `tag_source`/
-  `thumbnail` backfill bugs above in the first place).
+  `LUMINARY_ARCFACE_MATCH_THRESHOLD` (default `0.37`) was measured on the
+  owner's library; the owner prefers a blank to a wrong name. Measure with
+  `make eval-faces` before changing it. The old `LUMINARY_FACE_MATCH_THRESHOLD`
+  is deliberately not read (different scale).
 
-  If real same-person pairs keep scoring low even after raising/lowering
-  the threshold, suspect the crop before the number: candidates are
-  Florence-2's generic object-detection box, with no face-*alignment* step
-  (no eye/landmark-based rotation/scaling) before embedding --
-  deliberately not using facenet-pytorch's own `MTCNN`, which normally
-  provides that alignment as part of detecting+cropping (see this
-  module's own docstring on why we skip it). A loose/off-center box can
-  suppress genuine similarity scores across the board, not just for one
-  photo.
-
-  **Embedding cache.** `faces.embedding`/`embedding_model` hold each candidate's
-  embedding (float32 bytes) once computed, so a later refresh compares vectors
-  instead of re-reading the original and re-running the model for every
-  still-unmatched face; the original is read lazily, only for an uncached face or
-  to crop the thumbnail of a face that matches. `_embedder_id(kind)` is stored
-  with it and a mismatch recomputes. Re-detection gives new face ids, so stale
-  embeddings go with the old rows. References and rejections are still embedded
-  each run. Scoring is numpy (`_reference_matrix`/`_rank_references`).
-  `POST /faces/{id}/tag` does only the DB write inline; the crop runs as
-  a background task (`people.finish_tag`).
-
-  `_backfill_missing_reference_thumbnails()` (called at the top of
-  `_run_refresh`, before `_reference_embeddings()`) exists because of a
-  second instance of the exact "`ALTER TABLE ADD COLUMN` never backfills
-  existing rows" bug `database.init_db()`'s `tag_source` backfill fixes —
-  but one column earlier (`faces.thumbnail`) and one migration earlier, so
-  a face manually tagged before *that* column existed has `person_id` set
-  but `thumbnail` still `NULL`. This one can't be a bare SQL `UPDATE` like
-  the `tag_source` fix (there's nothing to copy it from — it has to be
-  re-cropped from the photo's original bytes, real I/O), so it can't live
-  in `init_db()` without that module importing `storage`/`people` and
-  creating a circular import; it runs lazily instead, once per refresh,
-  right before the thumbnails it backfills get read. Without it, such a
-  face is invisible to `_reference_embeddings()`'s `thumbnail IS NOT NULL`
-  filter, so that individual has *no* reference embedding and can never
-  be auto-matched against regardless of the threshold — if a "Refresh
-  Faces" run reports "no individuals have a manually tagged face yet"
-  despite faces clearly being tagged, check for *this* gap (missing
-  thumbnails) before suspecting `tag_source` again.
+  `_backfill_missing_reference_thumbnails()` re-crops manual tags made before
+  `faces.thumbnail` existed (previews, and pet references); it needs real I/O,
+  so it runs at the top of a run rather than in `init_db()`.
+  `POST /faces/{id}/tag` does only the DB write inline; the crop runs as a
+  background task (`people.finish_tag`).
 
 ## Web architecture (`web/src/`)
 
